@@ -70,5 +70,5 @@ private:
     int castling;        // CastlingRight flags OR'd together
     Square epSquare;     // square a pawn can capture onto en passant, or NO_SQUARE
     int halfmoveClock;   // moves since the last capture or pawn move (50-move rule)
-    int fullmoveNumber;  // starts at 1, goes up after each black move
+    int fullmoveNumber;  // starts at 1, goes up after each black move 
 };
