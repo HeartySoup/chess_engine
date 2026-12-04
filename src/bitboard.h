@@ -61,3 +61,39 @@ extern Bitboard KingAttacks[SQUARE_NB];
 inline Bitboard pawn_attacks(Color c, Square s) { return PawnAttacks[c][s]; }
 inline Bitboard knight_attacks(Square s) { return KnightAttacks[s]; }
 inline Bitboard king_attacks(Square s) { return KingAttacks[s]; }
+
+// ---------------------------------------------------------------------------
+// Sliding pieces: bishops, rooks and queens
+//
+// These can't be a fixed table, because what they attack depends on what is
+// in the way. A rook on a1 sees the whole a-file on an empty board, but only
+// a2 and a3 if a piece stands on a3. So these functions also take the
+// board's occupied squares.
+//
+// In each direction the result includes the first piece hit, whatever its
+// color: an enemy piece there can be captured, and a friendly one is
+// defended. Move generation removes squares with your own pieces later.
+//
+// They walk the board one square at a time, which is simple but not the
+// fastest way. Later they can be swapped for "magic bitboards" (a big lookup
+// table) without changing any code that calls them.
+// ---------------------------------------------------------------------------
+Bitboard bishop_attacks(Square s, Bitboard occupied);
+Bitboard rook_attacks(Square s, Bitboard occupied);
+
+inline Bitboard queen_attacks(Square s, Bitboard occupied) {
+    return bishop_attacks(s, occupied) | rook_attacks(s, occupied);
+}
+
+// Attacks of any piece, picked by its type. (The color only matters for pawns.)
+inline Bitboard piece_attacks(Piece p, Square s, Bitboard occupied) {
+    switch (type_of(p)) {
+        case PAWN:   return pawn_attacks(color_of(p), s);
+        case KNIGHT: return knight_attacks(s);
+        case BISHOP: return bishop_attacks(s, occupied);
+        case ROOK:   return rook_attacks(s, occupied);
+        case QUEEN:  return queen_attacks(s, occupied);
+        case KING:   return king_attacks(s);
+    }
+    return 0;
+}

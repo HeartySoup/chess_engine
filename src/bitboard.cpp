@@ -23,7 +23,38 @@ Bitboard step(Square s, int df, int dr) {
     return square_bb(make_square(file, rank));
 }
 
+// All squares a sliding piece on s sees in one direction (df, dr): keep
+// stepping until we leave the board or land on an occupied square. That
+// occupied square is included, but nothing behind it.
+Bitboard ray(Square s, int df, int dr, Bitboard occupied) {
+    Bitboard attacks = 0;
+    int file = file_of(s) + df;
+    int rank = rank_of(s) + dr;
+    while (file >= 0 && file <= 7 && rank >= 0 && rank <= 7) {
+        Bitboard sq = square_bb(make_square(file, rank));
+        attacks |= sq;
+        if (sq & occupied) break;  // a piece is in the way: can't see past it
+        file += df;
+        rank += dr;
+    }
+    return attacks;
+}
+
 }  // namespace
+
+Bitboard bishop_attacks(Square s, Bitboard occupied) {
+    return ray(s, 1, 1, occupied)     // up-right
+         | ray(s, 1, -1, occupied)    // down-right
+         | ray(s, -1, -1, occupied)   // down-left
+         | ray(s, -1, 1, occupied);   // up-left
+}
+
+Bitboard rook_attacks(Square s, Bitboard occupied) {
+    return ray(s, 0, 1, occupied)     // up
+         | ray(s, 1, 0, occupied)     // right
+         | ray(s, 0, -1, occupied)    // down
+         | ray(s, -1, 0, occupied);   // left
+}
 
 void init_attack_tables() {
     // Each piece's possible steps, as (files right, ranks up).

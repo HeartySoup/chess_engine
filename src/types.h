@@ -20,6 +20,8 @@ using Bitboard = std::uint64_t;
 enum Color : int { WHITE, BLACK };
 constexpr int COLOR_NB = 2;
 
+constexpr Color opposite(Color c) { return Color(c ^ 1); }  // WHITE <-> BLACK (0 <-> 1)
+
 enum PieceType : int { PAWN, KNIGHT, BISHOP, ROOK, QUEEN, KING };
 constexpr int PIECE_TYPE_NB = 6;
 

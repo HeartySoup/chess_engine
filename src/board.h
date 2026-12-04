@@ -2,6 +2,7 @@
 
 #include <string>
 
+#include "bitboard.h"
 #include "types.h"
 
 inline constexpr char START_FEN[] = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
@@ -33,7 +34,20 @@ public:
     Bitboard pieces(Piece p) const { return byPiece[p]; }
     Bitboard pieces(Color c, PieceType pt) const { return byPiece[make_piece(c, pt)]; }
     Bitboard pieces(Color c) const { return byColor[c]; }
+    Bitboard pieces(PieceType pt) const {  // both colors, e.g. pieces(ROOK) = all rooks
+        return byPiece[make_piece(WHITE, pt)] | byPiece[make_piece(BLACK, pt)];
+    }
     Bitboard occupied() const { return byColor[WHITE] | byColor[BLACK]; }
+    Square king_square(Color c) const { return lsb(pieces(c, KING)); }
+
+    // --- Attacks ---
+    // Every piece, of either color, that attacks square s.
+    Bitboard attackers_to(Square s) const;
+    // Does any piece of color `by` attack square s?
+    bool is_attacked(Square s, Color by) const;
+    // The enemy pieces giving check to the side to move (empty if not in check).
+    Bitboard checkers() const;
+    bool in_check() const { return checkers() != 0; }
 
     Color side_to_move() const { return sideToMove; }
     int castling_rights() const { return castling; }

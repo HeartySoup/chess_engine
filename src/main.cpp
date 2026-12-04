@@ -52,11 +52,13 @@ static void handle_bb(const Board& board, std::istringstream& args) {
     std::cout << bitboard_to_string(b) << std::flush;
 }
 
-// Debug command (not UCI): shows the squares a piece attacks from a square,
-// looked up in the attack tables.
+// Debug command (not UCI): shows the squares a piece would attack from a
+// square. Bishops, rooks and queens are blocked by the pieces on the current
+// board; the other pieces aren't affected by blockers.
 //   attacks N g1   -> knight on g1
 //   attacks p e5   -> black pawn on e5 (color matters for pawns)
-static void handle_attacks(std::istringstream& args) {
+//   attacks Q d1   -> queen on d1, stopped by whatever is in the way
+static void handle_attacks(const Board& board, std::istringstream& args) {
     std::string pieceStr, squareStr;
     args >> pieceStr >> squareStr;
 
@@ -66,17 +68,60 @@ static void handle_attacks(std::istringstream& args) {
         std::cout << "usage: attacks <piece letter> <square>, e.g. attacks N g1\n" << std::flush;
         return;
     }
+    std::cout << bitboard_to_string(piece_attacks(p, s, board.occupied())) << std::flush;
+}
 
-    Bitboard b = 0;
-    switch (type_of(p)) {
-        case PAWN:   b = pawn_attacks(color_of(p), s); break;
-        case KNIGHT: b = knight_attacks(s); break;
-        case KING:   b = king_attacks(s); break;
-        default:
-            std::cout << "bishop, rook and queen attacks come in part 2\n" << std::flush;
-            return;
+// Debug command (not UCI): which pieces, of either color, attack a square.
+//   attackers e5
+static void handle_attackers(const Board& board, std::istringstream& args) {
+    std::string squareStr;
+    args >> squareStr;
+
+    Square s = square_from_string(squareStr);
+    if (s == NO_SQUARE) {
+        std::cout << "usage: attackers <square>, e.g. attackers e5\n" << std::flush;
+        return;
     }
-    std::cout << bitboard_to_string(b) << std::flush;
+    std::cout << bitboard_to_string(board.attackers_to(s)) << std::flush;
+}
+
+// Debug command (not UCI): every square one side attacks right now.
+//   attacked white
+static void handle_attacked(const Board& board, std::istringstream& args) {
+    std::string side;
+    args >> side;
+
+    Color c;
+    if (side == "white") c = WHITE;
+    else if (side == "black") c = BLACK;
+    else {
+        std::cout << "usage: attacked <white|black>\n" << std::flush;
+        return;
+    }
+
+    Bitboard map = 0;
+    for (int i = 0; i < SQUARE_NB; ++i)
+        if (board.is_attacked(Square(i), c))
+            map |= square_bb(Square(i));
+    std::cout << bitboard_to_string(map) << std::flush;
+}
+
+static void print_help() {
+    std::cout <<
+        "Debug commands (not part of UCI):\n"
+        "  d                     show the board\n"
+        "  bb <what>             show a bitboard of the current board:\n"
+        "                          a piece letter (P N B R Q K white, p n b r q k black),\n"
+        "                          or white, black, all\n"
+        "  attacks <piece> <sq>  squares that piece would attack from that square\n"
+        "  attackers <sq>        pieces (either color) attacking that square\n"
+        "  attacked <side>       every square white or black attacks\n"
+        "  help                  this list\n"
+        "Position commands (UCI):\n"
+        "  position startpos     load the starting position\n"
+        "  position fen <fen>    load any position\n"
+        "  ucinewgame            reset to the starting position\n"
+        "  quit                  exit\n" << std::flush;
 }
 
 int main() {
@@ -114,7 +159,16 @@ int main() {
             handle_bb(board, args);
         }
         else if (cmd == "attacks") {
-            handle_attacks(args);
+            handle_attacks(board, args);
+        }
+        else if (cmd == "attackers") {
+            handle_attackers(board, args);
+        }
+        else if (cmd == "attacked") {
+            handle_attacked(board, args);
+        }
+        else if (cmd == "help") {
+            print_help();
         }
         else if (cmd == "quit") {
             break;

@@ -104,6 +104,11 @@ bool Board::parse_fen(const std::string& fen) {
     else if (side == "b") sideToMove = BLACK;
     else return false;
 
+    // The side that just moved can't be in check: that would mean they left
+    // their king attacked, and the side to move could capture it.
+    Color justMoved = opposite(sideToMove);
+    if (is_attacked(king_square(justMoved), sideToMove)) return false;
+
     // --- 3. Castling rights ---
     if (castlingStr != "-") {
         for (char c : castlingStr) {
@@ -142,6 +147,35 @@ bool Board::parse_fen(const std::string& fen) {
     if (fullmoveNumber == 0) fullmoveNumber = 1;  // some tools write 0; treat it as 1
 
     return true;
+}
+
+// Which pieces attack square s?
+//
+// The trick: instead of checking every piece on the board, stand on s and
+// look outward with each kind of piece. If a knight standing on s would
+// attack a square that holds a knight, then that knight attacks s, because
+// knight moves work the same in both directions. The same goes for kings,
+// bishops, rooks and queens.
+//
+// Pawns are the exception, because they only capture forward. A white pawn
+// attacks s if it stands where a *black* pawn on s would capture, and the
+// other way around.
+Bitboard Board::attackers_to(Square s) const {
+    Bitboard occ = occupied();
+    return (pawn_attacks(BLACK, s) & pieces(W_PAWN))
+         | (pawn_attacks(WHITE, s) & pieces(B_PAWN))
+         | (knight_attacks(s) & pieces(KNIGHT))
+         | (king_attacks(s) & pieces(KING))
+         | (bishop_attacks(s, occ) & (pieces(BISHOP) | pieces(QUEEN)))
+         | (rook_attacks(s, occ) & (pieces(ROOK) | pieces(QUEEN)));
+}
+
+bool Board::is_attacked(Square s, Color by) const {
+    return (attackers_to(s) & pieces(by)) != 0;
+}
+
+Bitboard Board::checkers() const {
+    return attackers_to(king_square(sideToMove)) & pieces(opposite(sideToMove));
 }
 
 std::string Board::fen() const {
@@ -192,6 +226,11 @@ std::string Board::to_string() const {
         << "En passant   : " << square_to_string(epSquare) << '\n'
         << "Halfmove     : " << halfmoveClock << '\n'
         << "Fullmove     : " << fullmoveNumber << '\n'
+        << "Checkers     :";
+    Bitboard check = checkers();
+    if (!check) out << " -";
+    while (check) out << ' ' << square_to_string(pop_lsb(check));
+    out << '\n'
         << "FEN          : " << fen() << '\n';
     return out.str();
 }
