@@ -1,0 +1,38 @@
+#pragma once
+
+#include "board.h"
+#include "move.h"
+
+// A list of moves.
+//
+// It's a fixed-size array rather than a std::vector because the search will
+// build one of these in every position it visits, millions of times per
+// second, and a plain array never has to ask the system for memory.
+// No chess position has more than 218 legal moves, so 256 is always enough.
+struct MoveList {
+    Move moves[256];
+    int count = 0;
+
+    void add(Move m) { moves[count++] = m; }
+    int size() const { return count; }
+
+    // These two make  for (Move m : list) { ... }  work.
+    const Move* begin() const { return moves; }
+    const Move* end() const { return moves + count; }
+};
+
+// Adds every pseudo-legal move for the side to move to `list`.
+//
+// "Pseudo-legal" means each move follows the rules for how that piece
+// moves, but some may leave your own king in check: moving a pinned piece,
+// or the king stepping onto an attacked square.
+//
+// Castling is the exception and is checked fully here, because "you can't
+// castle out of or through check" can't be seen from the position after
+// the move.
+void generate_pseudo_legal_moves(const Board& board, MoveList& list);
+
+// Adds only the legal moves: the pseudo-legal ones that don't leave your own
+// king in check. It finds them by trying each move on the board and taking
+// it back, so the board is changed while it works (but restored afterwards).
+void generate_legal_moves(Board& board, MoveList& list);

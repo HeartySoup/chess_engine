@@ -30,6 +30,40 @@ inline Square pop_lsb(Bitboard& b) {
     return s;
 }
 
+// ---------------------------------------------------------------------------
+// Shifting a whole bitboard
+//
+// Moving one square is a fixed change in square number (see the diagram in
+// types.h): up is +8, right is +1, up-right is +9, and so on. So shifting a
+// bitboard's bits moves every piece in it at once: shift(pawns, NORTH) is
+// "every pawn one square up", in a single operation.
+//
+// Sideways moves need care: h4 shifted right by 1 would land on a5, wrapping
+// around the edge. So anything on the h-file is removed before shifting
+// right, and anything on the a-file before shifting left. Up and down need
+// nothing: bits shifted past either end of the number simply fall off.
+// ---------------------------------------------------------------------------
+enum Direction : int {
+    NORTH = 8,       SOUTH = -8,
+    EAST = 1,        WEST = -1,
+    NORTH_EAST = 9,  NORTH_WEST = 7,
+    SOUTH_EAST = -7, SOUTH_WEST = -9,
+};
+
+constexpr Bitboard shift(Bitboard b, Direction d) {
+    switch (d) {
+        case NORTH:      return b << 8;
+        case SOUTH:      return b >> 8;
+        case EAST:       return (b & ~FILE_H_BB) << 1;
+        case WEST:       return (b & ~FILE_A_BB) >> 1;
+        case NORTH_EAST: return (b & ~FILE_H_BB) << 9;
+        case NORTH_WEST: return (b & ~FILE_A_BB) << 7;
+        case SOUTH_EAST: return (b & ~FILE_H_BB) >> 7;
+        case SOUTH_WEST: return (b & ~FILE_A_BB) >> 9;
+    }
+    return 0;
+}
+
 // A picture of a bitboard (X = bit set), its value in hex, and the list of
 // squares in it. For debugging.
 std::string bitboard_to_string(Bitboard b);

@@ -21,6 +21,43 @@ std::string castling_to_string(int rights) {
     return s.empty() ? "-" : s;
 }
 
+// Which castling rights survive a move that starts or ends on square s.
+// A king leaving its home square loses both of its rights; a rook leaving
+// its corner, or being captured there, loses that side's right. Any other
+// square keeps everything (~0 has every bit set).
+int rights_kept(Square s) {
+    switch (s) {
+        case E1: return ~(WHITE_OO | WHITE_OOO);
+        case H1: return ~WHITE_OO;
+        case A1: return ~WHITE_OOO;
+        case E8: return ~(BLACK_OO | BLACK_OOO);
+        case H8: return ~BLACK_OO;
+        case A8: return ~BLACK_OOO;
+        default: return ~0;
+    }
+}
+
+// Where the rook starts and ends when castling. The king's move tells us
+// which side: kingside castling puts the king on the g-file, so the rook
+// goes h-file -> f-file; queenside, a-file -> d-file. Same rank as the king.
+void castling_rook_squares(Move m, Square& rookFrom, Square& rookTo) {
+    int rank = rank_of(m.to());
+    if (m.flag() == KING_CASTLE) {
+        rookFrom = make_square(7, rank);
+        rookTo = make_square(5, rank);
+    } else {
+        rookFrom = make_square(0, rank);
+        rookTo = make_square(3, rank);
+    }
+}
+
+// The square of the pawn taken by an en passant capture: not the square the
+// capturing pawn lands on, but the one just behind it (where the enemy
+// pawn stopped after its double push).
+Square ep_victim_square(Square to, Color us) {
+    return Square(us == WHITE ? to - 8 : to + 8);
+}
+
 }  // namespace
 
 Board::Board() {
@@ -37,15 +74,121 @@ void Board::clear() {
     epSquare = NO_SQUARE;
     halfmoveClock = 0;
     fullmoveNumber = 1;
+    history.clear();
 }
 
-// The only place pieces get added. Updates all three views of the board
-// together so they always agree.
+// put_piece and remove_piece are the only places pieces get added or taken
+// away. Each updates all three views of the board together, so they always
+// agree.
 void Board::put_piece(Piece p, Square s) {
     Bitboard b = square_bb(s);
     byPiece[p] |= b;           // set bit s in this piece's bitboard
     byColor[color_of(p)] |= b; // ...and in its color's bitboard
     mailbox[s] = p;
+}
+
+void Board::remove_piece(Square s) {
+    Piece p = mailbox[s];
+    Bitboard b = square_bb(s);
+    byPiece[p] &= ~b;           // clear bit s: AND with everything except s
+    byColor[color_of(p)] &= ~b;
+    mailbox[s] = NO_PIECE;
+}
+
+void Board::move_piece(Square from, Square to) {
+    Piece p = mailbox[from];
+    remove_piece(from);
+    put_piece(p, to);
+}
+
+void Board::make_move(Move m) {
+    const Color us = sideToMove;
+    const Square from = m.from();
+    const Square to = m.to();
+    const MoveFlag flag = m.flag();
+    const Piece moving = mailbox[from];
+
+    // Save what undo_move will need, before anything changes.
+    UndoInfo undo{ m, NO_PIECE, castling, epSquare, halfmoveClock };
+
+    // 1. Take the captured piece off the board. For en passant it isn't on
+    //    the target square but just behind it.
+    if (flag == EP_CAPTURE) {
+        Square victim = ep_victim_square(to, us);
+        undo.captured = mailbox[victim];
+        remove_piece(victim);
+    } else if (m.is_capture()) {
+        undo.captured = mailbox[to];
+        remove_piece(to);
+    }
+
+    // 2. Move the piece. A promoting pawn is replaced by its new piece.
+    remove_piece(from);
+    put_piece(m.is_promotion() ? make_piece(us, m.promotion_type()) : moving, to);
+
+    // 3. Castling also moves the rook.
+    if (flag == KING_CASTLE || flag == QUEEN_CASTLE) {
+        Square rookFrom, rookTo;
+        castling_rook_squares(m, rookFrom, rookTo);
+        move_piece(rookFrom, rookTo);
+    }
+
+    // 4. Castling rights: anything touching a king or rook home square
+    //    removes the rights tied to it (see rights_kept).
+    castling &= rights_kept(from) & rights_kept(to);
+
+    // 5. En passant is only possible right after a double push, onto the
+    //    square the pawn skipped over: halfway between from and to.
+    epSquare = (flag == DOUBLE_PAWN_PUSH) ? Square((from + to) / 2) : NO_SQUARE;
+
+    // 6. Move counters.
+    if (type_of(moving) == PAWN || undo.captured != NO_PIECE)
+        halfmoveClock = 0;
+    else
+        ++halfmoveClock;
+    if (us == BLACK)
+        ++fullmoveNumber;
+
+    sideToMove = opposite(us);
+    history.push_back(undo);
+}
+
+// Exactly the steps of make_move, done backwards.
+void Board::undo_move() {
+    const UndoInfo undo = history.back();
+    history.pop_back();
+
+    sideToMove = opposite(sideToMove);  // back to the side that made the move
+    const Color us = sideToMove;
+    const Move m = undo.move;
+    const Square from = m.from();
+    const Square to = m.to();
+
+    // Counters, castling rights and en passant square come straight back
+    // from what was saved.
+    if (us == BLACK)
+        --fullmoveNumber;
+    halfmoveClock = undo.halfmoveClock;
+    epSquare = undo.epSquare;
+    castling = undo.castling;
+
+    // Put the castling rook back.
+    if (m.flag() == KING_CASTLE || m.flag() == QUEEN_CASTLE) {
+        Square rookFrom, rookTo;
+        castling_rook_squares(m, rookFrom, rookTo);
+        move_piece(rookTo, rookFrom);
+    }
+
+    // Move the piece back. A promoted piece turns back into a pawn.
+    Piece moved = mailbox[to];
+    remove_piece(to);
+    put_piece(m.is_promotion() ? make_piece(us, PAWN) : moved, from);
+
+    // Return the captured piece to where it was taken.
+    if (undo.captured != NO_PIECE) {
+        Square where = (m.flag() == EP_CAPTURE) ? ep_victim_square(to, us) : to;
+        put_piece(undo.captured, where);
+    }
 }
 
 bool Board::set_fen(const std::string& fen) {
@@ -230,6 +373,10 @@ std::string Board::to_string() const {
     Bitboard check = checkers();
     if (!check) out << " -";
     while (check) out << ' ' << square_to_string(pop_lsb(check));
+    out << '\n'
+        << "Moves played :";
+    if (history.empty()) out << " -";
+    for (const UndoInfo& u : history) out << ' ' << u.move.to_uci();
     out << '\n'
         << "FEN          : " << fen() << '\n';
     return out.str();

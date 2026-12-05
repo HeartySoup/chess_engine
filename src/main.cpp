@@ -5,6 +5,18 @@
 
 #include "bitboard.h"
 #include "board.h"
+#include "movegen.h"
+
+// Finds the legal move written in UCI form ("e2e4", "e7e8q", "e1g1" for
+// castling) in the current position. Returns the null move if there is none.
+static Move find_legal_move(Board& board, const std::string& text) {
+    MoveList legal;
+    generate_legal_moves(board, legal);
+    for (Move m : legal)
+        if (m.to_uci() == text)
+            return m;
+    return Move();
+}
 
 // Handles:  position startpos [moves ...]
 //           position fen <fen> [moves ...]
@@ -29,9 +41,19 @@ static void handle_position(Board& board, std::istringstream& args) {
         return;
     }
 
-    // TODO: play the moves listed after "moves" once move generation exists.
-    if (token == "moves")
-        std::cout << "info string moves after 'position' are not supported yet\n" << std::flush;
+    // Play the moves listed after "moves", one after another. This is how a
+    // GUI tells the engine about the game so far.
+    if (token == "moves") {
+        std::string text;
+        while (args >> text) {
+            Move m = find_legal_move(board, text);
+            if (m.is_null()) {
+                std::cout << "info string illegal move " << text << ", stopped before it\n" << std::flush;
+                return;
+            }
+            board.make_move(m);
+        }
+    }
 }
 
 // Debug command (not UCI): shows one of the board's bitboards.
@@ -133,6 +155,92 @@ static void handle_magic(std::istringstream& args) {
               << std::flush;
 }
 
+// A readable label for a move, in long algebraic notation:
+//   e2-e4   e4xd5   e7-e8=Q   e5xf6 e.p.   O-O   O-O-O
+static std::string move_label(Move m) {
+    if (m.flag() == KING_CASTLE) return "O-O";
+    if (m.flag() == QUEEN_CASTLE) return "O-O-O";
+
+    std::string s = square_to_string(m.from()) + (m.is_capture() ? 'x' : '-') + square_to_string(m.to());
+    if (m.is_promotion()) {
+        s += '=';
+        s += PIECE_CHARS[m.promotion_type()];  // uppercase letter: Q, R, B or N
+    }
+    if (m.flag() == EP_CAPTURE) s += " e.p.";
+    return s;
+}
+
+// Debug command (not UCI): the legal moves in the current position.
+//   moves      -> every move, grouped by piece
+//   moves e2   -> where the piece on e2 can go, as a picture
+static void handle_moves(Board& board, std::istringstream& args) {
+    MoveList list;
+    generate_legal_moves(board, list);
+
+    std::string squareStr;
+    if (args >> squareStr) {
+        Square from = square_from_string(squareStr);
+        if (from == NO_SQUARE) {
+            std::cout << "usage: moves [square], e.g. moves e2\n" << std::flush;
+            return;
+        }
+        Piece p = board.piece_on(from);
+        const char* turn = (board.side_to_move() == WHITE) ? "white" : "black";
+        if (p == NO_PIECE) {
+            std::cout << "there is no piece on " << squareStr << '\n' << std::flush;
+            return;
+        }
+        if (color_of(p) != board.side_to_move()) {
+            std::cout << squareStr << " holds a " << (color_of(p) == WHITE ? "white" : "black")
+                      << " piece, but it's " << turn << "'s turn\n" << std::flush;
+            return;
+        }
+        Bitboard targets = 0;
+        std::string labels;
+        for (Move m : list) {
+            if (m.from() != from) continue;
+            targets |= square_bb(m.to());
+            labels += ' ' + move_label(m);
+        }
+        std::cout << bitboard_to_string(targets)
+                  << "moves   :" << (labels.empty() ? std::string(" none") : labels) << '\n' << std::flush;
+        return;
+    }
+
+    MoveList pseudo;
+    generate_pseudo_legal_moves(board, pseudo);
+    std::cout << list.size() << " legal moves";
+    if (pseudo.size() != list.size())
+        std::cout << " (" << pseudo.size() - list.size() << " more were generated but would leave the king in check)";
+    std::cout << '\n';
+    if (list.size() == 0)
+        std::cout << (board.in_check() ? "  checkmate\n" : "  stalemate\n");
+
+    for (PieceType pt : { PAWN, KNIGHT, BISHOP, ROOK, QUEEN, KING }) {
+        std::string line;
+        for (Move m : list)
+            if (type_of(board.piece_on(m.from())) == pt)
+                line += ' ' + move_label(m);
+        if (!line.empty())
+            std::cout << "  " << PIECE_CHARS[pt] << ':' << line << '\n';
+    }
+    std::cout << std::flush;
+}
+
+// Debug command (not UCI): plays one move on the current board and shows it.
+//   move e2e4
+static void handle_move(Board& board, std::istringstream& args) {
+    std::string text;
+    args >> text;
+    Move m = find_legal_move(board, text);
+    if (m.is_null()) {
+        std::cout << "not a legal move here: '" << text << "' (type 'moves' to see the legal ones)\n" << std::flush;
+        return;
+    }
+    board.make_move(m);
+    std::cout << board.to_string() << std::flush;
+}
+
 static void print_help() {
     std::cout <<
         "Debug commands (not part of UCI):\n"
@@ -144,10 +252,14 @@ static void print_help() {
         "  attackers <sq>        pieces (either color) attacking that square\n"
         "  attacked <side>       every square white or black attacks\n"
         "  magic <R|B> <sq>      how the rook/bishop magic lookup for a square is set up\n"
+        "  moves                 every legal move, grouped by piece\n"
+        "  moves <sq>            where the piece on that square can move\n"
+        "  move <move>           play a move (UCI form, e.g. move e2e4) and show the board\n"
+        "  undo                  take back the last move and show the board\n"
         "  help                  this list\n"
         "Position commands (UCI):\n"
-        "  position startpos     load the starting position\n"
-        "  position fen <fen>    load any position\n"
+        "  position startpos [moves ...]    load the starting position, then play the moves\n"
+        "  position fen <fen> [moves ...]   load any position, then play the moves\n"
         "  ucinewgame            reset to the starting position\n"
         "  quit                  exit\n" << std::flush;
 }
@@ -197,6 +309,20 @@ int main() {
         }
         else if (cmd == "magic") {
             handle_magic(args);
+        }
+        else if (cmd == "moves") {
+            handle_moves(board, args);
+        }
+        else if (cmd == "move") {
+            handle_move(board, args);
+        }
+        else if (cmd == "undo") {
+            if (board.moves_made() == 0) {
+                std::cout << "nothing to undo\n" << std::flush;
+            } else {
+                board.undo_move();
+                std::cout << board.to_string() << std::flush;
+            }
         }
         else if (cmd == "help") {
             print_help();

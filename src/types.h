@@ -101,9 +101,19 @@ inline std::string square_to_string(Square s) {
 // A bitboard with only square s set.
 constexpr Bitboard square_bb(Square s) { return Bitboard{1} << s; }
 
-// Handy masks for whole ranks: rank 1 is the lowest 8 bits, rank 8 the highest.
+// Masks for whole ranks and files. Rank 1 is the lowest 8 bits, and each
+// rank up is the one below shifted by 8. The a-file is the lowest bit of
+// every rank, and each file to the right is shifted by 1.
 constexpr Bitboard RANK_1_BB = 0x00000000000000FFULL;
-constexpr Bitboard RANK_8_BB = 0xFF00000000000000ULL;
+constexpr Bitboard RANK_2_BB = RANK_1_BB << 8;
+constexpr Bitboard RANK_3_BB = RANK_1_BB << 16;
+constexpr Bitboard RANK_4_BB = RANK_1_BB << 24;
+constexpr Bitboard RANK_5_BB = RANK_1_BB << 32;
+constexpr Bitboard RANK_6_BB = RANK_1_BB << 40;
+constexpr Bitboard RANK_7_BB = RANK_1_BB << 48;
+constexpr Bitboard RANK_8_BB = RANK_1_BB << 56;
+constexpr Bitboard FILE_A_BB = 0x0101010101010101ULL;
+constexpr Bitboard FILE_H_BB = FILE_A_BB << 7;
 
 // ---------------------------------------------------------------------------
 // Castling rights, stored as 4 bit flags packed into one int.

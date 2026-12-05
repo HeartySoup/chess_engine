@@ -1,8 +1,10 @@
 #pragma once
 
 #include <string>
+#include <vector>
 
 #include "bitboard.h"
+#include "move.h"
 #include "types.h"
 
 inline constexpr char START_FEN[] = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
@@ -14,7 +16,8 @@ inline constexpr char START_FEN[] = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR
 //   - bitboards ("where are all the white knights?")  -> fast move generation
 //   - mailbox, a 64-entry array ("what is on e4?")    -> fast lookups
 // Because the same information lives in two places, every change to the
-// pieces must go through put_piece() so the two can never disagree.
+// pieces must go through put_piece() / remove_piece() so the two can never
+// disagree.
 class Board {
 public:
     Board();  // sets up the standard starting position
@@ -55,10 +58,32 @@ public:
     int halfmove_clock() const { return halfmoveClock; }
     int fullmove_number() const { return fullmoveNumber; }
 
+    // --- Making and taking back moves ---
+    // Plays a move. It must be at least pseudo-legal in this position.
+    void make_move(Move m);
+    // Takes back the last move played with make_move, restoring the position exactly.
+    void undo_move();
+    // How many moves have been played since the position was set up (= how many can be undone).
+    int moves_made() const { return int(history.size()); }
+
 private:
     void clear();
     void put_piece(Piece p, Square s);
+    void remove_piece(Square s);
+    void move_piece(Square from, Square to);
     bool parse_fen(const std::string& fen);
+
+    // Everything make_move changes that undo_move can't work out on its own.
+    // (Where the piece came from and went to is in the move itself; what was
+    // captured, or what the castling rights were, is not.)
+    struct UndoInfo {
+        Move move;
+        Piece captured;     // NO_PIECE if nothing was captured
+        int castling;
+        Square epSquare;
+        int halfmoveClock;
+    };
+    std::vector<UndoInfo> history;  // one entry per move played, newest last
 
     // Piece placement
     Bitboard byPiece[PIECE_NB];   // one bitboard per piece, e.g. byPiece[W_KNIGHT]
@@ -70,5 +95,5 @@ private:
     int castling;        // CastlingRight flags OR'd together
     Square epSquare;     // square a pawn can capture onto en passant, or NO_SQUARE
     int halfmoveClock;   // moves since the last capture or pawn move (50-move rule)
-    int fullmoveNumber;  // starts at 1, goes up after each black move 
+    int fullmoveNumber;  // starts at 1, goes up after each black move
 };
