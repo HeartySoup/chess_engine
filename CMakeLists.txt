@@ -9,6 +9,8 @@ add_executable(engine
     src/board.cpp
     src/bitboard.cpp
     src/movegen.cpp
+    src/perft.cpp
+    src/notation.cpp
 )
 
 if(MSVC)

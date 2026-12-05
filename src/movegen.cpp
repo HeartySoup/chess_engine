@@ -1,5 +1,6 @@
 #include "movegen.h"
 
+#include <bit>
 #include <initializer_list>
 
 namespace {
@@ -149,20 +150,57 @@ void generate_pseudo_legal_moves(const Board& board, MoveList& list) {
     generate_castling(board, list);
 }
 
-void generate_legal_moves(Board& board, MoveList& list) {
+void generate_legal_moves(const Board& board, MoveList& list) {
     MoveList candidates;
     generate_pseudo_legal_moves(board, candidates);
 
-    // Try each move: play it, check whether our own king is now attacked,
-    // then take it back. This one check covers every way of leaving the king
-    // in check: moving a pinned piece, walking into an attack, ignoring a
-    // check, or the rare en passant capture that uncovers an attack along
-    // the rank.
     const Color us = board.side_to_move();
+    const Color them = opposite(us);
+    const Square king = board.king_square(us);
+    const Bitboard checkers = board.checkers();
+    const Bitboard pinned = board.pinned_pieces(us);
+
+    // When in check, where may a piece other than the king move?
+    //   - not in check:   anywhere (every bit set)
+    //   - one checker:    onto the checker (capture it) or onto a square
+    //                     between it and the king (block it). For a knight
+    //                     or pawn check, "between" is empty: capture only.
+    //   - two checkers:   nowhere. Only the king can escape a double check.
+    Bitboard allowed = ~Bitboard{0};
+    if (std::popcount(checkers) == 1)
+        allowed = checkers | between_bb(king, lsb(checkers));
+    else if (checkers)
+        allowed = 0;
+
     for (Move m : candidates) {
-        board.make_move(m);
-        if (!board.is_attacked(board.king_square(us), opposite(us)))
+        const Square from = m.from();
+        const Square to = m.to();
+        bool legal;
+
+        if (from == king) {
+            // Castling was fully checked when it was generated. For other king
+            // moves, the target square must not be attacked, judged with the
+            // king lifted off the board: a king fleeing along a rook's line
+            // would otherwise "block" the rook's view of the square behind it.
+            legal = m.flag() == KING_CASTLE || m.flag() == QUEEN_CASTLE
+                 || !(board.attackers_to(to, board.occupied() ^ square_bb(king)) & board.pieces(them));
+        } else if (m.flag() == EP_CAPTURE) {
+            // En passant removes two pawns at once, which can uncover an attack
+            // no pin test catches (e.g. king and enemy rook on the same rank as
+            // both pawns). It's rare, so just check directly: build the
+            // occupied squares as they'd be after the capture and look for any
+            // attack on the king, ignoring the pawn that gets captured.
+            Square victim = Square(us == WHITE ? to - 8 : to + 8);
+            Bitboard occAfter = (board.occupied() ^ square_bb(from) ^ square_bb(victim)) | square_bb(to);
+            legal = !(board.attackers_to(king, occAfter) & board.pieces(them) & ~square_bb(victim));
+        } else {
+            // Everything else: it must deal with any check, and a pinned piece
+            // may only slide along the line between its king and the pinner.
+            legal = (allowed & square_bb(to))
+                 && (!(pinned & square_bb(from)) || (line_bb(king, from) & square_bb(to)));
+        }
+
+        if (legal)
             list.add(m);
-        board.undo_move();
     }
 }

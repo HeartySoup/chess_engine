@@ -33,6 +33,7 @@ struct MoveList {
 void generate_pseudo_legal_moves(const Board& board, MoveList& list);
 
 // Adds only the legal moves: the pseudo-legal ones that don't leave your own
-// king in check. It finds them by trying each move on the board and taking
-// it back, so the board is changed while it works (but restored afterwards).
-void generate_legal_moves(Board& board, MoveList& list);
+// king in check. Instead of trying each move on the board, it works out once
+// which pieces are pinned and what (if anything) is giving check, and then
+// judges each move with a few bitboard tests.
+void generate_legal_moves(const Board& board, MoveList& list);

@@ -12,6 +12,8 @@ Bitboard KnightAttacks[SQUARE_NB];
 Bitboard KingAttacks[SQUARE_NB];
 Magic BishopMagics[SQUARE_NB];
 Magic RookMagics[SQUARE_NB];
+Bitboard BetweenBB[SQUARE_NB][SQUARE_NB];
+Bitboard LineBB[SQUARE_NB][SQUARE_NB];
 
 namespace {
 
@@ -118,7 +120,9 @@ private:
 };
 
 // Sets up the magic lookup on every square, for one kind of slider.
-void init_magics(Magic magics[], Bitboard* table, std::size_t tableSize,
+// ([[maybe_unused]] because tableSize is only used by assert, and Release
+// builds remove asserts, which would otherwise cause an "unused" warning.)
+void init_magics(Magic magics[], Bitboard* table, [[maybe_unused]] std::size_t tableSize,
                  const int (&directions)[4][2]) {
     std::size_t used = 0;
     std::vector<Bitboard> layouts, answers;
@@ -207,6 +211,30 @@ void init_attack_tables() {
     // Sliding pieces: find a magic number for every square and fill the tables.
     init_magics(BishopMagics, BishopTable, std::size(BishopTable), BISHOP_DIRECTIONS);
     init_magics(RookMagics, RookTable, std::size(RookTable), ROOK_DIRECTIONS);
+
+    // Lines and in-between squares, built from slider attacks (which must
+    // already be set up, so this comes last).
+    //   - Two squares are on one line if a rook (or bishop) on one, on an
+    //     empty board, attacks the other.
+    //   - The whole line: what a rook on a and a rook on b both attack, plus
+    //     a and b themselves.
+    //   - The squares between: let a rook on a be blocked by b, and a rook on
+    //     b be blocked by a. The only squares both still see are the ones in
+    //     between.
+    for (int i = 0; i < SQUARE_NB; ++i) {
+        for (int j = 0; j < SQUARE_NB; ++j) {
+            Square a = Square(i), b = Square(j);
+            Bitboard ends = square_bb(a) | square_bb(b);
+            if (a == b) continue;
+            if (rook_attacks(a, 0) & square_bb(b)) {
+                LineBB[a][b] = (rook_attacks(a, 0) & rook_attacks(b, 0)) | ends;
+                BetweenBB[a][b] = rook_attacks(a, square_bb(b)) & rook_attacks(b, square_bb(a));
+            } else if (bishop_attacks(a, 0) & square_bb(b)) {
+                LineBB[a][b] = (bishop_attacks(a, 0) & bishop_attacks(b, 0)) | ends;
+                BetweenBB[a][b] = bishop_attacks(a, square_bb(b)) & bishop_attacks(b, square_bb(a));
+            }
+        }
+    }
 }
 
 std::string bitboard_to_string(Bitboard b) {

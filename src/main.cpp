@@ -1,21 +1,46 @@
+#include <chrono>
 #include <format>
 #include <iostream>
 #include <sstream>
 #include <string>
+#include <vector>
 
 #include "bitboard.h"
 #include "board.h"
 #include "movegen.h"
+#include "notation.h"
+#include "perft.h"
 
-// Finds the legal move written in UCI form ("e2e4", "e7e8q", "e1g1" for
-// castling) in the current position. Returns the null move if there is none.
-static Move find_legal_move(Board& board, const std::string& text) {
-    MoveList legal;
-    generate_legal_moves(board, legal);
-    for (Move m : legal)
-        if (m.to_uci() == text)
-            return m;
-    return Move();
+// The moves played so far, written like a scoresheet: "1. e4 e5 2. Nf3".
+// Writing a move in SAN needs the position it was played in, so this takes
+// a copy of the board, steps back to before the first move, then replays
+// the moves one at a time, writing each one down.
+static std::string game_so_far(const Board& board) {
+    Board b = board;  // a copy: the real board isn't touched
+    std::vector<Move> moves;
+    while (b.moves_made() > 0) {
+        moves.push_back(b.last_move());
+        b.undo_move();
+    }
+
+    std::string out;
+    for (auto it = moves.rbegin(); it != moves.rend(); ++it) {  // oldest move first
+        if (!out.empty())
+            out += ' ';
+        if (b.side_to_move() == WHITE)
+            out += std::to_string(b.fullmove_number()) + ". ";
+        else if (out.empty())
+            out += std::to_string(b.fullmove_number()) + "... ";  // the game starts with a black move
+        out += to_san(b, *it);
+        b.make_move(*it);
+    }
+    return out.empty() ? "-" : out;
+}
+
+// The board diagram plus the moves played so far.
+static void show_board(const Board& board) {
+    std::cout << board.to_string()
+              << "Moves played : " << game_so_far(board) << '\n' << std::flush;
 }
 
 // Handles:  position startpos [moves ...]
@@ -42,11 +67,12 @@ static void handle_position(Board& board, std::istringstream& args) {
     }
 
     // Play the moves listed after "moves", one after another. This is how a
-    // GUI tells the engine about the game so far.
+    // GUI tells the engine about the game so far. GUIs send UCI notation
+    // (e2e4); standard notation (e4) is accepted too, for typing by hand.
     if (token == "moves") {
-        std::string text;
+        std::string text, error;
         while (args >> text) {
-            Move m = find_legal_move(board, text);
+            Move m = parse_move(board, text, error);
             if (m.is_null()) {
                 std::cout << "info string illegal move " << text << ", stopped before it\n" << std::flush;
                 return;
@@ -155,22 +181,7 @@ static void handle_magic(std::istringstream& args) {
               << std::flush;
 }
 
-// A readable label for a move, in long algebraic notation:
-//   e2-e4   e4xd5   e7-e8=Q   e5xf6 e.p.   O-O   O-O-O
-static std::string move_label(Move m) {
-    if (m.flag() == KING_CASTLE) return "O-O";
-    if (m.flag() == QUEEN_CASTLE) return "O-O-O";
-
-    std::string s = square_to_string(m.from()) + (m.is_capture() ? 'x' : '-') + square_to_string(m.to());
-    if (m.is_promotion()) {
-        s += '=';
-        s += PIECE_CHARS[m.promotion_type()];  // uppercase letter: Q, R, B or N
-    }
-    if (m.flag() == EP_CAPTURE) s += " e.p.";
-    return s;
-}
-
-// Debug command (not UCI): the legal moves in the current position.
+// Debug command (not UCI): the legal moves in the current position, in standard notation.
 //   moves      -> every move, grouped by piece
 //   moves e2   -> where the piece on e2 can go, as a picture
 static void handle_moves(Board& board, std::istringstream& args) {
@@ -200,7 +211,7 @@ static void handle_moves(Board& board, std::istringstream& args) {
         for (Move m : list) {
             if (m.from() != from) continue;
             targets |= square_bb(m.to());
-            labels += ' ' + move_label(m);
+            labels += ' ' + to_san(board, m);
         }
         std::cout << bitboard_to_string(targets)
                   << "moves   :" << (labels.empty() ? std::string(" none") : labels) << '\n' << std::flush;
@@ -220,7 +231,7 @@ static void handle_moves(Board& board, std::istringstream& args) {
         std::string line;
         for (Move m : list)
             if (type_of(board.piece_on(m.from())) == pt)
-                line += ' ' + move_label(m);
+                line += ' ' + to_san(board, m);
         if (!line.empty())
             std::cout << "  " << PIECE_CHARS[pt] << ':' << line << '\n';
     }
@@ -228,17 +239,80 @@ static void handle_moves(Board& board, std::istringstream& args) {
 }
 
 // Debug command (not UCI): plays one move on the current board and shows it.
-//   move e2e4
+// Standard notation or UCI both work:
+//   move e4      move Nf3      move O-O      move exd5      move e8=Q
+//   move e2e4    move g1f3
 static void handle_move(Board& board, std::istringstream& args) {
-    std::string text;
+    std::string text, error;
     args >> text;
-    Move m = find_legal_move(board, text);
+    if (text.empty()) {
+        std::cout << "usage: move <move>, e.g. move e4 or move Nf3\n" << std::flush;
+        return;
+    }
+    Move m = parse_move(board, text, error);
     if (m.is_null()) {
-        std::cout << "not a legal move here: '" << text << "' (type 'moves' to see the legal ones)\n" << std::flush;
+        std::cout << error << " (type 'moves' to see the legal ones)\n" << std::flush;
         return;
     }
     board.make_move(m);
-    std::cout << board.to_string() << std::flush;
+    show_board(board);
+}
+
+// Milliseconds since `start`, for timing.
+static double ms_since(std::chrono::steady_clock::time_point start) {
+    return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+}
+
+// Debug command (not UCI): perft with "divide".
+//   perft 5
+// Prints the count for each first move separately, then the total. When a
+// total is wrong, comparing these per-move counts with another engine's
+// (Stockfish prints the same list for "go perft 5") shows which first move
+// leads to the bug; then play that move and run perft one level shallower,
+// and repeat until the exact position with the bug is found.
+static void handle_perft(Board& board, std::istringstream& args) {
+    int depth = 0;
+    if (!(args >> depth) || depth < 1) {
+        std::cout << "usage: perft <depth>, e.g. perft 5\n" << std::flush;
+        return;
+    }
+
+    auto start = std::chrono::steady_clock::now();
+    MoveList moves;
+    generate_legal_moves(board, moves);
+    std::uint64_t total = 0;
+    for (Move m : moves) {
+        board.make_move(m);
+        std::uint64_t n = perft(board, depth - 1);
+        board.undo_move();
+        std::cout << m.to_uci() << ": " << n << '\n';
+        total += n;
+    }
+    double ms = ms_since(start);
+    std::cout << std::format("\nNodes : {}\nTime  : {:.0f} ms\nSpeed : {:.0f} nodes per second\n",
+                             total, ms, total / (ms / 1000.0 + 1e-9)) << std::flush;
+}
+
+// Debug command (not UCI): runs perft on the standard test positions and
+// checks every total against its published value.
+static void handle_test() {
+    auto start = std::chrono::steady_clock::now();
+    std::uint64_t allNodes = 0;
+    int passed = 0;
+    for (const PerftCase& c : PERFT_SUITE) {
+        Board b;
+        b.set_fen(c.fen);
+        std::uint64_t n = perft(b, c.depth);
+        allNodes += n;
+        bool ok = (n == c.expected);
+        passed += ok;
+        std::cout << std::format("{:<12} depth {}  {:>9}  ", c.name, c.depth, n)
+                  << (ok ? std::string("ok") : std::format("WRONG, expected {}", c.expected)) << '\n' << std::flush;
+    }
+    double ms = ms_since(start);
+    int total = int(std::size(PERFT_SUITE));
+    std::cout << std::format("\n{} of {} passed. {} nodes in {:.0f} ms ({:.0f} nodes per second)\n",
+                             passed, total, allNodes, ms, allNodes / (ms / 1000.0 + 1e-9)) << std::flush;
 }
 
 static void print_help() {
@@ -252,10 +326,13 @@ static void print_help() {
         "  attackers <sq>        pieces (either color) attacking that square\n"
         "  attacked <side>       every square white or black attacks\n"
         "  magic <R|B> <sq>      how the rook/bishop magic lookup for a square is set up\n"
-        "  moves                 every legal move, grouped by piece\n"
+        "  moves                 every legal move in standard notation, grouped by piece\n"
         "  moves <sq>            where the piece on that square can move\n"
-        "  move <move>           play a move (UCI form, e.g. move e2e4) and show the board\n"
+        "  move <move>           play a move and show the board: move e4, move Nf3, move O-O,\n"
+        "                          move exd5, move e8=Q (UCI form like e2e4 works too)\n"
         "  undo                  take back the last move and show the board\n"
+        "  perft <depth>         count all positions <depth> moves ahead, split by first move\n"
+        "  test                  run perft on the standard test positions and check the totals\n"
         "  help                  this list\n"
         "Position commands (UCI):\n"
         "  position startpos [moves ...]    load the starting position, then play the moves\n"
@@ -293,7 +370,7 @@ int main() {
         else if (cmd == "d") {
             // Not part of UCI: a debug command (Stockfish has the same one)
             // that prints the current board.
-            std::cout << board.to_string() << std::flush;
+            show_board(board);
         }
         else if (cmd == "bb") {
             handle_bb(board, args);
@@ -321,8 +398,14 @@ int main() {
                 std::cout << "nothing to undo\n" << std::flush;
             } else {
                 board.undo_move();
-                std::cout << board.to_string() << std::flush;
+                show_board(board);
             }
+        }
+        else if (cmd == "perft") {
+            handle_perft(board, args);
+        }
+        else if (cmd == "test") {
+            handle_test();
         }
         else if (cmd == "help") {
             print_help();

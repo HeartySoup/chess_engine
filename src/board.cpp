@@ -303,14 +303,37 @@ bool Board::parse_fen(const std::string& fen) {
 // Pawns are the exception, because they only capture forward. A white pawn
 // attacks s if it stands where a *black* pawn on s would capture, and the
 // other way around.
-Bitboard Board::attackers_to(Square s) const {
-    Bitboard occ = occupied();
+Bitboard Board::attackers_to(Square s, Bitboard occ) const {
     return (pawn_attacks(BLACK, s) & pieces(W_PAWN))
          | (pawn_attacks(WHITE, s) & pieces(B_PAWN))
          | (knight_attacks(s) & pieces(KNIGHT))
          | (king_attacks(s) & pieces(KING))
          | (bishop_attacks(s, occ) & (pieces(BISHOP) | pieces(QUEEN)))
          | (rook_attacks(s, occ) & (pieces(ROOK) | pieces(QUEEN)));
+}
+
+// Finding pins, in two steps:
+//   1. Pretend the board is empty and look outward from the king like a
+//      rook and like a bishop. Any enemy rook/queen (or bishop/queen) seen
+//      that way is lined up with the king. These are "snipers".
+//   2. For each sniper, look at the squares between it and the king. If
+//      exactly one piece is there and it's ours, it's pinned. (None means
+//      the king is in check; two or more means nothing is pinned.)
+Bitboard Board::pinned_pieces(Color c) const {
+    const Square king = king_square(c);
+    const Color them = opposite(c);
+
+    Bitboard snipers = (rook_attacks(king, 0) & (pieces(them, ROOK) | pieces(them, QUEEN)))
+                     | (bishop_attacks(king, 0) & (pieces(them, BISHOP) | pieces(them, QUEEN)));
+
+    Bitboard pinned = 0;
+    while (snipers) {
+        Square sniper = pop_lsb(snipers);
+        Bitboard inBetween = between_bb(king, sniper) & occupied();
+        if (std::popcount(inBetween) == 1 && (inBetween & pieces(c)))
+            pinned |= inBetween;
+    }
+    return pinned;
 }
 
 bool Board::is_attacked(Square s, Color by) const {
@@ -373,10 +396,6 @@ std::string Board::to_string() const {
     Bitboard check = checkers();
     if (!check) out << " -";
     while (check) out << ' ' << square_to_string(pop_lsb(check));
-    out << '\n'
-        << "Moves played :";
-    if (history.empty()) out << " -";
-    for (const UndoInfo& u : history) out << ' ' << u.move.to_uci();
     out << '\n'
         << "FEN          : " << fen() << '\n';
     return out.str();

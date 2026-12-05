@@ -45,7 +45,14 @@ public:
 
     // --- Attacks ---
     // Every piece, of either color, that attacks square s.
-    Bitboard attackers_to(Square s) const;
+    Bitboard attackers_to(Square s) const { return attackers_to(s, occupied()); }
+    // The same, but with bishops, rooks and queens blocked as if the occupied
+    // squares were `occ`. Used to ask "what if a piece weren't here?"
+    Bitboard attackers_to(Square s, Bitboard occ) const;
+    // Pieces of color c that are pinned: each stands alone between c's king
+    // and an enemy bishop, rook or queen, so moving it off that line would
+    // expose the king.
+    Bitboard pinned_pieces(Color c) const;
     // Does any piece of color `by` attack square s?
     bool is_attacked(Square s, Color by) const;
     // The enemy pieces giving check to the side to move (empty if not in check).
@@ -65,6 +72,8 @@ public:
     void undo_move();
     // How many moves have been played since the position was set up (= how many can be undone).
     int moves_made() const { return int(history.size()); }
+    // The most recent move played. Only call it if moves_made() > 0.
+    Move last_move() const { return history.back().move; }
 
 private:
     void clear();

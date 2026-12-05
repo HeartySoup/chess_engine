@@ -158,6 +158,22 @@ inline Bitboard queen_attacks(Square s, Bitboard occupied) {
     return bishop_attacks(s, occupied) | rook_attacks(s, occupied);
 }
 
+// ---------------------------------------------------------------------------
+// Lines between squares (used for pins and for blocking checks)
+//
+// between_bb(a, b): the squares strictly between a and b, if they share a
+//                   rank, file or diagonal; empty otherwise.
+//                   between_bb(E1, E8) = e2..e7.
+// line_bb(a, b):    the whole line through a and b, edge to edge, if they
+//                   share one; empty otherwise. line_bb(E1, E4) = e1..e8.
+// Both are filled in by init_attack_tables.
+// ---------------------------------------------------------------------------
+extern Bitboard BetweenBB[SQUARE_NB][SQUARE_NB];
+extern Bitboard LineBB[SQUARE_NB][SQUARE_NB];
+
+inline Bitboard between_bb(Square a, Square b) { return BetweenBB[a][b]; }
+inline Bitboard line_bb(Square a, Square b) { return LineBB[a][b]; }
+
 // Attacks of any piece, picked by its type. (The color only matters for pawns.)
 inline Bitboard piece_attacks(Piece p, Square s, Bitboard occupied) {
     switch (type_of(p)) {
