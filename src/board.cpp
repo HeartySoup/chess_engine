@@ -75,16 +75,23 @@ void Board::clear() {
     halfmoveClock = 0;
     fullmoveNumber = 1;
     history.clear();
+    psq = Score{};
+    phase = 0;
 }
 
 // put_piece and remove_piece are the only places pieces get added or taken
 // away. Each updates all three views of the board together, so they always
-// agree.
+// agree. They also keep the evaluation totals up to date: a piece arriving
+// adds its value and square bonus, a piece leaving takes them away again.
+// Because undo_move goes through these same two functions, taking a move
+// back restores the totals automatically.
 void Board::put_piece(Piece p, Square s) {
     Bitboard b = square_bb(s);
     byPiece[p] |= b;           // set bit s in this piece's bitboard
     byColor[color_of(p)] |= b; // ...and in its color's bitboard
     mailbox[s] = p;
+    psq += PSQT[p][s];
+    phase += PHASE_WEIGHT[type_of(p)];
 }
 
 void Board::remove_piece(Square s) {
@@ -93,6 +100,8 @@ void Board::remove_piece(Square s) {
     byPiece[p] &= ~b;           // clear bit s: AND with everything except s
     byColor[color_of(p)] &= ~b;
     mailbox[s] = NO_PIECE;
+    psq -= PSQT[p][s];
+    phase -= PHASE_WEIGHT[type_of(p)];
 }
 
 void Board::move_piece(Square from, Square to) {

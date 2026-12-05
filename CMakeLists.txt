@@ -11,6 +11,8 @@ add_executable(engine
     src/movegen.cpp
     src/perft.cpp
     src/notation.cpp
+    src/psqt.cpp
+    src/evaluate.cpp
 )
 
 if(MSVC)

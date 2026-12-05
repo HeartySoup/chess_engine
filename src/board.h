@@ -5,6 +5,7 @@
 
 #include "bitboard.h"
 #include "move.h"
+#include "psqt.h"
 #include "types.h"
 
 inline constexpr char START_FEN[] = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
@@ -65,6 +66,16 @@ public:
     int halfmove_clock() const { return halfmoveClock; }
     int fullmove_number() const { return fullmoveNumber; }
 
+    // --- Running totals for evaluation ---
+    // put_piece and remove_piece keep these up to date as pieces come and
+    // go, so evaluation never has to add up the whole board.
+    // The value and square bonus of every piece, added up (PSQT in psqt.h),
+    // from White's view: plus is good for White.
+    Score psq_score() const { return psq; }
+    // How much material is left, from PHASE_MAX (24) at the start down to 0
+    // with only kings and pawns. See PHASE_WEIGHT in psqt.h.
+    int game_phase() const { return phase; }
+
     // --- Making and taking back moves ---
     // Plays a move. It must be at least pseudo-legal in this position.
     void make_move(Move m);
@@ -105,4 +116,8 @@ private:
     Square epSquare;     // square a pawn can capture onto en passant, or NO_SQUARE
     int halfmoveClock;   // moves since the last capture or pawn move (50-move rule)
     int fullmoveNumber;  // starts at 1, goes up after each black move
+
+    // Running totals for evaluation (see psq_score and game_phase)
+    Score psq;
+    int phase;
 };

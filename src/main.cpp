@@ -7,6 +7,7 @@
 
 #include "bitboard.h"
 #include "board.h"
+#include "evaluate.h"
 #include "movegen.h"
 #include "notation.h"
 #include "perft.h"
@@ -315,6 +316,17 @@ static void handle_test() {
                              passed, total, allNodes, ms, allNodes / (ms / 1000.0 + 1e-9)) << std::flush;
 }
 
+// Debug command (not UCI):  eval        the score and what it's made of
+//                           eval board  each piece's square bonus on the board
+static void handle_eval(const Board& board, std::istringstream& args) {
+    std::string what;
+    args >> what;
+    if (what == "board")
+        std::cout << eval_board(board) << std::flush;
+    else
+        std::cout << eval_breakdown(board) << std::flush;
+}
+
 static void print_help() {
     std::cout <<
         "Debug commands (not part of UCI):\n"
@@ -333,6 +345,8 @@ static void print_help() {
         "  undo                  take back the last move and show the board\n"
         "  perft <depth>         count all positions <depth> moves ahead, split by first move\n"
         "  test                  run perft on the standard test positions and check the totals\n"
+        "  eval                  how the engine scores this position, and what the score is made of\n"
+        "  eval board            the board with each piece's square bonus\n"
         "  help                  this list\n"
         "Position commands (UCI):\n"
         "  position startpos [moves ...]    load the starting position, then play the moves\n"
@@ -406,6 +420,9 @@ int main() {
         }
         else if (cmd == "test") {
             handle_test();
+        }
+        else if (cmd == "eval") {
+            handle_eval(board, args);
         }
         else if (cmd == "help") {
             print_help();
