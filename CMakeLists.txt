@@ -13,6 +13,7 @@ add_executable(engine
     src/notation.cpp
     src/psqt.cpp
     src/evaluate.cpp
+    src/search.cpp
 )
 
 if(MSVC)

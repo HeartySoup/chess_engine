@@ -1,8 +1,11 @@
+#include <atomic>
 #include <chrono>
 #include <format>
 #include <iostream>
+#include <mutex>
 #include <sstream>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "bitboard.h"
@@ -11,6 +14,7 @@
 #include "movegen.h"
 #include "notation.h"
 #include "perft.h"
+#include "search.h"
 
 // The moves played so far, written like a scoresheet: "1. e4 e5 2. Nf3".
 // Writing a move in SAN needs the position it was played in, so this takes
@@ -315,6 +319,150 @@ static void handle_eval(const Board& board, std::istringstream& args) {
         std::cout << eval_breakdown(board) << std::flush;
 }
 
+// ---------------------------------------------------------------------------
+// Searching
+//
+// "go" runs the search on a second thread, so this loop can keep reading
+// commands while the engine thinks: a GUI sends "stop" to get the answer
+// now, and "isready" to check the engine is still listening.
+// ---------------------------------------------------------------------------
+
+// The search thread and this one both write to the screen. Taking turns
+// through this lock means their lines can never get mixed together.
+static std::mutex outputMutex;
+
+static void say(const std::string& text) {
+    std::lock_guard<std::mutex> lock(outputMutex);
+    std::cout << text << std::flush;
+}
+
+// A score the way UCI wants it: "cp 35" (centipawns), or "mate 3" (in moves;
+// negative when it's the engine getting mated).
+static std::string uci_score(int score) {
+    return is_mate_score(score) ? std::format("mate {}", mate_in_moves(score))
+                                : std::format("cp {}", score);
+}
+
+// A score for people, from White's view like an analysis board: "+0.35",
+// or "#3" / "#-3" for White / Black giving mate in 3.
+static std::string human_score(int score, Color sideToMove) {
+    const int sign = (sideToMove == WHITE) ? 1 : -1;
+    if (is_mate_score(score))
+        return std::format("#{}", mate_in_moves(score) * sign);
+    return std::format("{:+.2f}", score * sign / 100.0);
+}
+
+// Reads what comes after "go":
+//   go depth 8                        search 8 plies deep
+//   go movetime 2000                  think for 2 seconds
+//   go wtime 60000 btime 60000 winc 1000 binc 1000 [movestogo 20]
+//                                     play with a clock: the engine picks its own time
+//   go nodes 1000000                  visit this many positions
+//   go infinite  (or just "go")       think until "stop"
+static SearchLimits parse_go(std::istringstream& args) {
+    SearchLimits limits;
+    bool anyLimit = false;
+    std::string token;
+    while (args >> token) {
+        if (token == "infinite")       { limits.infinite = true; }
+        else if (token == "depth")     { args >> limits.depth; }
+        else if (token == "movetime")  { args >> limits.moveTime; }
+        else if (token == "wtime")     { args >> limits.time[WHITE]; }
+        else if (token == "btime")     { args >> limits.time[BLACK]; }
+        else if (token == "winc")      { args >> limits.inc[WHITE]; continue; }  // an increment alone isn't a limit
+        else if (token == "binc")      { args >> limits.inc[BLACK]; continue; }
+        else if (token == "movestogo") { args >> limits.movesToGo; continue; }
+        else if (token == "nodes")     { args >> limits.nodes; }
+        else continue;                 // ignore anything we don't support yet (e.g. ponder)
+        anyLimit = true;
+    }
+    if (!anyLimit)
+        limits.infinite = true;
+    return limits;
+}
+
+// The search running in the background, if there is one.
+struct BackgroundSearch {
+    std::thread thread;
+    std::atomic<bool> stop{false};
+    bool infinite = false;
+
+    // Start searching a copy of the board. Reports each depth as a UCI
+    // "info" line, and the answer as "bestmove".
+    void start(const Board& board, const SearchLimits& limits) {
+        halt();
+        infinite = limits.infinite;
+        thread = std::thread([this, board, limits] {
+            const Move best = search(board, limits, stop, [](const SearchReport& r) {
+                std::string pv;
+                for (Move m : r.pv)
+                    pv += ' ' + m.to_uci();
+                const auto ms = static_cast<std::uint64_t>(std::max<std::int64_t>(1, r.timeMs));
+                say(std::format("info depth {} seldepth {} score {} nodes {} nps {} time {} pv{}\n",
+                                r.depth, r.selDepth, uci_score(r.score), r.nodes,
+                                r.nodes * 1000 / ms, r.timeMs, pv));
+            });
+            say("bestmove " + best.to_uci() + '\n');
+        });
+    }
+
+    // Ask the search to finish now, and wait until it has sent its bestmove.
+    void halt() {
+        if (thread.joinable()) {
+            stop = true;
+            thread.join();
+        }
+        stop = false;
+    }
+
+    // Wait for the search to finish by itself. (An infinite one never
+    // would, so it's told to stop.)
+    void wait() {
+        if (infinite)
+            stop = true;
+        if (thread.joinable())
+            thread.join();
+        stop = false;
+    }
+};
+
+// Debug command (not UCI):  analyze [depth]
+// Thinks about the current position and shows each depth's result as a
+// readable table, with the expected line in standard notation. Without a
+// depth it thinks for 5 seconds. Runs right here (not on the search
+// thread), so it answers before the next command is read.
+static void handle_analyze(const Board& board, std::istringstream& args) {
+    SearchLimits limits;
+    int depth = 0;
+    if (args >> depth && depth > 0)
+        limits.depth = depth;
+    else
+        limits.moveTime = 5000;
+
+    MoveList legal;
+    generate_legal_moves(board, legal);
+    if (legal.size() == 0) {
+        std::cout << (board.in_check() ? "Checkmate: no moves to analyze.\n" : "Stalemate: no moves to analyze.\n") << std::flush;
+        return;
+    }
+
+    std::cout << "Scores are from White's view (+ good for White, #3 = White mates in 3).\n\n"
+              << std::format("{:>7}  {:>7}  {:>11}  {:>8}  {}\n", "depth", "score", "positions", "time", "best line");
+    SearchReport last{};
+    std::atomic<bool> neverStop{false};
+    const Move best = search(board, limits, neverStop, [&](const SearchReport& r) {
+        std::cout << std::format("{:>7}  {:>7}  {:>11}  {:>5} ms  {}\n",
+                                 std::format("{}/{}", r.depth, r.selDepth), human_score(r.score, board.side_to_move()),
+                                 r.nodes, r.timeMs, line_to_san(board, r.pv)) << std::flush;
+        last = r;
+    });
+
+    Board copy = board;  // to_san plays the move to look for check, so it needs a board it may change
+    const auto ms = static_cast<std::uint64_t>(std::max<std::int64_t>(1, last.timeMs));
+    std::cout << std::format("\nBest move: {}   ({} positions in {} ms, {} per second)\n",
+                             to_san(copy, best), last.nodes, last.timeMs, last.nodes * 1000 / ms) << std::flush;
+}
+
 static void print_help() {
     std::cout <<
         "Debug commands (not part of UCI):\n"
@@ -335,11 +483,18 @@ static void print_help() {
         "  test                  run perft on the standard test positions and check the totals\n"
         "  eval                  how the engine scores this position, and what the score is made of\n"
         "  eval board            the board with each piece's square bonus\n"
+        "  analyze [depth]       think, and show each depth's score and best line in standard\n"
+        "                          notation (without a depth: think for 5 seconds)\n"
         "  help                  this list\n"
         "Position commands (UCI):\n"
         "  position startpos [moves ...]    load the starting position, then play the moves\n"
         "  position fen <fen> [moves ...]   load any position, then play the moves\n"
         "  ucinewgame            reset to the starting position\n"
+        "  go depth <n>          search n plies deep, then answer with bestmove\n"
+        "  go movetime <ms>      think for that many milliseconds\n"
+        "  go wtime <ms> btime <ms> [winc <ms> binc <ms>]   play with a clock\n"
+        "  go infinite           think until stop (so does a plain go)\n"
+        "  stop                  answer now with the best move found so far\n"
         "  quit                  exit\n" << std::flush;
 }
 
@@ -347,6 +502,7 @@ int main() {
     init_attack_tables();  // must run before anything uses the attack tables
 
     Board board;  // starts in the standard starting position
+    BackgroundSearch searching;
 
     std::string line;
     while (std::getline(std::cin, line)) {
@@ -355,13 +511,18 @@ int main() {
         std::string cmd;
         args >> cmd;
 
+        // Any command except "isready" ends a search that's still running
+        // (it answers with its bestmove first). "stop" does nothing else.
+        if (cmd != "isready")
+            searching.halt();
+
         if (cmd == "uci") {
             std::cout << "id name MyEngine\n"
                 << "id author Lucas Ma\n"
                 << "uciok\n" << std::flush;
         }
         else if (cmd == "isready") {
-            std::cout << "readyok\n" << std::flush;
+            say("readyok\n");  // may arrive mid-search: answer at once, through the output lock
         }
         else if (cmd == "ucinewgame") {
             board.set_fen(START_FEN);
@@ -412,6 +573,12 @@ int main() {
         else if (cmd == "eval") {
             handle_eval(board, args);
         }
+        else if (cmd == "go") {
+            searching.start(board, parse_go(args));
+        }
+        else if (cmd == "analyze") {
+            handle_analyze(board, args);
+        }
         else if (cmd == "help") {
             print_help();
         }
@@ -419,4 +586,8 @@ int main() {
             break;
         }
     }
+
+    // The input has ended (or "quit"). If commands were piped in from a file
+    // and the last was e.g. "go depth 8", let that search finish and answer.
+    searching.wait();
 }
