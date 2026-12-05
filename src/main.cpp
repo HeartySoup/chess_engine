@@ -14,28 +14,16 @@
 
 // The moves played so far, written like a scoresheet: "1. e4 e5 2. Nf3".
 // Writing a move in SAN needs the position it was played in, so this takes
-// a copy of the board, steps back to before the first move, then replays
-// the moves one at a time, writing each one down.
+// a copy of the board, steps back to before the first move, then hands the
+// moves to line_to_san, which replays them one at a time.
 static std::string game_so_far(const Board& board) {
     Board b = board;  // a copy: the real board isn't touched
     std::vector<Move> moves;
     while (b.moves_made() > 0) {
-        moves.push_back(b.last_move());
+        moves.insert(moves.begin(), b.last_move());  // newest is taken back first, so add at the front
         b.undo_move();
     }
-
-    std::string out;
-    for (auto it = moves.rbegin(); it != moves.rend(); ++it) {  // oldest move first
-        if (!out.empty())
-            out += ' ';
-        if (b.side_to_move() == WHITE)
-            out += std::to_string(b.fullmove_number()) + ". ";
-        else if (out.empty())
-            out += std::to_string(b.fullmove_number()) + "... ";  // the game starts with a black move
-        out += to_san(b, *it);
-        b.make_move(*it);
-    }
-    return out.empty() ? "-" : out;
+    return moves.empty() ? "-" : line_to_san(b, moves);
 }
 
 // The board diagram plus the moves played so far.

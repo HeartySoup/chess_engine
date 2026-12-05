@@ -67,6 +67,21 @@ std::string to_san(Board& board, Move m) {
     return san;
 }
 
+std::string line_to_san(Board board, const std::vector<Move>& moves) {
+    std::string out;
+    for (Move m : moves) {
+        if (!out.empty())
+            out += ' ';
+        if (board.side_to_move() == WHITE)
+            out += std::to_string(board.fullmove_number()) + ". ";
+        else if (out.empty())
+            out += std::to_string(board.fullmove_number()) + "... ";  // the line starts with a black move
+        out += to_san(board, m);
+        board.make_move(m);
+    }
+    return out;
+}
+
 Move parse_san(const Board& board, const std::string& text, std::string& error) {
     // 1. Tidy up: drop check marks, annotations and spaces, and read a zero
     //    as the letter O (people often type 0-0 for castling).

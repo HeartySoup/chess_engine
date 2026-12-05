@@ -1,0 +1,66 @@
+#pragma once
+
+// Search: looking ahead through the moves to find the best one.
+//
+// The engine imagines every move, every reply, every reply to that, and so
+// on to some depth, scores the positions at the end with evaluate(), and
+// works back to the move that leads to the best position it can force.
+
+#include <atomic>
+#include <cstdint>
+#include <functional>
+#include <vector>
+
+#include "board.h"
+#include "move.h"
+
+// Scores are in centipawns from the side to move's view, like evaluate().
+// Checkmate is scored far outside any normal evaluation:
+//   being checkmated right now          -> -MATE_SCORE
+//   giving checkmate in n plies         ->  MATE_SCORE - n
+// So a quicker mate scores higher than a slower one, and the engine goes for
+// the quickest mate (and puts off being mated as long as it can).
+// (A ply is one move by one side: 1. e4 e5 is two plies.)
+inline constexpr int INFINITE_SCORE = 32000;
+inline constexpr int MATE_SCORE = 31000;
+inline constexpr int MAX_PLY = 128;  // the deepest search can ever go
+inline constexpr int MATE_BOUND = MATE_SCORE - MAX_PLY;  // any score beyond this is a mate
+
+inline bool is_mate_score(int score) { return score >= MATE_BOUND || score <= -MATE_BOUND; }
+
+// For a mate score: in how many moves (not plies) the side to move mates.
+// Positive: we give mate in that many moves. Negative: we get mated.
+inline int mate_in_moves(int score) {
+    return score > 0 ? (MATE_SCORE - score + 1) / 2 : -(MATE_SCORE + score) / 2;
+}
+
+// When to stop searching. Anything left at 0 means "no limit of this kind".
+struct SearchLimits {
+    int depth = MAX_PLY - 1;      // stop after finishing this many plies
+    std::int64_t moveTime = 0;    // use exactly this long, in milliseconds
+    std::int64_t time[2] = {};    // time left on each side's clock (ms), by Color
+    std::int64_t inc[2] = {};     // increment per move for each side (ms)
+    int movesToGo = 0;            // moves until the next time control
+    std::uint64_t nodes = 0;      // stop after visiting this many positions
+    bool infinite = false;        // search until told to stop
+};
+
+// What the search found after finishing one depth.
+struct SearchReport {
+    int depth;               // how many plies were searched in full
+    int selDepth;            // the deepest ply reached (captures and checks go further)
+    int score;               // side to move's view, centipawns or a mate score
+    std::uint64_t nodes;     // positions visited so far
+    std::int64_t timeMs;     // time used so far
+    std::vector<Move> pv;    // the "principal variation": the line the engine
+                             // expects, best move first
+};
+
+// Searches the position and returns the best move found (the null move if
+// there are no legal moves).
+//   board        a copy: the search plays its moves on its own board
+//   limits       when to stop
+//   stop         another thread can set this to true to end the search early
+//   onIteration  called after each completed depth, to report progress
+Move search(Board board, const SearchLimits& limits, const std::atomic<bool>& stop,
+            const std::function<void(const SearchReport&)>& onIteration);

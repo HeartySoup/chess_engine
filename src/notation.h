@@ -1,6 +1,7 @@
 #pragma once
 
 #include <string>
+#include <vector>
 
 #include "board.h"
 #include "move.h"
@@ -19,6 +20,13 @@
 // To find that out it plays the move and takes it back, so the board ends
 // up unchanged.
 std::string to_san(Board& board, Move m);
+
+// A series of moves played from `board`, written like a scoresheet:
+// "1. e4 e5 2. Nf3", or "3... Nf6 4. O-O" if Black moves first.
+// Each move needs the position it is played in, so this works on a copy of
+// the board (it's passed by value) and plays the moves on the copy one by
+// one. Returns "" for no moves.
+std::string line_to_san(Board board, const std::vector<Move>& moves);
 
 // Reads a move written in SAN and finds the legal move it means.
 // It's forgiving about common variations: + # ! ? are ignored, 0-0 means
