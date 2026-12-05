@@ -1,3 +1,4 @@
+#include <format>
 #include <iostream>
 #include <sstream>
 #include <string>
@@ -106,6 +107,32 @@ static void handle_attacked(const Board& board, std::istringstream& args) {
     std::cout << bitboard_to_string(map) << std::flush;
 }
 
+// Debug command (not UCI): shows how one square's magic lookup is set up.
+//   magic R a1   (R = rook, B = bishop)
+static void handle_magic(std::istringstream& args) {
+    std::string pieceStr, squareStr;
+    args >> pieceStr >> squareStr;
+
+    Square s = square_from_string(squareStr);
+    const Magic* m = nullptr;
+    if (s != NO_SQUARE) {
+        if (pieceStr == "R" || pieceStr == "r") m = &RookMagics[s];
+        else if (pieceStr == "B" || pieceStr == "b") m = &BishopMagics[s];
+    }
+    if (!m) {
+        std::cout << "usage: magic <R|B> <square>, e.g. magic R a1\n" << std::flush;
+        return;
+    }
+
+    int bits = std::popcount(m->mask);
+    std::cout << "Squares that can block it (the mask):\n"
+              << bitboard_to_string(m->mask) << '\n'
+              << std::format("blocker squares : {}, so {} possible layouts = {} table entries\n", bits, 1 << bits, 1 << bits)
+              << std::format("magic number    : 0x{:016X}\n", m->magic)
+              << std::format("shift           : {} (keep the top {} bits of the product)\n", m->shift, bits)
+              << std::flush;
+}
+
 static void print_help() {
     std::cout <<
         "Debug commands (not part of UCI):\n"
@@ -116,6 +143,7 @@ static void print_help() {
         "  attacks <piece> <sq>  squares that piece would attack from that square\n"
         "  attackers <sq>        pieces (either color) attacking that square\n"
         "  attacked <side>       every square white or black attacks\n"
+        "  magic <R|B> <sq>      how the rook/bishop magic lookup for a square is set up\n"
         "  help                  this list\n"
         "Position commands (UCI):\n"
         "  position startpos     load the starting position\n"
@@ -166,6 +194,9 @@ int main() {
         }
         else if (cmd == "attacked") {
             handle_attacked(board, args);
+        }
+        else if (cmd == "magic") {
+            handle_magic(args);
         }
         else if (cmd == "help") {
             print_help();

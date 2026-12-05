@@ -44,8 +44,8 @@ std::string bitboard_to_string(Bitboard b);
 //
 // The same works for kings, and for pawns, which need one table per color
 // because white pawns capture upward and black pawns downward.
-// (Bishops, rooks and queens are harder: other pieces can block them.
-// They come in part 2.)
+// (Bishops, rooks and queens are harder, because other pieces can block
+// them. They're further down.)
 // ---------------------------------------------------------------------------
 
 // Fills the tables below. Call it once, at the start of main().
@@ -74,12 +74,51 @@ inline Bitboard king_attacks(Square s) { return KingAttacks[s]; }
 // color: an enemy piece there can be captured, and a friendly one is
 // defended. Move generation removes squares with your own pieces later.
 //
-// They walk the board one square at a time, which is simple but not the
-// fastest way. Later they can be swapped for "magic bitboards" (a big lookup
-// table) without changing any code that calls them.
+// How they're looked up: "magic bitboards"
+//
+// For a rook on a given square, only some squares can block it: the ones on
+// its rank and file, not counting the board edge (a piece on the edge
+// square changes nothing, because the ray ends there either way). That's at
+// most 12 squares, so there are at most 2^12 = 4096 ways they can be filled,
+// and each way gives one answer. All the answers are worked out once at
+// startup and stored in a table.
+//
+// The clever part is turning "which of those squares are filled" into a
+// table position fast:
+//   1. keep only the squares that matter:  occupied & mask
+//   2. multiply by this square's "magic" number
+//   3. keep only the top bits of the result (>> shift)
+// The multiplication copies the scattered blocker bits up into the top of
+// the number, where they form the table position. Magic numbers that do
+// this without mixing up two different blocker layouts are found by trial
+// and error when the program starts (see init_magics in bitboard.cpp).
 // ---------------------------------------------------------------------------
-Bitboard bishop_attacks(Square s, Bitboard occupied);
-Bitboard rook_attacks(Square s, Bitboard occupied);
+
+// Everything needed to look up attacks from one square, for bishops or rooks.
+struct Magic {
+    Bitboard mask;      // the squares that can block this piece (edges left out)
+    Bitboard magic;     // the magic multiplier
+    Bitboard* attacks;  // this square's slice of the attack table
+    int shift;          // 64 minus the number of squares in mask
+
+    // Turns "which mask squares are occupied" into a position in the table.
+    unsigned index(Bitboard occupied) const {
+        return unsigned(((occupied & mask) * magic) >> shift);
+    }
+};
+
+extern Magic BishopMagics[SQUARE_NB];
+extern Magic RookMagics[SQUARE_NB];
+
+inline Bitboard bishop_attacks(Square s, Bitboard occupied) {
+    const Magic& m = BishopMagics[s];
+    return m.attacks[m.index(occupied)];
+}
+
+inline Bitboard rook_attacks(Square s, Bitboard occupied) {
+    const Magic& m = RookMagics[s];
+    return m.attacks[m.index(occupied)];
+}
 
 inline Bitboard queen_attacks(Square s, Bitboard occupied) {
     return bishop_attacks(s, occupied) | rook_attacks(s, occupied);
