@@ -1,7 +1,9 @@
 #include "board.h"
 
+#include <algorithm>
 #include <bit>
 #include <charconv>
+#include <format>
 #include <sstream>
 
 namespace {
@@ -77,6 +79,7 @@ void Board::clear() {
     history.clear();
     psq = Score{};
     phase = 0;
+    zobristKey = 0;
 }
 
 // put_piece and remove_piece are the only places pieces get added or taken
@@ -85,6 +88,8 @@ void Board::clear() {
 // adds its value and square bonus, a piece leaving takes them away again.
 // Because undo_move goes through these same two functions, taking a move
 // back restores the totals automatically.
+// The key's piece part works the same way: XOR the piece's number in when it
+// arrives, XOR the same number again when it leaves (which cancels it out).
 void Board::put_piece(Piece p, Square s) {
     Bitboard b = square_bb(s);
     byPiece[p] |= b;           // set bit s in this piece's bitboard
@@ -92,6 +97,7 @@ void Board::put_piece(Piece p, Square s) {
     mailbox[s] = p;
     psq += PSQT[p][s];
     phase += PHASE_WEIGHT[type_of(p)];
+    zobristKey ^= ZOBRIST.piece[p][s];
 }
 
 void Board::remove_piece(Square s) {
@@ -102,6 +108,72 @@ void Board::remove_piece(Square s) {
     mailbox[s] = NO_PIECE;
     psq -= PSQT[p][s];
     phase -= PHASE_WEIGHT[type_of(p)];
+    zobristKey ^= ZOBRIST.piece[p][s];
+}
+
+bool Board::en_passant_possible() const {
+    // A pawn of the side to move that could capture onto the en passant
+    // square stands exactly where a pawn of the *other* color on that square
+    // would attack (the same trick as attackers_to).
+    return epSquare != NO_SQUARE
+        && (pawn_attacks(opposite(sideToMove), epSquare) & pieces(sideToMove, PAWN)) != 0;
+}
+
+Key Board::state_key() const {
+    Key k = ZOBRIST.castling[castling];
+    if (en_passant_possible())
+        k ^= ZOBRIST.enPassantFile[file_of(epSquare)];
+    if (sideToMove == BLACK)
+        k ^= ZOBRIST.blackToMove;
+    return k;
+}
+
+Key Board::key_from_scratch() const {
+    Key k = 0;
+    for (int s = 0; s < SQUARE_NB; ++s)
+        if (mailbox[s] != NO_PIECE)
+            k ^= ZOBRIST.piece[mailbox[s]][s];
+    return k ^ state_key();
+}
+
+// Has this position occurred before? Each entry in `history` holds the key
+// from before its move, so history[n - k].key is the position k plies ago.
+//   - Only every second entry can match: the side to move must be the same.
+//   - The nearest candidate is 4 plies back. (2 plies back would mean both
+//     sides' moves cancelled out, which no move can do.)
+//   - Pawn moves and captures can't be undone, so nothing before the last one
+//     can repeat. The halfmove clock says how long ago that was.
+int Board::repetitions() const {
+    const int n = int(history.size());
+    const int lookBack = std::min(halfmoveClock, n);
+    int count = 0;
+    for (int k = 4; k <= lookBack; k += 2)
+        if (history[n - k].key == zobristKey)
+            ++count;
+    return count;
+}
+
+// The rules only make the *third* occurrence a draw. But inside the search,
+// a single repeat is scored as a draw: if a position comes back, whoever
+// steered it back could do the same again, and again, so it's a draw if
+// that side wants one. Scoring it 0 straight away also stops the search
+// going round in circles.
+// Positions from the real game, before the search began, are different: the
+// players may not want to repeat them. Those only count as a draw when this
+// would be the third time.
+bool Board::is_repetition(int searchPly) const {
+    const int n = int(history.size());
+    const int lookBack = std::min(halfmoveClock, n);
+    int earlierInGame = 0;
+    for (int k = 4; k <= lookBack; k += 2) {
+        if (history[n - k].key != zobristKey)
+            continue;
+        if (k <= searchPly)
+            return true;  // repeats a position from inside the search
+        if (++earlierInGame == 2)
+            return true;  // third time, counting the real game
+    }
+    return false;
 }
 
 void Board::move_piece(Square from, Square to) {
@@ -118,7 +190,12 @@ void Board::make_move(Move m) {
     const Piece moving = mailbox[from];
 
     // Save what undo_move will need, before anything changes.
-    UndoInfo undo{ m, NO_PIECE, castling, epSquare, halfmoveClock };
+    UndoInfo undo{ m, NO_PIECE, castling, epSquare, halfmoveClock, zobristKey };
+
+    // The key: the pieces' part is kept by put_piece/remove_piece below. The
+    // rest (castling, en passant, side to move) is taken out now, and the
+    // new version is put back in at the end, once everything has changed.
+    zobristKey ^= state_key();
 
     // 1. Take the captured piece off the board. For en passant it isn't on
     //    the target square but just behind it.
@@ -159,6 +236,7 @@ void Board::make_move(Move m) {
         ++fullmoveNumber;
 
     sideToMove = opposite(us);
+    zobristKey ^= state_key();
     history.push_back(undo);
 }
 
@@ -198,6 +276,10 @@ void Board::undo_move() {
         Square where = (m.flag() == EP_CAPTURE) ? ep_victim_square(to, us) : to;
         put_piece(undo.captured, where);
     }
+
+    // The pieces moving back changed the key, but simply putting back the
+    // saved one is quicker than working out the rest.
+    zobristKey = undo.key;
 }
 
 bool Board::set_fen(const std::string& fen) {
@@ -298,6 +380,8 @@ bool Board::parse_fen(const std::string& fen) {
     if (!fullmove.empty() && !parse_non_negative_int(fullmove, fullmoveNumber)) return false;
     if (fullmoveNumber == 0) fullmoveNumber = 1;  // some tools write 0; treat it as 1
 
+    // The pieces are in the key already (put_piece); add the rest.
+    zobristKey ^= state_key();
     return true;
 }
 
@@ -406,6 +490,13 @@ std::string Board::to_string() const {
     if (!check) out << " -";
     while (check) out << ' ' << square_to_string(pop_lsb(check));
     out << '\n'
-        << "FEN          : " << fen() << '\n';
+        << "FEN          : " << fen() << '\n'
+        << std::format("Key          : {:016X}\n", zobristKey);
+    const int seen = repetitions();
+    if (seen > 0) {
+        const int time = seen + 1;
+        out << "Repetition   : " << time << (time == 2 ? "nd" : time == 3 ? "rd" : "th")
+            << " time this position has appeared" << (time >= 3 ? " (a draw by threefold repetition)" : "") << '\n';
+    }
     return out.str();
 }

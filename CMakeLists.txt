@@ -14,6 +14,7 @@ add_executable(engine
     src/psqt.cpp
     src/evaluate.cpp
     src/search.cpp
+    src/tt.cpp
 )
 
 if(MSVC)

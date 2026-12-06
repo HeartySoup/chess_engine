@@ -7,6 +7,7 @@
 #include "move.h"
 #include "psqt.h"
 #include "types.h"
+#include "zobrist.h"
 
 inline constexpr char START_FEN[] = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
 
@@ -76,6 +77,31 @@ public:
     // with only kings and pawns. See PHASE_WEIGHT in psqt.h.
     int game_phase() const { return phase; }
 
+    // --- The position's key (Zobrist hashing, see zobrist.h) ---
+    // A 64-bit fingerprint: the same position always has the same key, and
+    // different positions (almost) never do. Kept up to date as moves are
+    // made, like the evaluation totals.
+    Key key() const { return zobristKey; }
+    // The same key, added up from scratch. Slower; for tests and the `key` command.
+    Key key_from_scratch() const;
+    // Could the side to move capture en passant right now (ignoring pins)?
+    // Only then is the en passant square part of the key. After 1. e4 with
+    // no black pawn on d4 or f4, nobody can take on e3, so the position is
+    // the same as one where that pawn arrived on e4 earlier.
+    bool en_passant_possible() const;
+
+    // --- Repetition ---
+    // How many times this exact position (same pieces, side to move,
+    // castling and en passant rights) occurred earlier in the game.
+    // 2 means this is the third time: a draw by threefold repetition.
+    int repetitions() const;
+    // For search: should this position be scored as a draw by repetition?
+    // `searchPly` = how many of the moves played so far are the search's own
+    // (the rest are the real game, before the search began). True if it
+    // repeats a position from inside the search, or if it's the third time
+    // counting the real game. See board.cpp for why.
+    bool is_repetition(int searchPly) const;
+
     // --- Making and taking back moves ---
     // Plays a move. It must be at least pseudo-legal in this position.
     void make_move(Move m);
@@ -92,6 +118,8 @@ private:
     void remove_piece(Square s);
     void move_piece(Square from, Square to);
     bool parse_fen(const std::string& fen);
+    // The part of the key that isn't pieces: castling rights, en passant, side to move.
+    Key state_key() const;
 
     // Everything make_move changes that undo_move can't work out on its own.
     // (Where the piece came from and went to is in the move itself; what was
@@ -102,6 +130,7 @@ private:
         int castling;
         Square epSquare;
         int halfmoveClock;
+        Key key;            // the key before the move: also the list of earlier positions, for repetitions
     };
     std::vector<UndoInfo> history;  // one entry per move played, newest last
 
@@ -120,4 +149,6 @@ private:
     // Running totals for evaluation (see psq_score and game_phase)
     Score psq;
     int phase;
+
+    Key zobristKey;  // see key()
 };

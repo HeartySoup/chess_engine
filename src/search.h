@@ -13,6 +13,7 @@
 
 #include "board.h"
 #include "move.h"
+#include "tt.h"
 
 // Scores are in centipawns from the side to move's view, like evaluate().
 // Checkmate is scored far outside any normal evaluation:
@@ -54,13 +55,26 @@ struct SearchReport {
     std::int64_t timeMs;     // time used so far
     std::vector<Move> pv;    // the "principal variation": the line the engine
                              // expects, best move first
+    std::uint64_t ttCutoffs; // positions the transposition table answered, so they
+                             // weren't searched again
+    int hashfull;            // how full the table is, in thousandths
 };
 
 // Searches the position and returns the best move found (the null move if
 // there are no legal moves).
-//   board        a copy: the search plays its moves on its own board
+//   board        a copy: the search plays its moves on its own board. Its
+//                move history is the game so far, which repetition needs.
 //   limits       when to stop
+//   tt           the transposition table. It's kept between searches, so
+//                what one search learns helps the next.
 //   stop         another thread can set this to true to end the search early
 //   onIteration  called after each completed depth, to report progress
-Move search(Board board, const SearchLimits& limits, const std::atomic<bool>& stop,
+Move search(Board board, const SearchLimits& limits, TranspositionTable& tt,
+            const std::atomic<bool>& stop,
             const std::function<void(const SearchReport&)>& onIteration);
+
+// The line the table remembers from this position: its best move, then the
+// best move stored for the position after that, and so on. Stops where the
+// table has no move, or the move isn't legal (two positions sharing a slot),
+// or the line repeats, or after maxLength moves.
+std::vector<Move> line_from_tt(Board board, const TranspositionTable& tt, int maxLength);

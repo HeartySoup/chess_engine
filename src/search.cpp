@@ -24,6 +24,32 @@ bool is_noisy(Move m) {
     return m.is_capture() || m.flag() == QUEEN_PROMO;
 }
 
+bool is_legal(const Board& board, Move m) {
+    MoveList moves;
+    generate_legal_moves(board, moves);
+    return std::find(moves.begin(), moves.end(), m) != moves.end();
+}
+
+// Mate scores count plies from the root: "mate in 5 plies from where the
+// search started". But the table is shared by every path through the tree,
+// and the same position can be reached at different plies. So the table
+// stores mates counted from the position itself, and they're converted on
+// the way in and out. (Other scores don't depend on the path and pass
+// through unchanged.)
+//   Found at ply 3: mate 5 plies from the root = 2 plies from here.
+//   Stored: "2 plies from here". Met again at ply 7: 7 + 2 = 9 from the root.
+int score_to_tt(int score, int ply) {
+    if (score >= MATE_BOUND) return score + ply;
+    if (score <= -MATE_BOUND) return score - ply;
+    return score;
+}
+
+int score_from_tt(int score, int ply) {
+    if (score >= MATE_BOUND) return score - ply;
+    if (score <= -MATE_BOUND) return score + ply;
+    return score;
+}
+
 // Moves are tried best-looking first, picked one at a time: find the
 // highest-scoring move not tried yet and swap it into place i. When an early
 // move causes a cutoff, the rest of the list never needs sorting at all.
@@ -41,15 +67,16 @@ void pick_next(MoveList& moves, int scores[], int i) {
 // clock, and what earlier searches learned about good moves.
 class Searcher {
 public:
-    Searcher(Board& board, const SearchLimits& limits, const std::atomic<bool>& stop)
-        : board(board), limits(limits), stopSignal(stop), start(Clock::now()) {}
+    Searcher(Board& board, const SearchLimits& limits, TranspositionTable& tt, const std::atomic<bool>& stop)
+        : board(board), limits(limits), tt(tt), stopSignal(stop), start(Clock::now()) {}
 
     Move run(const std::function<void(const SearchReport&)>& onIteration);
 
 private:
     int negamax(int depth, int ply, int alpha, int beta, PvLine& pv);
     int quiescence(int ply, int alpha, int beta);
-    int move_order_score(Move m, int ply) const;
+    int move_order_score(Move m, int ply, Move ttMove) const;
+    void extend_pv(PvLine& pv) const;
     void plan_time();
     void check_limits();
     std::int64_t elapsed_ms() const {
@@ -58,6 +85,7 @@ private:
 
     Board& board;
     const SearchLimits& limits;
+    TranspositionTable& tt;
     const std::atomic<bool>& stopSignal;
     Clock::time_point start;
 
@@ -67,6 +95,7 @@ private:
 
     int rootDepth = 0;           // the depth being searched right now
     std::uint64_t nodes = 0;
+    std::uint64_t ttCutoffs = 0;
     int selDepth = 0;
     PvLine previousPv;           // the best line from the last finished depth
     Move killers[MAX_PLY][2];    // per ply, two quiet moves that recently caused a cutoff
@@ -87,6 +116,7 @@ Move Searcher::run(const std::function<void(const SearchReport&)>& onIteration) 
         return Move();  // checkmate or stalemate: nothing to play
 
     plan_time();
+    tt.new_search();
     Move best;
     const int maxDepth = std::min(limits.depth, MAX_PLY - 1);
 
@@ -98,9 +128,10 @@ Move Searcher::run(const std::function<void(const SearchReport&)>& onIteration) 
             break;  // this depth didn't finish: its result can't be trusted, keep the last one
 
         best = pv.moves[0];
+        extend_pv(pv);
         previousPv = pv;
         onIteration({rootDepth, selDepth, score, nodes, elapsed_ms(),
-                     std::vector<Move>(pv.moves, pv.moves + pv.length)});
+                     std::vector<Move>(pv.moves, pv.moves + pv.length), ttCutoffs, tt.hashfull()});
 
         if (limits.infinite)
             continue;  // keep going until told to stop
@@ -159,8 +190,35 @@ int Searcher::negamax(int depth, int ply, int alpha, int beta, PvLine& pv) {
     if (stopped)
         return 0;
     selDepth = std::max(selDepth, ply);
+
+    // Draw by repetition (see Board::is_repetition). This must come before
+    // the table: a stored score was worked out without knowing which moves
+    // led to the position, so it can't know about repetitions.
+    if (ply > 0 && board.is_repetition(ply))
+        return 0;
     if (ply >= MAX_PLY - 1)
         return evaluate(board);
+
+    // Has this position been searched before? Then its best move is the
+    // best guess here too. And if that search went at least as deep as this
+    // one needs, its score may settle things without searching at all:
+    //   EXACT              the score is known
+    //   LOWER and >= beta  at least beta: the opponent won't allow this (cutoff)
+    //   UPPER and <= alpha at most alpha: no better than what we have elsewhere
+    // Not at the root, which must search to choose a move. And not near the
+    // 50-move limit, which a stored score doesn't know about either.
+    Move ttMove;
+    if (const TTEntry* entry = tt.probe(board.key())) {
+        ttMove = entry->move;
+        const int ttScore = score_from_tt(entry->score, ply);
+        if (ply > 0 && entry->depth >= depth && board.halfmove_clock() < 90
+            && (entry->bound == Bound::EXACT
+                || (entry->bound == Bound::LOWER && ttScore >= beta)
+                || (entry->bound == Bound::UPPER && ttScore <= alpha))) {
+            ++ttCutoffs;
+            return ttScore;
+        }
+    }
 
     MoveList moves;
     generate_legal_moves(board, moves);
@@ -171,9 +229,11 @@ int Searcher::negamax(int depth, int ply, int alpha, int beta, PvLine& pv) {
 
     int scores[256];
     for (int i = 0; i < moves.size(); ++i)
-        scores[i] = move_order_score(moves.moves[i], ply);
+        scores[i] = move_order_score(moves.moves[i], ply, ttMove);
 
+    const int alphaAtStart = alpha;
     int best = -INFINITE_SCORE;
+    Move bestMove;
     PvLine childPv;
     for (int i = 0; i < moves.size(); ++i) {
         pick_next(moves, scores, i);
@@ -191,6 +251,7 @@ int Searcher::negamax(int depth, int ply, int alpha, int beta, PvLine& pv) {
                 // A new best move. The best line from here is this move
                 // followed by the best line found below it.
                 alpha = score;
+                bestMove = m;
                 pv.moves[0] = m;
                 std::copy(childPv.moves, childPv.moves + childPv.length, pv.moves + 1);
                 pv.length = childPv.length + 1;
@@ -207,6 +268,14 @@ int Searcher::negamax(int depth, int ply, int alpha, int beta, PvLine& pv) {
             break;
         }
     }
+
+    // Remember what was found. What the score means depends on how the
+    // search here ended (see Bound in tt.h). If no move beat alpha, there's
+    // no best move to remember: they were all "too weak", by unknown amounts.
+    const Bound bound = best >= beta           ? Bound::LOWER
+                      : best > alphaAtStart    ? Bound::EXACT
+                                               : Bound::UPPER;
+    tt.store(board.key(), depth, score_to_tt(best, ply), bound, bestMove);
     return best;
 }
 
@@ -252,7 +321,7 @@ int Searcher::quiescence(int ply, int alpha, int beta) {
             moves.add(m);
     int scores[256];
     for (int i = 0; i < moves.size(); ++i)
-        scores[i] = move_order_score(moves.moves[i], ply);
+        scores[i] = move_order_score(moves.moves[i], ply, Move());
 
     for (int i = 0; i < moves.size(); ++i) {
         pick_next(moves, scores, i);
@@ -276,7 +345,11 @@ int Searcher::quiescence(int ply, int alpha, int beta) {
 // Move ordering: alpha-beta cuts the most when the best move is tried first,
 // so guess which moves look best. Higher number = tried earlier.
 // ---------------------------------------------------------------------------
-int Searcher::move_order_score(Move m, int ply) const {
+int Searcher::move_order_score(Move m, int ply, Move ttMove) const {
+    // 0. The best move the transposition table remembers for this position.
+    if (m == ttMove)
+        return 2'000'000;
+
     // 1. The move the last, shallower search played at this ply in its best
     //    line. It's very often still the best.
     if (ply < previousPv.length && m == previousPv.moves[ply])
@@ -302,6 +375,22 @@ int Searcher::move_order_score(Move m, int ply) const {
 
     // 5. Everything else, in the order it was generated.
     return 0;
+}
+
+// The best line can end early: where the search met a position the table
+// already had an exact score for, it took that score and searched no
+// further, so nothing below it was collected. The rest of the line is still
+// in the table, though, so follow the stored best moves from there.
+void Searcher::extend_pv(PvLine& pv) const {
+    if (pv.length >= rootDepth)
+        return;
+    Board end = board;
+    for (int i = 0; i < pv.length; ++i)
+        end.make_move(pv.moves[i]);
+    if (end.is_repetition(pv.length) || end.halfmove_clock() >= 100)
+        return;  // the line really does end here, in a draw
+    for (Move m : line_from_tt(end, tt, rootDepth - pv.length))
+        pv.moves[pv.length++] = m;
 }
 
 // ---------------------------------------------------------------------------
@@ -341,8 +430,23 @@ void Searcher::check_limits() {
 
 }  // namespace
 
-Move search(Board board, const SearchLimits& limits, const std::atomic<bool>& stop,
+Move search(Board board, const SearchLimits& limits, TranspositionTable& tt,
+            const std::atomic<bool>& stop,
             const std::function<void(const SearchReport&)>& onIteration) {
-    Searcher searcher(board, limits, stop);
+    Searcher searcher(board, limits, tt, stop);
     return searcher.run(onIteration);
+}
+
+std::vector<Move> line_from_tt(Board board, const TranspositionTable& tt, int maxLength) {
+    std::vector<Move> line;
+    while (int(line.size()) < maxLength) {
+        const TTEntry* entry = tt.probe(board.key());
+        if (!entry || entry->move.is_null() || !is_legal(board, entry->move))
+            break;
+        board.make_move(entry->move);
+        line.push_back(entry->move);
+        if (board.is_repetition(int(line.size())))
+            break;  // going round in a circle
+    }
+    return line;
 }

@@ -1,4 +1,5 @@
 #include <atomic>
+#include <cctype>
 #include <chrono>
 #include <format>
 #include <iostream>
@@ -15,6 +16,8 @@
 #include "notation.h"
 #include "perft.h"
 #include "search.h"
+#include "tt.h"
+#include "zobrist.h"
 
 // The moves played so far, written like a scoresheet: "1. e4 e5 2. Nf3".
 // Writing a move in SAN needs the position it was played in, so this takes
@@ -389,18 +392,20 @@ struct BackgroundSearch {
 
     // Start searching a copy of the board. Reports each depth as a UCI
     // "info" line, and the answer as "bestmove".
-    void start(const Board& board, const SearchLimits& limits) {
+    // The table is shared, not copied: nothing else touches it while the
+    // search runs, because every command except isready halts the search first.
+    void start(const Board& board, const SearchLimits& limits, TranspositionTable& tt) {
         halt();
         infinite = limits.infinite;
-        thread = std::thread([this, board, limits] {
-            const Move best = search(board, limits, stop, [](const SearchReport& r) {
+        thread = std::thread([this, board, limits, &tt] {
+            const Move best = search(board, limits, tt, stop, [](const SearchReport& r) {
                 std::string pv;
                 for (Move m : r.pv)
                     pv += ' ' + m.to_uci();
                 const auto ms = static_cast<std::uint64_t>(std::max<std::int64_t>(1, r.timeMs));
-                say(std::format("info depth {} seldepth {} score {} nodes {} nps {} time {} pv{}\n",
+                say(std::format("info depth {} seldepth {} score {} nodes {} nps {} hashfull {} time {} pv{}\n",
                                 r.depth, r.selDepth, uci_score(r.score), r.nodes,
-                                r.nodes * 1000 / ms, r.timeMs, pv));
+                                r.nodes * 1000 / ms, r.hashfull, r.timeMs, pv));
             });
             say("bestmove " + best.to_uci() + '\n');
         });
@@ -431,7 +436,7 @@ struct BackgroundSearch {
 // readable table, with the expected line in standard notation. Without a
 // depth it thinks for 5 seconds. Runs right here (not on the search
 // thread), so it answers before the next command is read.
-static void handle_analyze(const Board& board, std::istringstream& args) {
+static void handle_analyze(const Board& board, std::istringstream& args, TranspositionTable& tt) {
     SearchLimits limits;
     int depth = 0;
     if (args >> depth && depth > 0)
@@ -450,7 +455,7 @@ static void handle_analyze(const Board& board, std::istringstream& args) {
               << std::format("{:>7}  {:>7}  {:>11}  {:>8}  {}\n", "depth", "score", "positions", "time", "best line");
     SearchReport last{};
     std::atomic<bool> neverStop{false};
-    const Move best = search(board, limits, neverStop, [&](const SearchReport& r) {
+    const Move best = search(board, limits, tt, neverStop, [&](const SearchReport& r) {
         std::cout << std::format("{:>7}  {:>7}  {:>11}  {:>5} ms  {}\n",
                                  std::format("{}/{}", r.depth, r.selDepth), human_score(r.score, board.side_to_move()),
                                  r.nodes, r.timeMs, line_to_san(board, r.pv)) << std::flush;
@@ -460,7 +465,111 @@ static void handle_analyze(const Board& board, std::istringstream& args) {
     Board copy = board;  // to_san plays the move to look for check, so it needs a board it may change
     const auto ms = static_cast<std::uint64_t>(std::max<std::int64_t>(1, last.timeMs));
     std::cout << std::format("\nBest move: {}   ({} positions in {} ms, {} per second)\n",
-                             to_san(copy, best), last.nodes, last.timeMs, last.nodes * 1000 / ms) << std::flush;
+                             to_san(copy, best), last.nodes, last.timeMs, last.nodes * 1000 / ms)
+              << std::format("Transposition table: {} positions answered from memory instead of searched; {:.1f}% full\n",
+                             last.ttCutoffs, last.hashfull / 10.0) << std::flush;
+}
+
+// The castling rights as FEN writes them: "KQkq", or "-" for none.
+static std::string castling_string(int rights) {
+    std::string s;
+    if (rights & WHITE_OO)  s += 'K';
+    if (rights & WHITE_OOO) s += 'Q';
+    if (rights & BLACK_OO)  s += 'k';
+    if (rights & BLACK_OOO) s += 'q';
+    return s.empty() ? "-" : s;
+}
+
+// Debug command (not UCI): how this position's key is put together from the
+// random numbers in zobrist.h, and a check that it equals the key the board
+// has been keeping up to date move by move.
+static void handle_key(const Board& board) {
+    std::cout << "This position's key is all of these numbers XORed together:\n\n";
+    int shown = 0;
+    for (int s = 0; s < SQUARE_NB; ++s) {
+        const Piece p = board.piece_on(Square(s));
+        if (p == NO_PIECE)
+            continue;
+        std::cout << std::format("  {} {}  {:016X}", piece_to_char(p), square_to_string(Square(s)), ZOBRIST.piece[p][s])
+                  << (++shown % 3 == 0 ? "\n" : "");
+    }
+    if (shown % 3 != 0)
+        std::cout << '\n';
+
+    const int rights = board.castling_rights();
+    std::cout << std::format("\n  castling {:<6}  {:016X}{}\n", castling_string(rights), ZOBRIST.castling[rights],
+                             rights == 0 ? "  (no rights: adds nothing)" : "");
+    const Square ep = board.ep_square();
+    if (board.en_passant_possible())
+        std::cout << std::format("  en passant {}     {:016X}  (the {}-file)\n", square_to_string(ep),
+                                 ZOBRIST.enPassantFile[file_of(ep)], char('a' + file_of(ep)));
+    else if (ep != NO_SQUARE)
+        std::cout << "  en passant -      (" << square_to_string(ep)
+                  << " is the en passant square, but no pawn can take there, so it doesn't count)\n";
+    if (board.side_to_move() == BLACK)
+        std::cout << std::format("  black to move    {:016X}\n", ZOBRIST.blackToMove);
+    else
+        std::cout << "  white to move    (adds nothing: only black to move has a number)\n";
+
+    const Key scratch = board.key_from_scratch();
+    std::cout << std::format("  ---------------------------\n  key              {:016X}\n\n", scratch)
+              << std::format("The board's running key: {:016X}  ({})\n", board.key(),
+                             scratch == board.key() ? "the same" : "DIFFERENT: that's a bug") << std::flush;
+}
+
+// Debug command (not UCI): what the transposition table remembers about
+// this position, and the line it leads to.
+static void handle_tt(const Board& board, const TranspositionTable& tt) {
+    if (tt.slots() == 0) {
+        std::cout << "The transposition table is off (Hash 0). Turn it on with: setoption name Hash value 16\n" << std::flush;
+        return;
+    }
+    std::cout << std::format("Transposition table: {} MB, {} slots, {:.1f}% of them in use\n\n",
+                             tt.megabytes(), tt.slots(), tt.hashfull() / 10.0);
+    const TTEntry* entry = tt.probe(board.key());
+    if (!entry) {
+        std::cout << std::format("Nothing stored for this position (key {:016X}). Try analyze first.\n", board.key()) << std::flush;
+        return;
+    }
+    // Stored scores are from the side to move's view; people read White's.
+    // Flipping the view also flips "at least" and "at most".
+    const Color us = board.side_to_move();
+    const char* bound = entry->bound == Bound::EXACT ? "exactly"
+                      : ((entry->bound == Bound::LOWER) == (us == WHITE)) ? "at least" : "at most";
+    Board copy = board;  // to_san plays the move to look for check
+    std::cout << std::format("This position (key {:016X}):\n", board.key())
+              << "  best move : " << (entry->move.is_null() ? std::string("none stored") : to_san(copy, entry->move)) << '\n'
+              << std::format("  score     : {} {} (White's view)\n", bound, human_score(entry->score, us))
+              << std::format("  depth     : {} plies\n", int(entry->depth));
+    const std::vector<Move> line = line_from_tt(board, tt, 40);
+    std::cout << "\nThe line the table remembers: " << (line.empty() ? std::string("-") : line_to_san(board, line))
+              << '\n' << std::flush;
+}
+
+// UCI:  setoption name Hash value 64    the table's size in MB (0 turns it off)
+//       setoption name Clear Hash       empty the table
+static void handle_setoption(std::istringstream& args, TranspositionTable& tt) {
+    std::string token, name, value;
+    args >> token;  // "name"
+    while (args >> token && token != "value")
+        name += (name.empty() ? "" : " ") + token;
+    args >> value;
+    for (char& c : name)
+        c = char(std::tolower(static_cast<unsigned char>(c)));  // option names ignore case
+
+    if (name == "hash") {
+        int mb = -1;
+        try { mb = std::stoi(value); } catch (...) {}
+        if (mb < 0 || mb > 4096) {
+            std::cout << "info string Hash must be a number of MB from 0 to 4096\n" << std::flush;
+            return;
+        }
+        tt.resize(std::size_t(mb));
+    } else if (name == "clear hash") {
+        tt.clear();
+    } else {
+        std::cout << "info string unknown option '" << name << "'\n" << std::flush;
+    }
 }
 
 static void print_help() {
@@ -485,11 +594,15 @@ static void print_help() {
         "  eval board            the board with each piece's square bonus\n"
         "  analyze [depth]       think, and show each depth's score and best line in standard\n"
         "                          notation (without a depth: think for 5 seconds)\n"
+        "  key                   how this position's Zobrist key is made\n"
+        "  tt                    what the transposition table remembers about this position\n"
         "  help                  this list\n"
         "Position commands (UCI):\n"
         "  position startpos [moves ...]    load the starting position, then play the moves\n"
         "  position fen <fen> [moves ...]   load any position, then play the moves\n"
-        "  ucinewgame            reset to the starting position\n"
+        "  ucinewgame            reset to the starting position and empty the table\n"
+        "  setoption name Hash value <MB>   transposition table size (default 16; 0 = off)\n"
+        "  setoption name Clear Hash        empty the transposition table\n"
         "  go depth <n>          search n plies deep, then answer with bestmove\n"
         "  go movetime <ms>      think for that many milliseconds\n"
         "  go wtime <ms> btime <ms> [winc <ms> binc <ms>]   play with a clock\n"
@@ -502,6 +615,7 @@ int main() {
     init_attack_tables();  // must run before anything uses the attack tables
 
     Board board;  // starts in the standard starting position
+    TranspositionTable tt;  // the search's memory, kept from one search to the next
     BackgroundSearch searching;
 
     std::string line;
@@ -519,13 +633,19 @@ int main() {
         if (cmd == "uci") {
             std::cout << "id name MyEngine\n"
                 << "id author Lucas Ma\n"
+                << std::format("option name Hash type spin default {} min 1 max 4096\n", TranspositionTable::DEFAULT_MB)
+                << "option name Clear Hash type button\n"
                 << "uciok\n" << std::flush;
+        }
+        else if (cmd == "setoption") {
+            handle_setoption(args, tt);
         }
         else if (cmd == "isready") {
             say("readyok\n");  // may arrive mid-search: answer at once, through the output lock
         }
         else if (cmd == "ucinewgame") {
             board.set_fen(START_FEN);
+            tt.clear();  // a new game: nothing remembered from the last one is any use
         }
         else if (cmd == "position") {
             handle_position(board, args);
@@ -574,10 +694,16 @@ int main() {
             handle_eval(board, args);
         }
         else if (cmd == "go") {
-            searching.start(board, parse_go(args));
+            searching.start(board, parse_go(args), tt);
         }
         else if (cmd == "analyze") {
-            handle_analyze(board, args);
+            handle_analyze(board, args, tt);
+        }
+        else if (cmd == "key") {
+            handle_key(board);
+        }
+        else if (cmd == "tt") {
+            handle_tt(board, tt);
         }
         else if (cmd == "help") {
             print_help();
