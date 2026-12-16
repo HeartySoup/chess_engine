@@ -1,0 +1,319 @@
+// Tests for the search. Prints "all checks passed", or each check that failed.
+// Takes several minutes: the first part compares the search against plain
+// minimax, which looks at every move and is very slow.
+
+#include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <cstdio>
+#include <cstdlib>
+#include <string>
+#include <thread>
+#include <vector>
+
+#include "evaluate.h"
+#include "movegen.h"
+#include "notation.h"
+#include "perft.h"
+#include "search.h"
+
+static int failures = 0;
+#define CHECK(cond) do { if (!(cond)) { std::printf("FAIL line %d: %s\n", __LINE__, #cond); ++failures; } } while (0)
+
+// The search with every technique on, and with only the ones that never change the answer.
+static const SearchOptions ALL_ON;
+static const SearchOptions EXACT = { .history = true, .pvs = true, .aspiration = true, .nullMove = false, .lmr = false };
+
+// ---- Plain minimax: the engine's rules, but no pruning, no ordering, no table ----
+static long long refNodes = 0;
+static long long REF_BUDGET = 3'000'000;  // positions the reference may visit before giving up
+static bool is_noisy(Move m) { return m.is_capture() || m.flag() == QUEEN_PROMO; }
+
+static int ref_qsearch(Board& b, int ply) {
+    if (++refNodes > REF_BUDGET) return 0;
+    if (ply >= MAX_PLY - 1) return evaluate(b);
+    const bool inCheck = b.in_check();
+    int best = inCheck ? -INFINITE_SCORE : evaluate(b);
+    MoveList all; generate_legal_moves(b, all);
+    if (inCheck && all.size() == 0) return -MATE_SCORE + ply;
+    for (Move m : all) {
+        if (!inCheck && !is_noisy(m)) continue;
+        b.make_move(m); const int s = -ref_qsearch(b, ply + 1); b.undo_move();
+        best = std::max(best, s);
+    }
+    return best;
+}
+
+// The same capture search with alpha-beta, written separately from the engine's. Used at the
+// leaves of the deeper comparisons so they stay affordable (it's checked itself at depth 1,
+// against ref_qsearch above, which doesn't prune at all).
+static bool useAbLeaves = false;
+static int ab_qsearch(Board& b, int ply, int alpha, int beta) {
+    if (++refNodes > REF_BUDGET) return 0;
+    if (ply >= MAX_PLY - 1) return evaluate(b);
+    const bool inCheck = b.in_check();
+    int best = -INFINITE_SCORE;
+    if (!inCheck) { best = evaluate(b); if (best >= beta) return best; if (best > alpha) alpha = best; }
+    MoveList all; generate_legal_moves(b, all);
+    if (inCheck && all.size() == 0) return -MATE_SCORE + ply;
+    for (Move m : all) {
+        if (!inCheck && !is_noisy(m)) continue;
+        b.make_move(m); const int s = -ab_qsearch(b, ply + 1, -beta, -alpha); b.undo_move();
+        if (s > best) { best = s; if (s > alpha) alpha = s; if (alpha >= beta) break; }
+    }
+    return best;
+}
+
+static int ref_negamax(Board& b, int depth, int ply) {
+    const bool inCheck = b.in_check();
+    if (inCheck) ++depth;
+    if (depth <= 0) return useAbLeaves ? ab_qsearch(b, ply, -INFINITE_SCORE, INFINITE_SCORE) : ref_qsearch(b, ply);
+    if (++refNodes > REF_BUDGET) return 0;
+    if (ply > 0 && b.is_repetition(ply)) return 0;
+    if (ply >= MAX_PLY - 1) return evaluate(b);
+    MoveList moves; generate_legal_moves(b, moves);
+    if (moves.size() == 0) return inCheck ? -MATE_SCORE + ply : 0;
+    if (ply > 0 && b.halfmove_clock() >= 100) return 0;
+    int best = -INFINITE_SCORE;
+    for (Move m : moves) { b.make_move(m); best = std::max(best, -ref_negamax(b, depth - 1, ply + 1)); b.undo_move(); }
+    return best;
+}
+
+static bool legal_here(const Board& b, Move m) {
+    MoveList l; generate_legal_moves(b, l);
+    return std::find(l.begin(), l.end(), m) != l.end();
+}
+
+// Every reported line must be a series of legal moves (the table can extend it, so check).
+static long linesChecked = 0;
+static void check_line(const Board& root, const std::vector<Move>& line) {
+    Board b = root; ++linesChecked;
+    for (Move m : line) {
+        if (!legal_here(b, m)) { std::printf("FAIL illegal move %s in a reported line from %s\n", m.to_uci().c_str(), root.fen().c_str()); ++failures; return; }
+        b.make_move(m);
+    }
+}
+
+static TranspositionTable noTable(0);
+struct Result { Move best; SearchReport last{}; int reports = 0; };
+static Result run(const Board& b, SearchLimits limits, const SearchOptions& options = ALL_ON, TranspositionTable& tt = noTable) {
+    Result r; std::atomic<bool> stop{false};
+    r.best = search(b, limits, options, tt, stop, [&](const SearchReport& rep) { r.last = rep; ++r.reports; check_line(b, rep.pv); });
+    return r;
+}
+static Result run_fen(const char* fen, int depth, const SearchOptions& options = ALL_ON, TranspositionTable& tt = noTable) {
+    Board b; if (!b.set_fen(fen)) { std::printf("FAIL bad fen %s\n", fen); ++failures; }
+    SearchLimits l; l.depth = depth;
+    return run(b, l, options, tt);
+}
+static Board after(const char* fen, const char* uciMoves) {
+    Board b; b.set_fen(fen);
+    const std::string s(uciMoves); std::size_t pos = 0;
+    while (pos < s.size()) {
+        std::size_t space = s.find(' ', pos); if (space == std::string::npos) space = s.size();
+        const std::string text = s.substr(pos, space - pos); pos = space + 1;
+        if (text.empty()) continue;
+        const Move m = parse_uci(b, text);
+        if (m.is_null()) { std::printf("FAIL bad move %s\n", text.c_str()); ++failures; return b; }
+        b.make_move(m);
+    }
+    return b;
+}
+
+// Without the table, and without the two selective techniques, the search's score must be
+// exactly what plain minimax says, and its move must really score that.
+static long compared = 0, skipped = 0, byDepth[5] = {};
+static void compare_with_minimax(const Board& b, int depth) {
+    SearchLimits l; l.depth = depth;
+    const Result r = run(b, l, EXACT);
+    if (r.reports == 0) return;   // no legal moves
+    Board copy = b; refNodes = 0;
+    const int ref = ref_negamax(copy, r.last.depth, 0);
+    if (refNodes > REF_BUDGET) { ++skipped; return; }
+    ++compared; ++byDepth[std::min(r.last.depth, 4)];
+    if (ref != r.last.score) { std::printf("FAIL minimax %d vs search %d at depth %d: %s\n", ref, r.last.score, r.last.depth, b.fen().c_str()); ++failures; }
+    Board next = b; next.make_move(r.best); refNodes = 0;
+    const int moveScore = -ref_negamax(next, r.last.depth - 1 + (b.in_check() ? 1 : 0), 1);  // (the root's check extension)
+    if (refNodes <= REF_BUDGET && moveScore != r.last.score) { std::printf("FAIL best move %s scores %d, search said %d: %s\n", r.best.to_uci().c_str(), moveScore, r.last.score, b.fen().c_str()); ++failures; }
+}
+
+int main() {
+    init_attack_tables();
+
+    // ---- 1. Exactness: the same scores as plain minimax ----
+    for (const PerftCase& c : PERFT_SUITE) { Board b; b.set_fen(c.fen); for (int d = 1; d <= 2; ++d) compare_with_minimax(b, d); }
+    std::srand(99);
+    std::vector<Board> positions;
+    for (int game = 0; game < 60; ++game) {
+        // Realistic positions: 4 random opening moves, then the engine plays itself at depth 2.
+        // (Each keeps its game history, so repetitions are part of the comparison too.)
+        Board b;
+        for (int p = 0; p < 4; ++p) { MoveList l; generate_legal_moves(b, l); b.make_move(l.moves[std::rand() % l.size()]); }
+        for (int p = 0; p < 48; ++p) {
+            if (p % 6 == 0) positions.push_back(b);
+            SearchLimits l; l.depth = 2;
+            const Result r = run(b, l, EXACT);
+            if (r.best.is_null()) break;
+            b.make_move(r.best);
+        }
+    }
+    for (const Board& b : positions) compare_with_minimax(b, 1);
+    std::printf("unpruned minimax, depth 1: %ld positions compared (%ld too big)\n", compared, skipped);
+    std::fflush(stdout);
+    useAbLeaves = true; compared = skipped = 0; REF_BUDGET = 40'000'000;
+    for (std::size_t i = 0; i < 150 && i < positions.size() && failures < 5; ++i) compare_with_minimax(positions[i], 2 + int(i % 3));
+    std::printf("no pruning in the main search: %ld positions compared (depth 2: %ld, 3: %ld, 4: %ld; %ld too big)\n",
+                compared, byDepth[2], byDepth[3], byDepth[4], skipped);
+    std::fflush(stdout);
+
+    // ---- 2. The transposition table on its own ----
+    { TranspositionTable t(1);  // 1 MB = 65536 slots of 16 bytes
+      CHECK(t.slots() == 65536); CHECK(t.megabytes() == 1);
+      CHECK(t.probe(0) == nullptr);                 // an empty slot doesn't match key 0
+      t.new_search();
+      const Move m(E2, E4, DOUBLE_PAWN_PUSH);
+      const Key k = 12345, other = 12345 + 65536;    // the same slot
+      t.store(k, 5, 77, Bound::EXACT, m);
+      const TTEntry* e = t.probe(k);
+      CHECK(e && e->score == 77 && e->depth == 5 && e->bound == Bound::EXACT && e->move == m);
+      CHECK(t.probe(other) == nullptr);              // same slot, different position
+      t.store(other, 3, 10, Bound::LOWER, Move());   // shallower, same search: the deeper result stays
+      CHECK(t.probe(k) != nullptr); CHECK(t.probe(other) == nullptr);
+      t.store(other, 6, 10, Bound::LOWER, Move());   // deeper: replaces it
+      CHECK(t.probe(k) == nullptr); CHECK(t.probe(other) != nullptr);
+      t.new_search();
+      t.store(k, 1, -5, Bound::UPPER, Move());       // a new search: even a shallow result replaces an old one
+      e = t.probe(k); CHECK(e && e->depth == 1 && e->score == -5);
+      t.store(k, 2, 30, Bound::EXACT, m);
+      t.new_search(); t.store(k, 3, -40, Bound::UPPER, Move());   // fails low: keeps the move it had
+      e = t.probe(k); CHECK(e && e->move == m && e->bound == Bound::UPPER && e->score == -40);
+      t.store(~Key(0), 4, -30997, Bound::EXACT, m); e = t.probe(~Key(0)); CHECK(e && e->score == -30997);   // the last slot
+      CHECK(t.hashfull() >= 0 && t.hashfull() <= 1000);
+      t.clear(); CHECK(t.probe(k) == nullptr);
+      TranspositionTable off(0); off.store(1, 1, 1, Bound::EXACT, m); CHECK(off.probe(1) == nullptr); CHECK(off.hashfull() == 0);
+      t.resize(2); CHECK(t.slots() == 131072); }
+
+    // ---- 3. Mates: with and without the table, exact and with everything on ----
+    for (int setting = 0; setting < 4; ++setting) {
+        const SearchOptions& o = (setting & 1) ? ALL_ON : EXACT;
+        TranspositionTable t((setting & 2) ? 16 : 0);
+        { const Result r = run_fen("r1bqkb1r/pppp1ppp/2n2n2/4p2Q/2B1P3/8/PPPP1PPP/RNB1K1NR w KQkq - 4 4", 4, o, t);
+          CHECK(r.best.to_uci() == "h5f7"); CHECK(r.last.score == MATE_SCORE - 1); }
+        t.clear();
+        { const Result r = run_fen("6k1/5ppp/8/8/8/8/8/R5K1 w - - 0 1", 4, o, t); CHECK(r.best.to_uci() == "a1a8"); CHECK(mate_in_moves(r.last.score) == 1); }
+        t.clear();
+        { const Result r = run_fen("7k/8/8/8/8/8/1R6/R5K1 w - - 0 1", 6, o, t); CHECK(r.last.score == MATE_SCORE - 3);
+          CHECK(r.last.depth == 3); }                                             // stops as soon as the mate is certain
+        t.clear();
+        { const Result r = run_fen("r5k1/1r6/8/8/8/8/8/7K b - - 0 1", 6, o, t); CHECK(mate_in_moves(r.last.score) == 2); }
+        t.clear();
+        { const Result r = run_fen("7k/p7/5KQ1/8/8/8/8/8 b - - 0 1", 4, o, t); CHECK(r.last.score == -MATE_SCORE + 2); }
+        { const Result r = run_fen("7k/6Q1/6K1/8/8/8/8/8 b - - 0 1", 4, o, t); CHECK(r.best.is_null()); CHECK(r.reports == 0); }  // checkmated
+        { const Result r = run_fen("7k/8/6QK/8/8/8/8/8 b - - 0 1", 4, o, t); CHECK(r.best.is_null()); }                            // stalemated
+    }
+    // Mate distances survive a trip through the table.
+    { TranspositionTable t(16); Board b; b.set_fen("7k/8/8/8/8/8/1R6/R5K1 w - - 0 1");
+      SearchLimits l; l.depth = 6;
+      const Result r1 = run(b, l, ALL_ON, t); CHECK(r1.last.score == MATE_SCORE - 3);
+      const Result again = run(b, l, ALL_ON, t); CHECK(again.last.score == MATE_SCORE - 3);
+      b.make_move(r1.best); l.depth = 4;
+      const Result r2 = run(b, l, ALL_ON, t); CHECK(r2.last.score == -MATE_SCORE + 2); }
+    // A longer mate, with everything on: two rooks against a lone king.
+    { const Result r = run_fen("6k1/8/8/8/8/8/8/RR4K1 w - - 0 1", 10); CHECK(r.last.score > 0); CHECK(is_mate_score(r.last.score)); }
+
+    // ---- 4. Material, quiescence, draws ----
+    { TranspositionTable t;
+      { const Result r = run_fen("4k3/8/8/3q4/8/8/8/3QK3 w - - 0 1", 3, ALL_ON, t); CHECK(r.best.to_uci() == "d1d5"); }   // take the queen
+      { const Result r = run_fen("4k3/8/2p5/3p4/8/8/8/3QK3 w - - 0 1", 1, ALL_ON, t); CHECK(r.best.to_uci() != "d1d5"); } // d5 is defended
+      { const Result r = run_fen("k7/8/1Q6/8/8/8/8/7K w - - 0 1", 4, ALL_ON, t);                                          // don't stalemate
+        Board b; b.set_fen("k7/8/1Q6/8/8/8/8/7K w - - 0 1"); b.make_move(r.best); MoveList l; generate_legal_moves(b, l);
+        CHECK(l.size() > 0 || b.in_check()); CHECK(r.last.score > 500); }
+      { const Result r = run_fen("4k3/8/8/8/8/8/8/3QK3 w - - 99 80", 3, ALL_ON, t); CHECK(r.last.score == 0); } }      // 50-move rule
+
+    // ---- 5. Repetition ----
+    const char* PERPETUAL = "rr3b1k/6np/8/6N1/8/8/P3q3/K7 w - - 0 1";   // White is far behind but can check forever: Nf7+ / Nh6+
+    for (int setting = 0; setting < 2; ++setting) {
+        TranspositionTable t(setting ? 16 : 0);
+        const Result r = run_fen(PERPETUAL, 8, ALL_ON, t);
+        CHECK(r.last.score == 0); CHECK(r.best.to_uci() == "g5f7");
+        const Result shallow = run_fen(PERPETUAL, 1); CHECK(shallow.last.score < -2000);   // too shallow to see the repeat...
+        if (setting) { const Result remembered = run_fen(PERPETUAL, 1, ALL_ON, t); CHECK(remembered.last.score == 0); }  // ...unless the table remembers
+    }
+    // The game so far counts: after Nf7+ Kg8 Nh6+ Kh8 twice, Nf7+ is the third time, a draw even at
+    // depth 1. Seen only once before, it isn't a draw yet at depth 1.
+    { const Board twice = after(PERPETUAL, "g5f7 h8g8 f7h6 g8h8 h6f7 h8g8 f7h6 g8h8");
+      const Board once = after(PERPETUAL, "g5f7 h8g8 f7h6 g8h8");
+      SearchLimits l; l.depth = 1;
+      const Result r = run(twice, l); CHECK(r.last.score == 0); CHECK(r.best.to_uci() == "h6f7");
+      const Result r1 = run(once, l); CHECK(r1.last.score < -2000); }
+
+    // ---- 6. The table in real searches ----
+    // Fine #70: only an engine with a table gets deep enough to find Kb1. A pawn ending, where
+    // passing would be wrong (zugzwang), so null-move pruning stays out until a pawn promotes.
+    { TranspositionTable t; const Result r = run_fen("8/k7/3p4/p2P1p2/P2P1P2/8/8/K7 w - - 0 1", 26, ALL_ON, t);
+      std::printf("Fine #70 at depth %d: %s, %+d, %llu positions\n", r.last.depth, r.best.to_uci().c_str(), r.last.score, (unsigned long long)r.last.nodes);
+      CHECK(r.best.to_uci() == "a1b1"); CHECK(r.last.score > 50);
+      const Result shallow = run_fen("8/k7/3p4/p2P1p2/P2P1P2/8/8/K7 w - - 0 1", 12);   // too shallow for anyone to promote
+      CHECK(shallow.last.stats.nullMoveCutoffs == 0); }
+    { TranspositionTable t; Board b; SearchLimits l; l.depth = 8;
+      const Result with = run(b, l, EXACT, t); const Result without = run(b, l, EXACT);
+      std::printf("start position, depth 8, exact search: %llu positions with the table, %llu without\n",
+                  (unsigned long long)with.last.nodes, (unsigned long long)without.last.nodes);
+      CHECK(with.last.nodes < without.last.nodes); CHECK(with.last.stats.ttCutoffs > 0); CHECK(without.last.stats.ttCutoffs == 0);
+      CHECK(with.last.hashfull > 0); CHECK(without.last.hashfull == 0);
+      const Result again = run(b, l, EXACT, t);   // the second time, the table already knows
+      CHECK(again.last.nodes * 20 < with.last.nodes); CHECK(again.best == with.best); CHECK(again.last.score == with.last.score); }
+    { int same = 0, total = 0; TranspositionTable t;
+      for (std::size_t i = 0; i < positions.size() && i < 120; ++i) {
+          SearchLimits l; l.depth = 5; t.clear();
+          const Result a = run(positions[i], l, EXACT, t), b = run(positions[i], l, EXACT);
+          if (a.reports == 0) continue;
+          ++total; same += (a.last.score == b.last.score);
+      }
+      std::printf("depth 5, with vs without the table: same score in %d of %d positions\n", same, total);
+      CHECK(same * 10 >= total * 7); }
+
+    // ---- 7. The new techniques ----
+    // Each one does something, and only when it's switched on.
+    { TranspositionTable t; Board b; b.set_fen(PERFT_SUITE[6].fen); SearchLimits l; l.depth = 9;
+      const Result r = run(b, l, ALL_ON, t);
+      const SearchStats& s = r.last.stats;
+      std::printf("all on, depth 9: %llu positions; null-move cutoffs %llu, reduced %llu (re-searched %llu), aspiration fails %llu, "
+                  "first-move cutoffs %.0f%%\n", (unsigned long long)r.last.nodes, (unsigned long long)s.nullMoveCutoffs,
+                  (unsigned long long)s.reducedMoves, (unsigned long long)s.reSearches, (unsigned long long)s.aspirationFails,
+                  100.0 * double(s.firstMoveCutoffs) / double(std::max<std::uint64_t>(1, s.cutoffs)));
+      CHECK(s.nullMoveCutoffs > 0); CHECK(s.reducedMoves > 0); CHECK(s.reSearches > 0); CHECK(s.reSearches < s.reducedMoves);
+      CHECK(s.firstMoveCutoffs * 10 > s.cutoffs * 8);   // over 80% of cutoffs from the first move tried
+      t.clear();
+      const Result off = run(b, l, EXACT, t);
+      CHECK(off.last.stats.nullMoveCutoffs == 0); CHECK(off.last.stats.reducedMoves == 0);
+      std::printf("exact search, depth 9: %llu positions\n", (unsigned long long)off.last.nodes);
+      CHECK(r.last.nodes * 3 < off.last.nodes); }
+    // Each option on its own changes the work done, and the history heuristic improves the ordering.
+    { Board b; b.set_fen(PERFT_SUITE[1].fen); SearchLimits l; l.depth = 7;
+      SearchOptions none{ false, false, false, false, false };
+      TranspositionTable t; const Result base = run(b, l, none, t);
+      SearchOptions h = none; h.history = true; t.clear(); const Result withHistory = run(b, l, h, t);
+      std::printf("kiwipete depth 7, plain alpha-beta: %llu positions, with history: %llu\n",
+                  (unsigned long long)base.last.nodes, (unsigned long long)withHistory.last.nodes);
+      CHECK(withHistory.last.nodes < base.last.nodes); CHECK(withHistory.last.score == base.last.score);
+      SearchOptions p = none; p.pvs = true; t.clear(); const Result withPvs = run(b, l, p, t);
+      CHECK(withPvs.last.nodes != base.last.nodes); }
+
+    // ---- 8. Limits ----
+    { TranspositionTable t; Board b; SearchLimits l; l.moveTime = 500; const auto t0 = std::chrono::steady_clock::now();
+      const Result r = run(b, l, ALL_ON, t);
+      const long long ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count();
+      std::printf("movetime 500 took %lld ms, reached depth %d\n", ms, r.last.depth); CHECK(ms >= 300 && ms <= 600); CHECK(legal_here(b, r.best)); }
+    { Board b; SearchLimits l; l.nodes = 200000; const Result r = run(b, l); CHECK(r.last.nodes <= 200000); CHECK(legal_here(b, r.best)); }
+    { TranspositionTable t; Board b; SearchLimits l; l.infinite = true; std::atomic<bool> stop{false}; Move best;
+      std::thread th([&] { best = search(b, l, ALL_ON, t, stop, [](const SearchReport&) {}); });
+      std::this_thread::sleep_for(std::chrono::milliseconds(300));
+      const auto t0 = std::chrono::steady_clock::now(); stop = true; th.join();
+      const long long lag = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count();
+      std::printf("infinite search answered %lld ms after stop\n", lag); CHECK(lag < 50); CHECK(legal_here(b, best)); }
+
+    std::printf("%ld reported lines checked for legality\n", linesChecked);
+    std::printf(failures ? "%d FAILURES\n" : "all checks passed\n", failures);
+    return failures != 0;
+}

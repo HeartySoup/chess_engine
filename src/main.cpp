@@ -394,11 +394,11 @@ struct BackgroundSearch {
     // "info" line, and the answer as "bestmove".
     // The table is shared, not copied: nothing else touches it while the
     // search runs, because every command except isready halts the search first.
-    void start(const Board& board, const SearchLimits& limits, TranspositionTable& tt) {
+    void start(const Board& board, const SearchLimits& limits, const SearchOptions& options, TranspositionTable& tt) {
         halt();
         infinite = limits.infinite;
-        thread = std::thread([this, board, limits, &tt] {
-            const Move best = search(board, limits, tt, stop, [](const SearchReport& r) {
+        thread = std::thread([this, board, limits, options, &tt] {
+            const Move best = search(board, limits, options, tt, stop, [](const SearchReport& r) {
                 std::string pv;
                 for (Move m : r.pv)
                     pv += ' ' + m.to_uci();
@@ -431,12 +431,30 @@ struct BackgroundSearch {
     }
 };
 
+// What the search skipped, from its counters (shown after `analyze`).
+static std::string search_stats_text(const SearchStats& s, const SearchOptions& o) {
+    std::string t = "What saved work:\n";
+    t += std::format("  transposition table  : {} positions answered from memory\n", s.ttCutoffs);
+    if (s.cutoffs > 0)
+        t += std::format("  move ordering        : {:.0f}% of cutoffs came from the first move tried\n",
+                         100.0 * double(s.firstMoveCutoffs) / double(s.cutoffs));
+    if (o.nullMove)
+        t += std::format("  null-move pruning    : {} positions cut off after passing\n", s.nullMoveCutoffs);
+    if (o.lmr)
+        t += std::format("  late move reductions : {} moves searched less deeply ({} of them looked good, so searched again)\n",
+                         s.reducedMoves, s.reSearches);
+    if (o.aspiration)
+        t += std::format("  aspiration windows   : {} times a depth was redone with a wider window\n", s.aspirationFails);
+    return t;
+}
+
 // Debug command (not UCI):  analyze [depth]
 // Thinks about the current position and shows each depth's result as a
 // readable table, with the expected line in standard notation. Without a
 // depth it thinks for 5 seconds. Runs right here (not on the search
 // thread), so it answers before the next command is read.
-static void handle_analyze(const Board& board, std::istringstream& args, TranspositionTable& tt) {
+static void handle_analyze(const Board& board, std::istringstream& args, const SearchOptions& options,
+                           TranspositionTable& tt) {
     SearchLimits limits;
     int depth = 0;
     if (args >> depth && depth > 0)
@@ -455,7 +473,7 @@ static void handle_analyze(const Board& board, std::istringstream& args, Transpo
               << std::format("{:>7}  {:>7}  {:>11}  {:>8}  {}\n", "depth", "score", "positions", "time", "best line");
     SearchReport last{};
     std::atomic<bool> neverStop{false};
-    const Move best = search(board, limits, tt, neverStop, [&](const SearchReport& r) {
+    const Move best = search(board, limits, options, tt, neverStop, [&](const SearchReport& r) {
         std::cout << std::format("{:>7}  {:>7}  {:>11}  {:>5} ms  {}\n",
                                  std::format("{}/{}", r.depth, r.selDepth), human_score(r.score, board.side_to_move()),
                                  r.nodes, r.timeMs, line_to_san(board, r.pv)) << std::flush;
@@ -464,10 +482,67 @@ static void handle_analyze(const Board& board, std::istringstream& args, Transpo
 
     Board copy = board;  // to_san plays the move to look for check, so it needs a board it may change
     const auto ms = static_cast<std::uint64_t>(std::max<std::int64_t>(1, last.timeMs));
-    std::cout << std::format("\nBest move: {}   ({} positions in {} ms, {} per second)\n",
+    std::cout << std::format("\nBest move: {}   ({} positions in {} ms, {} per second)\n\n",
                              to_san(copy, best), last.nodes, last.timeMs, last.nodes * 1000 / ms)
-              << std::format("Transposition table: {} positions answered from memory instead of searched; {:.1f}% full\n",
-                             last.ttCutoffs, last.hashfull / 10.0) << std::flush;
+              << search_stats_text(last.stats, options)
+              << std::format("  table is {:.1f}% full\n", last.hashfull / 10.0) << std::flush;
+}
+
+// Which techniques are on, as one line: "history pvs aspiration null-move lmr".
+static std::string options_text(const SearchOptions& o) {
+    std::string s;
+    for (auto [on, name] : { std::pair{o.history, "history"}, {o.pvs, "pvs"}, {o.aspiration, "aspiration"},
+                             {o.nullMove, "null-move"}, {o.lmr, "lmr"} })
+        if (on) s += std::string(s.empty() ? "" : " ") + name;
+    return s.empty() ? "none (plain alpha-beta)" : s;
+}
+
+// Debug command (not UCI):  bench [depth]
+// Searches a fixed set of positions to a fixed depth, each starting with an
+// empty table, and adds up the positions visited and the time taken.
+//   - The total is a fingerprint of the search: it only changes when the
+//     search itself changes.
+//   - It shows how much work each technique saves: switch one off with
+//     setoption (e.g. setoption name NullMovePruning value false) and run
+//     bench again.
+static void handle_bench(std::istringstream& args, const SearchOptions& options) {
+    int depth = 10;
+    if (!(args >> depth) || depth < 1)
+        depth = 10;
+
+    struct BenchPosition { const char* name; const char* fen; };
+    std::vector<BenchPosition> positions;
+    for (const PerftCase& c : PERFT_SUITE)
+        positions.push_back({ c.name, c.fen });
+    positions.push_back({ "ruy lopez",  "r1bqk2r/1pppbppp/p1n2n2/4p3/B3P3/5N2/PPPP1PPP/RNBQ1RK1 w kq - 4 6" });
+    positions.push_back({ "qgd",        "rnbq1rk1/ppp1bppp/4pn2/3p2B1/2PP4/2N1PN2/PP3PPP/R2QKB1R b KQ - 2 6" });
+    positions.push_back({ "fine 70",    "8/k7/3p4/p2P1p2/P2P1P2/8/8/K7 w - - 0 1" });
+    positions.push_back({ "rook ending", "1K1k4/1P6/8/8/8/8/r7/2R5 w - - 0 1" });
+
+    std::cout << std::format("bench: depth {}, techniques: {}\n\n", depth, options_text(options))
+              << std::format("{:<13} {:>8}  {:>7}  {:>11}  {:>8}\n", "position", "best", "score", "positions", "time");
+    TranspositionTable tt;
+    std::atomic<bool> neverStop{false};
+    std::uint64_t totalNodes = 0;
+    std::int64_t totalMs = 0;
+    for (const BenchPosition& p : positions) {
+        Board board;
+        board.set_fen(p.fen);
+        tt.clear();
+        SearchLimits limits;
+        limits.depth = depth;
+        SearchReport last{};
+        const auto start = std::chrono::steady_clock::now();
+        const Move best = search(board, limits, options, tt, neverStop, [&](const SearchReport& r) { last = r; });
+        const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start).count();
+        Board copy = board;
+        std::cout << std::format("{:<13} {:>8}  {:>7}  {:>11}  {:>5} ms\n", p.name, to_san(copy, best),
+                                 human_score(last.score, board.side_to_move()), last.nodes, ms) << std::flush;
+        totalNodes += last.nodes;
+        totalMs += ms;
+    }
+    std::cout << std::format("\nTotal: {} positions in {} ms ({} per second)\n", totalNodes, totalMs,
+                             totalNodes * 1000 / std::uint64_t(std::max<std::int64_t>(1, totalMs))) << std::flush;
 }
 
 // The castling rights as FEN writes them: "KQkq", or "-" for none.
@@ -546,9 +621,23 @@ static void handle_tt(const Board& board, const TranspositionTable& tt) {
               << '\n' << std::flush;
 }
 
+// The switches for the search techniques (see SearchOptions in search.h), by
+// their UCI option names. Names arrive in lowercase. nullptr = not one of them.
+static const char* SWITCH_NAMES[] = { "HistoryHeuristic", "PVS", "AspirationWindows", "NullMovePruning", "LateMoveReductions" };
+
+static bool* search_switch(SearchOptions& o, const std::string& name) {
+    if (name == "historyheuristic")   return &o.history;
+    if (name == "pvs")                return &o.pvs;
+    if (name == "aspirationwindows")  return &o.aspiration;
+    if (name == "nullmovepruning")    return &o.nullMove;
+    if (name == "latemovereductions") return &o.lmr;
+    return nullptr;
+}
+
 // UCI:  setoption name Hash value 64    the table's size in MB (0 turns it off)
 //       setoption name Clear Hash       empty the table
-static void handle_setoption(std::istringstream& args, TranspositionTable& tt) {
+//       setoption name NullMovePruning value false   (and the other switches above)
+static void handle_setoption(std::istringstream& args, TranspositionTable& tt, SearchOptions& options) {
     std::string token, name, value;
     args >> token;  // "name"
     while (args >> token && token != "value")
@@ -567,6 +656,12 @@ static void handle_setoption(std::istringstream& args, TranspositionTable& tt) {
         tt.resize(std::size_t(mb));
     } else if (name == "clear hash") {
         tt.clear();
+    } else if (bool* on = search_switch(options, name)) {
+        if (value != "true" && value != "false") {
+            std::cout << "info string " << name << " must be true or false\n" << std::flush;
+            return;
+        }
+        *on = (value == "true");
     } else {
         std::cout << "info string unknown option '" << name << "'\n" << std::flush;
     }
@@ -596,6 +691,7 @@ static void print_help() {
         "                          notation (without a depth: think for 5 seconds)\n"
         "  key                   how this position's Zobrist key is made\n"
         "  tt                    what the transposition table remembers about this position\n"
+        "  bench [depth]         search a fixed set of positions (default depth 10): total positions and time\n"
         "  help                  this list\n"
         "Position commands (UCI):\n"
         "  position startpos [moves ...]    load the starting position, then play the moves\n"
@@ -603,6 +699,9 @@ static void print_help() {
         "  ucinewgame            reset to the starting position and empty the table\n"
         "  setoption name Hash value <MB>   transposition table size (default 16; 0 = off)\n"
         "  setoption name Clear Hash        empty the transposition table\n"
+        "  setoption name <switch> value <true|false>   turn a search technique on or off:\n"
+        "                          HistoryHeuristic, PVS, AspirationWindows, NullMovePruning,\n"
+        "                          LateMoveReductions (all on by default)\n"
         "  go depth <n>          search n plies deep, then answer with bestmove\n"
         "  go movetime <ms>      think for that many milliseconds\n"
         "  go wtime <ms> btime <ms> [winc <ms> binc <ms>]   play with a clock\n"
@@ -616,6 +715,7 @@ int main() {
 
     Board board;  // starts in the standard starting position
     TranspositionTable tt;  // the search's memory, kept from one search to the next
+    SearchOptions options;  // which search techniques are on (setoption changes them)
     BackgroundSearch searching;
 
     std::string line;
@@ -634,11 +734,13 @@ int main() {
             std::cout << "id name MyEngine\n"
                 << "id author Lucas Ma\n"
                 << std::format("option name Hash type spin default {} min 1 max 4096\n", TranspositionTable::DEFAULT_MB)
-                << "option name Clear Hash type button\n"
-                << "uciok\n" << std::flush;
+                << "option name Clear Hash type button\n";
+            for (const char* name : SWITCH_NAMES)
+                std::cout << "option name " << name << " type check default true\n";
+            std::cout << "uciok\n" << std::flush;
         }
         else if (cmd == "setoption") {
-            handle_setoption(args, tt);
+            handle_setoption(args, tt, options);
         }
         else if (cmd == "isready") {
             say("readyok\n");  // may arrive mid-search: answer at once, through the output lock
@@ -694,10 +796,13 @@ int main() {
             handle_eval(board, args);
         }
         else if (cmd == "go") {
-            searching.start(board, parse_go(args), tt);
+            searching.start(board, parse_go(args), options, tt);
         }
         else if (cmd == "analyze") {
-            handle_analyze(board, args, tt);
+            handle_analyze(board, args, options, tt);
+        }
+        else if (cmd == "bench") {
+            handle_bench(args, options);
         }
         else if (cmd == "key") {
             handle_key(board);

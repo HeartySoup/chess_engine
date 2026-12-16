@@ -282,6 +282,26 @@ void Board::undo_move() {
     zobristKey = undo.key;
 }
 
+void Board::make_null_move() {
+    history.push_back({ Move(), NO_PIECE, castling, epSquare, halfmoveClock, zobristKey });
+    zobristKey ^= state_key();
+    epSquare = NO_SQUARE;  // a pass gives up any en passant chance
+    // Counting from 0 again means repetition never looks back past a pass:
+    // a position from before it isn't really repeated by one after it.
+    halfmoveClock = 0;
+    sideToMove = opposite(sideToMove);
+    zobristKey ^= state_key();
+}
+
+void Board::undo_null_move() {
+    const UndoInfo undo = history.back();
+    history.pop_back();
+    sideToMove = opposite(sideToMove);
+    epSquare = undo.epSquare;
+    halfmoveClock = undo.halfmoveClock;
+    zobristKey = undo.key;
+}
+
 bool Board::set_fen(const std::string& fen) {
     Board backup = *this;
     clear();

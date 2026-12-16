@@ -1,7 +1,10 @@
 #include "search.h"
 
 #include <algorithm>
+#include <array>
 #include <chrono>
+#include <cmath>
+#include <memory>
 #include <thread>
 
 #include "evaluate.h"
@@ -67,8 +70,9 @@ void pick_next(MoveList& moves, int scores[], int i) {
 // clock, and what earlier searches learned about good moves.
 class Searcher {
 public:
-    Searcher(Board& board, const SearchLimits& limits, TranspositionTable& tt, const std::atomic<bool>& stop)
-        : board(board), limits(limits), tt(tt), stopSignal(stop), start(Clock::now()) {}
+    Searcher(Board& board, const SearchLimits& limits, const SearchOptions& options,
+             TranspositionTable& tt, const std::atomic<bool>& stop)
+        : board(board), limits(limits), options(options), tt(tt), stopSignal(stop), start(Clock::now()) {}
 
     Move run(const std::function<void(const SearchReport&)>& onIteration);
 
@@ -76,6 +80,7 @@ private:
     int negamax(int depth, int ply, int alpha, int beta, PvLine& pv);
     int quiescence(int ply, int alpha, int beta);
     int move_order_score(Move m, int ply, Move ttMove) const;
+    void update_history(Move m, int bonus);
     void extend_pv(PvLine& pv) const;
     void plan_time();
     void check_limits();
@@ -85,6 +90,7 @@ private:
 
     Board& board;
     const SearchLimits& limits;
+    const SearchOptions& options;
     TranspositionTable& tt;
     const std::atomic<bool>& stopSignal;
     Clock::time_point start;
@@ -95,11 +101,33 @@ private:
 
     int rootDepth = 0;           // the depth being searched right now
     std::uint64_t nodes = 0;
-    std::uint64_t ttCutoffs = 0;
+    SearchStats stats;
     int selDepth = 0;
     PvLine previousPv;           // the best line from the last finished depth
     Move killers[MAX_PLY][2];    // per ply, two quiet moves that recently caused a cutoff
+    // History: for each side and each (from, to) pair, how well that quiet
+    // move has done anywhere in the search so far. Goes up when it causes a
+    // cutoff, down when it was tried and didn't. See update_history.
+    int history[COLOR_NB][SQUARE_NB][SQUARE_NB] = {};
 };
+
+// History scores stay between -MAX_HISTORY and +MAX_HISTORY.
+constexpr int MAX_HISTORY = 16384;
+
+// Late move reductions: how many plies less to search the moveNumber-th
+// move at this depth. It grows slowly with both: the deeper the search and
+// the later the move, the more confident we are that it's bad.
+//   depth 3, move 4  -> 1        depth 8, move 10 -> 2       depth 20, move 40 -> 4
+int lmr_reduction(int depth, int moveNumber) {
+    static const auto table = [] {
+        std::array<std::array<int, 64>, 64> t{};
+        for (int d = 1; d < 64; ++d)
+            for (int m = 1; m < 64; ++m)
+                t[d][m] = int(0.75 + std::log(d) * std::log(m) / 2.25);
+        return t;
+    }();
+    return table[std::min(depth, 63)][std::min(moveNumber, 63)];
+}
 
 // ---------------------------------------------------------------------------
 // Iterative deepening: search 1 ply deep, then 2, then 3, ... until time
@@ -118,20 +146,47 @@ Move Searcher::run(const std::function<void(const SearchReport&)>& onIteration) 
     plan_time();
     tt.new_search();
     Move best;
+    int lastScore = 0;
     const int maxDepth = std::min(limits.depth, MAX_PLY - 1);
 
     for (rootDepth = 1; rootDepth <= maxDepth; ++rootDepth) {
         selDepth = 0;
         PvLine pv;
-        const int score = negamax(rootDepth, 0, -INFINITE_SCORE, INFINITE_SCORE, pv);
+
+        // Aspiration window: the score rarely changes much from one depth to
+        // the next, so instead of the full range, search a narrow window
+        // around the last score. A narrow window means more cutoffs. If the
+        // real score turns out to be outside it (the search "fails low" or
+        // "fails high"), widen that side and search again.
+        int delta = 25;  // centipawns either side of the last score
+        int alpha = -INFINITE_SCORE, beta = INFINITE_SCORE;
+        if (options.aspiration && rootDepth >= 5 && !is_mate_score(lastScore)) {
+            alpha = lastScore - delta;
+            beta = lastScore + delta;
+        }
+        int score = 0;
+        while (true) {
+            score = negamax(rootDepth, 0, alpha, beta, pv);
+            if (stopped)
+                break;
+            if (score <= alpha)
+                alpha = std::max(score - delta, -INFINITE_SCORE);   // failed low: the score is lower than hoped
+            else if (score >= beta)
+                beta = std::min(score + delta, INFINITE_SCORE);     // failed high: higher than hoped
+            else
+                break;  // inside the window: the score is exact
+            ++stats.aspirationFails;
+            delta *= 2;  // each time it fails, widen faster
+        }
         if (stopped)
             break;  // this depth didn't finish: its result can't be trusted, keep the last one
 
         best = pv.moves[0];
+        lastScore = score;
         extend_pv(pv);
         previousPv = pv;
         onIteration({rootDepth, selDepth, score, nodes, elapsed_ms(),
-                     std::vector<Move>(pv.moves, pv.moves + pv.length), ttCutoffs, tt.hashfull()});
+                     std::vector<Move>(pv.moves, pv.moves + pv.length), tt.hashfull(), stats});
 
         if (limits.infinite)
             continue;  // keep going until told to stop
@@ -215,8 +270,41 @@ int Searcher::negamax(int depth, int ply, int alpha, int beta, PvLine& pv) {
             && (entry->bound == Bound::EXACT
                 || (entry->bound == Bound::LOWER && ttScore >= beta)
                 || (entry->bound == Bound::UPPER && ttScore <= alpha))) {
-            ++ttCutoffs;
+            ++stats.ttCutoffs;
             return ttScore;
+        }
+    }
+
+    // A "PV node" has an open window (beta - alpha > 1): its exact score
+    // matters, because it's on or near the expected best line. Everywhere
+    // else, PVS searches with a "null window" (beta = alpha + 1), which only
+    // asks "is this better than alpha, yes or no?". Pruning is safer in those.
+    const bool pvNode = beta - alpha > 1;
+
+    // Null-move pruning. Suppose we pass, letting the opponent move twice in
+    // a row, and a quick, shallower search says we're *still* at least at
+    // beta. Then with a real move we'd surely do even better, so the opponent
+    // will avoid this position: cut it off without searching any moves.
+    // Not when:
+    //   - in check (passing would leave the king to be taken);
+    //   - the last move was also a pass (two passes in a row prove nothing);
+    //   - only pawns are left (zugzwang: there, moving can be what loses);
+    //   - our position doesn't even look good enough before passing.
+    if (options.nullMove && !pvNode && !inCheck && depth >= 3 && ply > 0
+        && !board.last_move().is_null()
+        && board.has_non_pawn_material(board.side_to_move())
+        && evaluate(board) >= beta) {
+        const int reduction = 3 + depth / 4;  // search after the pass this many plies less deep
+        PvLine unused;
+        board.make_null_move();
+        const int score = -negamax(depth - 1 - reduction, ply + 1, -beta, -beta + 1, unused);
+        board.undo_null_move();
+        if (stopped)
+            return 0;
+        if (score >= beta) {
+            ++stats.nullMoveCutoffs;
+            // A mate found after passing isn't a real mate: don't claim one.
+            return score >= MATE_BOUND ? beta : score;
         }
     }
 
@@ -235,12 +323,50 @@ int Searcher::negamax(int depth, int ply, int alpha, int beta, PvLine& pv) {
     int best = -INFINITE_SCORE;
     Move bestMove;
     PvLine childPv;
+    Move quietsTried[256];  // quiet moves searched here that didn't cause a cutoff
+    int quietCount = 0;
     for (int i = 0; i < moves.size(); ++i) {
         pick_next(moves, scores, i);
         const Move m = moves.moves[i];
+        const bool quiet = !m.is_capture() && !m.is_promotion();
 
         board.make_move(m);
-        const int score = -negamax(depth - 1, ply + 1, -beta, -alpha, childPv);
+        const bool givesCheck = board.in_check();
+        int score;
+        if (i == 0) {
+            // The first move (the best guess) is searched normally.
+            score = -negamax(depth - 1, ply + 1, -beta, -alpha, childPv);
+        } else {
+            // Late move reductions: with good ordering, a quiet move this far
+            // down the list is very rarely the best one, so search it less
+            // deeply. Never for captures, promotions or checks, never when
+            // escaping check, and less in PV nodes.
+            int reduction = 0;
+            if (options.lmr && depth >= 3 && i >= 3 && quiet && !inCheck && !givesCheck) {
+                reduction = lmr_reduction(depth, i + 1) - (pvNode ? 1 : 0);
+                reduction = std::clamp(reduction, 0, depth - 2);  // always search at least 1 ply
+                if (reduction > 0)
+                    ++stats.reducedMoves;
+            }
+
+            // Principal variation search: we expect this move to be worse
+            // than the first, so just prove it, with a null window around
+            // alpha. Proving "worse" is much cheaper than finding out by how
+            // much. (Without PVS: the normal window.)
+            const int windowAlpha = options.pvs ? -alpha - 1 : -beta;
+            score = -negamax(depth - 1 - reduction, ply + 1, windowAlpha, -alpha, childPv);
+
+            // The reduced search says it might be good after all: check at full depth.
+            if (score > alpha && reduction > 0) {
+                ++stats.reSearches;
+                score = -negamax(depth - 1, ply + 1, windowAlpha, -alpha, childPv);
+            }
+            // The null window only told us "better than alpha". If it might be
+            // a new best move here, search again with the real window to get
+            // its exact score (and its line).
+            if (options.pvs && score > alpha && score < beta)
+                score = -negamax(depth - 1, ply + 1, -beta, -alpha, childPv);
+        }
         board.undo_move();
         if (stopped)
             return 0;
@@ -258,6 +384,9 @@ int Searcher::negamax(int depth, int ply, int alpha, int beta, PvLine& pv) {
             }
         }
         if (alpha >= beta) {
+            ++stats.cutoffs;
+            if (i == 0)
+                ++stats.firstMoveCutoffs;
             // Cutoff. A quiet move that refutes a position this strongly
             // will probably refute its neighbours too (the positions at the
             // same ply elsewhere in the tree), so remember it as a "killer".
@@ -265,8 +394,19 @@ int Searcher::negamax(int depth, int ply, int alpha, int beta, PvLine& pv) {
                 killers[ply][1] = killers[ply][0];
                 killers[ply][0] = m;
             }
+            // History: reward the move that cut, and mark down the quiet moves
+            // tried before it, which wasted time. Deeper searches count for
+            // more: their results are more reliable, and their cutoffs save more.
+            if (quiet && options.history) {
+                const int bonus = std::min(depth * depth, 1600);
+                update_history(m, bonus);
+                for (int q = 0; q < quietCount; ++q)
+                    update_history(quietsTried[q], -bonus);
+            }
             break;
         }
+        if (quiet)
+            quietsTried[quietCount++] = m;
     }
 
     // Remember what was found. What the score means depends on how the
@@ -373,8 +513,17 @@ int Searcher::move_order_score(Move m, int ply, Move ttMove) const {
     if (m == killers[ply][1])
         return 79'000;
 
-    // 5. Everything else, in the order it was generated.
-    return 0;
+    // 5. Other quiet moves: by their history score (-16384 to 16384), so
+    //    moves that have worked well elsewhere in the search go first.
+    return options.history ? history[board.side_to_move()][m.from()][m.to()] : 0;
+}
+
+// Moves a history score towards +MAX_HISTORY (bonus > 0) or -MAX_HISTORY
+// (bonus < 0). The closer it already is, the smaller the step, so scores
+// never run away, and a move that stops working loses its high score quickly.
+void Searcher::update_history(Move m, int bonus) {
+    int& h = history[board.side_to_move()][m.from()][m.to()];
+    h += bonus - h * std::abs(bonus) / MAX_HISTORY;
 }
 
 // The best line can end early: where the search met a position the table
@@ -430,11 +579,13 @@ void Searcher::check_limits() {
 
 }  // namespace
 
-Move search(Board board, const SearchLimits& limits, TranspositionTable& tt,
-            const std::atomic<bool>& stop,
+Move search(Board board, const SearchLimits& limits, const SearchOptions& options,
+            TranspositionTable& tt, const std::atomic<bool>& stop,
             const std::function<void(const SearchReport&)>& onIteration) {
-    Searcher searcher(board, limits, tt, stop);
-    return searcher.run(onIteration);
+    // The Searcher holds tables (history, killers) too big to be comfortable
+    // on the stack, so it lives on the heap.
+    auto searcher = std::make_unique<Searcher>(board, limits, options, tt, stop);
+    return searcher->run(onIteration);
 }
 
 std::vector<Move> line_from_tt(Board board, const TranspositionTable& tt, int maxLength) {

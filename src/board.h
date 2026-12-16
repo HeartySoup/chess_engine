@@ -112,6 +112,18 @@ public:
     // The most recent move played. Only call it if moves_made() > 0.
     Move last_move() const { return history.back().move; }
 
+    // "Passing": the turn goes to the other side and nothing else moves. Not a
+    // legal chess move; the search uses it for null-move pruning. It shows up
+    // as the null move in last_move(). Never call it while in check.
+    void make_null_move();
+    void undo_null_move();
+    // Does this side have anything besides pawns and its king? Positions with
+    // only kings and pawns are where zugzwang is common: having to move is a
+    // disadvantage, so "passing" would be unrealistically good.
+    bool has_non_pawn_material(Color c) const {
+        return (pieces(c) & ~pieces(c, PAWN) & ~pieces(c, KING)) != 0;
+    }
+
 private:
     void clear();
     void put_piece(Piece p, Square s);

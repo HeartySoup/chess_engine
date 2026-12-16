@@ -46,6 +46,32 @@ struct SearchLimits {
     bool infinite = false;        // search until told to stop
 };
 
+// The techniques that make the search faster by skipping work. All are on
+// normally; each can be switched off (setoption) to see what it does.
+//
+// The first three never change the answer, only how quickly it's found.
+// The last two are "selective": they search moves that look bad less deeply,
+// betting that they really are bad. With those two off, the search gives
+// exactly the same scores as plain minimax (the tests check this).
+struct SearchOptions {
+    bool history = true;     // order quiet moves by how often they caused cutoffs before
+    bool pvs = true;         // principal variation search: prove other moves worse cheaply
+    bool aspiration = true;  // start each depth with a narrow window around the last score
+    bool nullMove = true;    // null-move pruning: skip positions that are good even after passing
+    bool lmr = true;         // late move reductions: search moves late in the order less deeply
+};
+
+// What happened during a search, for people curious about how it went.
+struct SearchStats {
+    std::uint64_t ttCutoffs = 0;        // positions the transposition table answered, so they weren't searched again
+    std::uint64_t cutoffs = 0;          // positions where a move reached beta, so the rest were skipped
+    std::uint64_t firstMoveCutoffs = 0; // ...where it was the very first move tried (good move ordering)
+    std::uint64_t nullMoveCutoffs = 0;  // positions skipped by null-move pruning
+    std::uint64_t reducedMoves = 0;     // moves searched less deeply by late move reductions
+    std::uint64_t reSearches = 0;       // ...that then looked good, so were searched again in full
+    std::uint64_t aspirationFails = 0;  // depths redone because the score fell outside the window
+};
+
 // What the search found after finishing one depth.
 struct SearchReport {
     int depth;               // how many plies were searched in full
@@ -55,9 +81,8 @@ struct SearchReport {
     std::int64_t timeMs;     // time used so far
     std::vector<Move> pv;    // the "principal variation": the line the engine
                              // expects, best move first
-    std::uint64_t ttCutoffs; // positions the transposition table answered, so they
-                             // weren't searched again
-    int hashfull;            // how full the table is, in thousandths
+    int hashfull;            // how full the transposition table is, in thousandths
+    SearchStats stats;       // counts so far, see above
 };
 
 // Searches the position and returns the best move found (the null move if
@@ -65,12 +90,13 @@ struct SearchReport {
 //   board        a copy: the search plays its moves on its own board. Its
 //                move history is the game so far, which repetition needs.
 //   limits       when to stop
+//   options      which techniques to use (normally all of them)
 //   tt           the transposition table. It's kept between searches, so
 //                what one search learns helps the next.
 //   stop         another thread can set this to true to end the search early
 //   onIteration  called after each completed depth, to report progress
-Move search(Board board, const SearchLimits& limits, TranspositionTable& tt,
-            const std::atomic<bool>& stop,
+Move search(Board board, const SearchLimits& limits, const SearchOptions& options,
+            TranspositionTable& tt, const std::atomic<bool>& stop,
             const std::function<void(const SearchReport&)>& onIteration);
 
 // The line the table remembers from this position: its best move, then the
