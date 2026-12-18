@@ -2,8 +2,9 @@
 // ("Texel tuning", after the engine Texel, whose author Peter Osterlund
 // described it in 2014).
 //
-//   tune [data] [output] [epochs]    default: positions.txt (from datagen),
-//                                    eval_values.h, at most 3000 epochs
+//   tune [data] [output] [epochs] [--hold h]
+//        default: positions.txt (from datagen), eval_values.h, at most 3000
+//        epochs, hold 1e-8 (see DEFAULT_HOLD)
 //
 // The idea. Take many positions from games, each with how its game ended
 // (1 = White won, 0.5 = draw, 0 = Black won). A good evaluation should
@@ -18,7 +19,9 @@
 // The error is the average of (result - expected)^2 over all positions. The
 // tuner moves every number in the evaluation, a little at a time, in the
 // direction that makes the error smaller ("gradient descent"), until it stops
-// getting smaller.
+// getting smaller. Each step looks at every position once: an "epoch".
+// A pull back towards the starting numbers (the "hold", see DEFAULT_HOLD)
+// keeps numbers that few positions say anything about where they were.
 //
 // This is fast because the evaluation is a sum: each position's score is
 // (how many times each number was used) x (the number), blended by game
@@ -55,17 +58,15 @@ constexpr double LEARNING_RATE = 1.0;  // about how far (in centipawns) a number
 constexpr int REPORT_EVERY = 100;      // epochs
 constexpr int PATIENCE = 500;          // stop after this many epochs without a better validation error
 
-// --max-score: positions the starting numbers already score beyond this
-// (centipawns, either way) are left out. Their games are decided, almost
-// always won (the games are stopped once the score says so), and all they
-// can teach is "a bigger score fits better", with nothing pushing back: left
-// in, they inflate the values of big material advantages.
-constexpr int DEFAULT_MAX_SCORE = 100000;
-// --hold: how strongly each number is pulled back towards its starting value.
-// A number then only moves far if many positions agree it should; a number
-// used in only a few positions (a white king on f7 in the middlegame) stays
-// near where it started, instead of being fitted to those few games.
-constexpr double DEFAULT_HOLD = 0;
+// --hold: how strongly each number is pulled back towards its starting value
+// (the error being minimized is the usual one plus hold x the sum of
+// (number - start)^2). A number then only moves far if many positions agree
+// it should. Without it (--hold 0), numbers used in only a few positions
+// (a white king on f7 in the middlegame) get fitted to those few games and
+// swing by 300, and pairs of numbers the data can't tell apart (the queen's
+// middlegame and endgame values) drift far in opposite directions; on games
+// the tuner never saw, that predicted results hardly better than this.
+constexpr double DEFAULT_HOLD = 1e-8;
 
 // The options the engine plays with: the tuner fits the evaluation the
 // engine actually uses. (Numbers of terms that are off don't change.)
@@ -178,14 +179,14 @@ Weights gradient(const Data& d, std::size_t count, const Weights& w, double K, i
 }
 
 // Reads "FEN [result]" lines and traces each position.
-bool load(const std::string& path, int maxScore, Data& d) {
+bool load(const std::string& path, Data& d) {
     std::ifstream in(path);
     if (!in) {
         std::cout << "could not read " << path << '\n';
         return false;
     }
     const Weights start = weights_from(EVAL_VALUES);
-    long lines = 0, skipped = 0, decided = 0, mismatches = 0;
+    long lines = 0, skipped = 0, mismatches = 0;
     for (std::string line; std::getline(in, line);) {
         const std::size_t open = line.rfind('[');
         if (open == std::string::npos)
@@ -216,15 +217,10 @@ bool load(const std::string& path, int maxScore, Data& d) {
         const int engine = evaluate_details(board, OPTIONS).final;
         if (std::abs(rebuilt - engine) > 2.0 && ++mismatches <= 5)
             std::cout << std::format("  mismatch: counts give {:.1f}, the engine {}: {}\n", rebuilt, engine, line);
-        if (std::abs(engine) > maxScore) {  // already decided: leave it out (see --max-score)
-            d.uses.resize(p.first);
-            ++decided;
-            continue;
-        }
         d.positions.push_back(p);
     }
-    std::cout << std::format("{} positions read, {} used ({} beyond the --max-score of {}, {} dead draws or unreadable)\n",
-                             lines, d.positions.size(), decided, maxScore, skipped);
+    std::cout << std::format("{} positions read, {} used ({} skipped: dead draws or unreadable)\n", lines,
+                             d.positions.size(), skipped);
     if (mismatches) {
         std::cout << mismatches << " positions don't match the engine's evaluation: the tracing is wrong, stopping\n";
         return false;
@@ -283,12 +279,10 @@ bool write_values(const std::string& path, const EvalParams& p, const std::strin
 int main(int argc, char* argv[]) {
     init_attack_tables();
     std::vector<std::string> plain;  // the arguments that aren't --options
-    int maxScore = DEFAULT_MAX_SCORE;
     double hold = DEFAULT_HOLD;
     for (int i = 1; i < argc; ++i) {
         const std::string arg = argv[i];
-        if (arg == "--max-score" && i + 1 < argc) maxScore = std::atoi(argv[++i]);
-        else if (arg == "--hold" && i + 1 < argc) hold = std::atof(argv[++i]);
+        if (arg == "--hold" && i + 1 < argc) hold = std::atof(argv[++i]);
         else plain.push_back(arg);
     }
     const std::string dataPath = plain.size() > 0 ? plain[0] : "positions.txt";
@@ -297,7 +291,7 @@ int main(int argc, char* argv[]) {
     const int threads = std::max(1, int(std::thread::hardware_concurrency()) - 2);
 
     Data d;
-    if (!load(dataPath, maxScore, d))
+    if (!load(dataPath, d))
         return 1;
 
     // Set the last tenth of the file aside. Not a random tenth of the
