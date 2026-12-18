@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "board.h"
+#include "evaluate.h"
 #include "move.h"
 #include "tt.h"
 
@@ -59,6 +60,7 @@ struct SearchOptions {
     bool aspiration = true;  // start each depth with a narrow window around the last score
     bool nullMove = true;    // null-move pruning: skip positions that are good even after passing
     bool lmr = true;         // late move reductions: search moves late in the order less deeply
+    EvalOptions eval;        // which evaluation terms are on (see evaluate.h)
 };
 
 // What happened during a search, for people curious about how it went.

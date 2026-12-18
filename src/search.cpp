@@ -251,8 +251,12 @@ int Searcher::negamax(int depth, int ply, int alpha, int beta, PvLine& pv) {
     // led to the position, so it can't know about repetitions.
     if (ply > 0 && board.is_repetition(ply))
         return 0;
+    // Nobody can ever mate: a draw, and no move can change that (without
+    // pawns, material only ever goes down).
+    if (ply > 0 && board.is_insufficient_material())
+        return 0;
     if (ply >= MAX_PLY - 1)
-        return evaluate(board);
+        return evaluate(board, options.eval);
 
     // Has this position been searched before? Then its best move is the
     // best guess here too. And if that search went at least as deep as this
@@ -293,7 +297,7 @@ int Searcher::negamax(int depth, int ply, int alpha, int beta, PvLine& pv) {
     if (options.nullMove && !pvNode && !inCheck && depth >= 3 && ply > 0
         && !board.last_move().is_null()
         && board.has_non_pawn_material(board.side_to_move())
-        && evaluate(board) >= beta) {
+        && evaluate(board, options.eval) >= beta) {
         const int reduction = 3 + depth / 4;  // search after the pass this many plies less deep
         PvLine unused;
         board.make_null_move();
@@ -434,8 +438,10 @@ int Searcher::quiescence(int ply, int alpha, int beta) {
     if (stopped)
         return 0;
     selDepth = std::max(selDepth, ply);
+    if (board.is_insufficient_material())
+        return 0;  // a capture that left nothing that can mate: a draw
     if (ply >= MAX_PLY - 1)
-        return evaluate(board);
+        return evaluate(board, options.eval);
 
     const bool inCheck = board.in_check();
     int best = -INFINITE_SCORE;
@@ -443,7 +449,7 @@ int Searcher::quiescence(int ply, int alpha, int beta) {
         // "Standing pat": the side to move never has to capture, so it can
         // at least keep the current evaluation. (Not when in check: then it
         // must answer the check, so every legal move is searched below.)
-        best = evaluate(board);
+        best = evaluate(board, options.eval);
         if (best >= beta)
             return best;
         alpha = std::max(alpha, best);

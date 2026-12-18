@@ -313,13 +313,13 @@ static void handle_test() {
 
 // Debug command (not UCI):  eval        the score and what it's made of
 //                           eval board  each piece's square bonus on the board
-static void handle_eval(const Board& board, std::istringstream& args) {
+static void handle_eval(const Board& board, std::istringstream& args, const EvalOptions& options) {
     std::string what;
     args >> what;
     if (what == "board")
         std::cout << eval_board(board) << std::flush;
     else
-        std::cout << eval_breakdown(board) << std::flush;
+        std::cout << eval_breakdown(board, options) << std::flush;
 }
 
 // ---------------------------------------------------------------------------
@@ -497,6 +497,16 @@ static std::string options_text(const SearchOptions& o) {
     return s.empty() ? "none (plain alpha-beta)" : s;
 }
 
+// Which evaluation terms are off, as one line ("all on" if none).
+static std::string eval_options_text(const EvalOptions& o) {
+    std::string s;
+    for (auto [on, name] : { std::pair{o.bishopPair, "bishop-pair"}, {o.passedPawns, "passed-pawns"},
+                             {o.pawnStructure, "pawn-structure"}, {o.mobility, "mobility"}, {o.rookFiles, "rook-files"},
+                             {o.kingSafety, "king-safety"}, {o.endgameScaling, "endgame-scaling"} })
+        if (!on) s += std::string(s.empty() ? "" : " ") + name;
+    return s.empty() ? "all terms on" : "off: " + s;
+}
+
 // Debug command (not UCI):  bench [depth]
 // Searches a fixed set of positions to a fixed depth, each starting with an
 // empty table, and adds up the positions visited and the time taken.
@@ -519,7 +529,8 @@ static void handle_bench(std::istringstream& args, const SearchOptions& options)
     positions.push_back({ "fine 70",    "8/k7/3p4/p2P1p2/P2P1P2/8/8/K7 w - - 0 1" });
     positions.push_back({ "rook ending", "1K1k4/1P6/8/8/8/8/r7/2R5 w - - 0 1" });
 
-    std::cout << std::format("bench: depth {}, techniques: {}\n\n", depth, options_text(options))
+    std::cout << std::format("bench: depth {}, techniques: {}\n       evaluation: {}\n\n", depth,
+                             options_text(options), eval_options_text(options.eval))
               << std::format("{:<13} {:>8}  {:>7}  {:>11}  {:>8}\n", "position", "best", "score", "positions", "time");
     TranspositionTable tt;
     std::atomic<bool> neverStop{false};
@@ -621,9 +632,13 @@ static void handle_tt(const Board& board, const TranspositionTable& tt) {
               << '\n' << std::flush;
 }
 
-// The switches for the search techniques (see SearchOptions in search.h), by
-// their UCI option names. Names arrive in lowercase. nullptr = not one of them.
-static const char* SWITCH_NAMES[] = { "HistoryHeuristic", "PVS", "AspirationWindows", "NullMovePruning", "LateMoveReductions" };
+// The switches for the search techniques (see SearchOptions in search.h) and
+// the evaluation terms (EvalOptions in evaluate.h), by their UCI option
+// names. Names arrive in lowercase. nullptr = not one of them.
+static const char* SWITCH_NAMES[] = {
+    "HistoryHeuristic", "PVS", "AspirationWindows", "NullMovePruning", "LateMoveReductions",
+    "BishopPair", "PassedPawns", "PawnStructure", "Mobility", "RookFiles", "KingSafety", "EndgameScaling",
+};
 
 static bool* search_switch(SearchOptions& o, const std::string& name) {
     if (name == "historyheuristic")   return &o.history;
@@ -631,6 +646,13 @@ static bool* search_switch(SearchOptions& o, const std::string& name) {
     if (name == "aspirationwindows")  return &o.aspiration;
     if (name == "nullmovepruning")    return &o.nullMove;
     if (name == "latemovereductions") return &o.lmr;
+    if (name == "bishoppair")         return &o.eval.bishopPair;
+    if (name == "passedpawns")        return &o.eval.passedPawns;
+    if (name == "pawnstructure")      return &o.eval.pawnStructure;
+    if (name == "mobility")           return &o.eval.mobility;
+    if (name == "rookfiles")          return &o.eval.rookFiles;
+    if (name == "kingsafety")         return &o.eval.kingSafety;
+    if (name == "endgamescaling")     return &o.eval.endgameScaling;
     return nullptr;
 }
 
@@ -699,9 +721,12 @@ static void print_help() {
         "  ucinewgame            reset to the starting position and empty the table\n"
         "  setoption name Hash value <MB>   transposition table size (default 16; 0 = off)\n"
         "  setoption name Clear Hash        empty the transposition table\n"
-        "  setoption name <switch> value <true|false>   turn a search technique on or off:\n"
-        "                          HistoryHeuristic, PVS, AspirationWindows, NullMovePruning,\n"
-        "                          LateMoveReductions (all on by default)\n"
+        "  setoption name <switch> value <true|false>   turn a search technique or an evaluation\n"
+        "                          term on or off (all on by default, except RookFiles and KingSafety):\n"
+        "                          search: HistoryHeuristic, PVS, AspirationWindows, NullMovePruning,\n"
+        "                                  LateMoveReductions\n"
+        "                          evaluation: BishopPair, PassedPawns, PawnStructure, Mobility,\n"
+        "                                  RookFiles, KingSafety, EndgameScaling\n"
         "  go depth <n>          search n plies deep, then answer with bestmove\n"
         "  go movetime <ms>      think for that many milliseconds\n"
         "  go wtime <ms> btime <ms> [winc <ms> binc <ms>]   play with a clock\n"
@@ -735,8 +760,14 @@ int main() {
                 << "id author Lucas Ma\n"
                 << std::format("option name Hash type spin default {} min 1 max 4096\n", TranspositionTable::DEFAULT_MB)
                 << "option name Clear Hash type button\n";
-            for (const char* name : SWITCH_NAMES)
-                std::cout << "option name " << name << " type check default true\n";
+            SearchOptions defaults;
+            for (const char* name : SWITCH_NAMES) {
+                std::string lower = name;
+                for (char& c : lower)
+                    c = char(std::tolower(static_cast<unsigned char>(c)));
+                std::cout << "option name " << name << " type check default "
+                          << (*search_switch(defaults, lower) ? "true" : "false") << '\n';
+            }
             std::cout << "uciok\n" << std::flush;
         }
         else if (cmd == "setoption") {
@@ -793,7 +824,7 @@ int main() {
             handle_test();
         }
         else if (cmd == "eval") {
-            handle_eval(board, args);
+            handle_eval(board, args, options.eval);
         }
         else if (cmd == "go") {
             searching.start(board, parse_go(args), options, tt);

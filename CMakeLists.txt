@@ -39,6 +39,9 @@ add_test(NAME board COMMAND test_board)
 add_executable(test_search tests/test_search.cpp)
 target_link_libraries(test_search PRIVATE chess_core)
 add_test(NAME search COMMAND test_search)
+add_executable(test_eval tests/test_eval.cpp)
+target_link_libraries(test_eval PRIVATE chess_core)
+add_test(NAME eval COMMAND test_eval)
 
 # Plays two engines against each other, to measure whether a change helps.
 # Windows only: it starts the engines as separate programs.

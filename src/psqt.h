@@ -22,6 +22,7 @@ struct Score {
     friend constexpr Score operator+(Score a, Score b) { return a += b; }
     friend constexpr Score operator-(Score a, Score b) { return a -= b; }
     friend constexpr Score operator-(Score a) { return {-a.mg, -a.eg}; }
+    friend constexpr Score operator*(Score a, int n) { return {a.mg * n, a.eg * n}; }
     bool operator==(const Score&) const = default;
 };
 

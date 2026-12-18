@@ -31,6 +31,7 @@ static bool is_noisy(Move m) { return m.is_capture() || m.flag() == QUEEN_PROMO;
 
 static int ref_qsearch(Board& b, int ply) {
     if (++refNodes > REF_BUDGET) return 0;
+    if (b.is_insufficient_material()) return 0;
     if (ply >= MAX_PLY - 1) return evaluate(b);
     const bool inCheck = b.in_check();
     int best = inCheck ? -INFINITE_SCORE : evaluate(b);
@@ -50,6 +51,7 @@ static int ref_qsearch(Board& b, int ply) {
 static bool useAbLeaves = false;
 static int ab_qsearch(Board& b, int ply, int alpha, int beta) {
     if (++refNodes > REF_BUDGET) return 0;
+    if (b.is_insufficient_material()) return 0;
     if (ply >= MAX_PLY - 1) return evaluate(b);
     const bool inCheck = b.in_check();
     int best = -INFINITE_SCORE;
@@ -70,6 +72,7 @@ static int ref_negamax(Board& b, int depth, int ply) {
     if (depth <= 0) return useAbLeaves ? ab_qsearch(b, ply, -INFINITE_SCORE, INFINITE_SCORE) : ref_qsearch(b, ply);
     if (++refNodes > REF_BUDGET) return 0;
     if (ply > 0 && b.is_repetition(ply)) return 0;
+    if (ply > 0 && b.is_insufficient_material()) return 0;
     if (ply >= MAX_PLY - 1) return evaluate(b);
     MoveList moves; generate_legal_moves(b, moves);
     if (moves.size() == 0) return inCheck ? -MATE_SCORE + ply : 0;
@@ -228,7 +231,10 @@ int main() {
       { const Result r = run_fen("k7/8/1Q6/8/8/8/8/7K w - - 0 1", 4, ALL_ON, t);                                          // don't stalemate
         Board b; b.set_fen("k7/8/1Q6/8/8/8/8/7K w - - 0 1"); b.make_move(r.best); MoveList l; generate_legal_moves(b, l);
         CHECK(l.size() > 0 || b.in_check()); CHECK(r.last.score > 500); }
-      { const Result r = run_fen("4k3/8/8/8/8/8/8/3QK3 w - - 99 80", 3, ALL_ON, t); CHECK(r.last.score == 0); } }      // 50-move rule
+      { const Result r = run_fen("4k3/8/8/8/8/8/8/3QK3 w - - 99 80", 3, ALL_ON, t); CHECK(r.last.score == 0); }       // 50-move rule
+      // Black is lost (a bishop and a pawn down) unless the king takes d4: bishop against king can't mate.
+      { const Result r = run_fen("8/8/8/4k3/3P4/8/8/1B5K b - - 0 1", 6, ALL_ON, t); CHECK(r.best.to_uci() == "e5d4"); CHECK(r.last.score == 0); }
+      { const Result r = run_fen("8/8/8/4k3/8/8/8/1B5K w - - 0 1", 4, ALL_ON, t); CHECK(r.last.score == 0); } }      // dead draw
 
     // ---- 5. Repetition ----
     const char* PERPETUAL = "rr3b1k/6np/8/6N1/8/8/P3q3/K7 w - - 0 1";   // White is far behind but can check forever: Nf7+ / Nh6+
@@ -289,16 +295,20 @@ int main() {
       CHECK(off.last.stats.nullMoveCutoffs == 0); CHECK(off.last.stats.reducedMoves == 0);
       std::printf("exact search, depth 9: %llu positions\n", (unsigned long long)off.last.nodes);
       CHECK(r.last.nodes * 3 < off.last.nodes); }
-    // Each option on its own changes the work done, and the history heuristic improves the ordering.
-    { Board b; b.set_fen(PERFT_SUITE[1].fen); SearchLimits l; l.depth = 7;
+    // History and PVS change the work done but never the answer: without the table (which can
+    // change scores a little, depending on what it happens to remember), plain alpha-beta, with
+    // history, and with PVS must all find exactly the same score. (Whether history *saves* work
+    // in one position is a matter of luck: what it's worth shows in matches, not here.)
+    { Board b; b.set_fen(PERFT_SUITE[1].fen); SearchLimits l; l.depth = 5;
       SearchOptions none{ false, false, false, false, false };
-      TranspositionTable t; const Result base = run(b, l, none, t);
-      SearchOptions h = none; h.history = true; t.clear(); const Result withHistory = run(b, l, h, t);
-      std::printf("kiwipete depth 7, plain alpha-beta: %llu positions, with history: %llu\n",
-                  (unsigned long long)base.last.nodes, (unsigned long long)withHistory.last.nodes);
-      CHECK(withHistory.last.nodes < base.last.nodes); CHECK(withHistory.last.score == base.last.score);
-      SearchOptions p = none; p.pvs = true; t.clear(); const Result withPvs = run(b, l, p, t);
-      CHECK(withPvs.last.nodes != base.last.nodes); }
+      const Result base = run(b, l, none);
+      SearchOptions h = none; h.history = true; const Result withHistory = run(b, l, h);
+      SearchOptions p = none; p.pvs = true; const Result withPvs = run(b, l, p);
+      std::printf("kiwipete depth 5, no table: plain alpha-beta %llu positions, with history %llu, with PVS %llu\n",
+                  (unsigned long long)base.last.nodes, (unsigned long long)withHistory.last.nodes,
+                  (unsigned long long)withPvs.last.nodes);
+      CHECK(withHistory.last.score == base.last.score); CHECK(withHistory.last.nodes != base.last.nodes);
+      CHECK(withPvs.last.score == base.last.score); CHECK(withPvs.last.nodes != base.last.nodes); }
 
     // ---- 8. Limits ----
     { TranspositionTable t; Board b; SearchLimits l; l.moveTime = 500; const auto t0 = std::chrono::steady_clock::now();

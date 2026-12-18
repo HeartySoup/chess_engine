@@ -302,6 +302,24 @@ void Board::undo_null_move() {
     zobristKey = undo.key;
 }
 
+bool Board::is_insufficient_material() const {
+    // A pawn can still promote, and a rook or queen can mate on its own.
+    if (pieces(PAWN) | pieces(ROOK) | pieces(QUEEN))
+        return false;
+    // One knight or bishop (or nothing) can't mate.
+    const Bitboard minors = pieces(KNIGHT) | pieces(BISHOP);
+    if (std::popcount(minors) <= 1)
+        return true;
+    // Several minor pieces: mate is possible (with help from the losing
+    // side, which is enough to keep the game going), unless they're all
+    // bishops on one color of square, which can never cover the other color.
+    if (pieces(KNIGHT))
+        return false;
+    constexpr Bitboard DARK_SQUARES = 0xAA55AA55AA55AA55ULL;  // a1, c1, ..., b2, d2, ...
+    const Bitboard bishops = pieces(BISHOP);
+    return (bishops & DARK_SQUARES) == 0 || (bishops & ~DARK_SQUARES) == 0;
+}
+
 bool Board::set_fen(const std::string& fen) {
     Board backup = *this;
     clear();

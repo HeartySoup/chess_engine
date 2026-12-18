@@ -27,7 +27,6 @@
 
 #include <algorithm>
 #include <atomic>
-#include <bit>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -230,13 +229,6 @@ struct GameResult {
     int moves;           // full moves played
 };
 
-// Neither side can possibly checkmate: no pawns, rooks or queens, and at most one bishop or knight.
-bool insufficient_material(const Board& b) {
-    if (b.pieces(PAWN) | b.pieces(ROOK) | b.pieces(QUEEN))
-        return false;
-    return std::popcount(b.pieces(KNIGHT) | b.pieces(BISHOP)) <= 1;
-}
-
 GameResult play_game(EngineProcess* engines[2], const std::string& opening, int moveTimeMs) {
     Board board;
     std::string moves;
@@ -268,7 +260,7 @@ GameResult play_game(EngineProcess* engines[2], const std::string& opening, int 
             return board.in_check() ? GameResult{ -sign, "checkmate", fullMoves } : GameResult{ 0, "stalemate", fullMoves };
         if (board.repetitions() >= 2) return { 0, "threefold repetition", fullMoves };
         if (board.halfmove_clock() >= 100) return { 0, "50-move rule", fullMoves };
-        if (insufficient_material(board)) return { 0, "insufficient material", fullMoves };
+        if (board.is_insufficient_material()) return { 0, "insufficient material", fullMoves };
         if (fullMoves > 200) return { 0, "game too long", fullMoves };
 
         EngineProcess& engine = *engines[board.side_to_move()];

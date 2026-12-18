@@ -180,6 +180,28 @@ int main() {
       CHECK(!b.has_non_pawn_material(WHITE)); CHECK(!b.has_non_pawn_material(BLACK)); }
     CHECK(Board().has_non_pawn_material(WHITE));
 
+    // ---- 5. Draws by material ----
+    // Dead: nobody can ever mate.
+    for (const char* fen : { "4k3/8/8/8/8/8/8/4K3 w - - 0 1",        // king against king
+                             "4k3/8/8/8/8/8/8/1N2K3 w - - 0 1",        // a knight
+                             "4k3/8/8/8/8/8/8/2B1K3 w - - 0 1",        // a bishop
+                             "5b2/4k3/8/8/8/8/8/2B1K3 w - - 0 1",      // bishops on c1 and f8: both dark squares
+                             "4k3/8/8/8/8/4B3/8/2B1K3 w - - 0 1" }) {  // two bishops, both on dark squares
+        Board b; b.set_fen(fen);
+        if (!b.is_insufficient_material()) { std::printf("FAIL should be a dead draw: %s\n", fen); ++failures; }
+    }
+    // Not dead: mate is still possible (even if only with the other side's help).
+    for (const char* fen : { "2b1k3/8/8/8/8/8/8/2B1K3 w - - 0 1",      // bishops on c1 (dark) and c8 (light)
+                             "4k3/8/8/8/8/8/8/1N2KN2 w - - 0 1",       // two knights
+                             "4k3/8/8/8/8/8/8/1N2KB2 w - - 0 1",       // bishop and knight
+                             "4kn2/8/8/8/8/8/8/2B1K3 w - - 0 1",       // bishop against knight
+                             "4k3/8/8/8/8/8/4P3/4K3 w - - 0 1",        // a pawn can promote
+                             "4k3/8/8/8/8/8/8/R3K3 w - - 0 1",         // a rook
+                             "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1" }) {
+        Board b; b.set_fen(fen);
+        if (b.is_insufficient_material()) { std::printf("FAIL not a dead draw: %s\n", fen); ++failures; }
+    }
+
     std::printf(failures ? "%d FAILURES\n" : "all checks passed\n", failures);
     return failures != 0;
 }

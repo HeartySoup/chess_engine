@@ -124,6 +124,13 @@ public:
         return (pieces(c) & ~pieces(c, PAWN) & ~pieces(c, KING)) != 0;
     }
 
+    // --- Draws by material ---
+    // Neither side could ever checkmate, whatever anyone plays: king against
+    // king, against king and one knight or bishop, or kings and bishops that
+    // all stand on the same color of square. The game is a draw at once
+    // (FIDE calls this a "dead position").
+    bool is_insufficient_material() const;
+
 private:
     void clear();
     void put_piece(Piece p, Square s);
