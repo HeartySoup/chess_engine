@@ -13,6 +13,10 @@
 #include "score.h"
 #include "types.h"
 
+// How many steps of "how heavy is the attack on this king" the evaluation
+// tells apart (see king_danger_step in evaluate.cpp).
+inline constexpr int KING_DANGER_STEPS = 16;
+
 struct EvalParams {
     // What each piece is worth, by PieceType. The king's is 0: it is always
     // on the board, so it never changes who is ahead.
@@ -33,6 +37,9 @@ struct EvalParams {
     Score mobility[PIECE_TYPE_NB];  // per square a piece can go to, knights to queens
     Score rookOpenFile;
     Score rookHalfOpenFile;
+    Score shieldNear;                        // per own pawn one step in front of a castled king
+    Score shieldFar;                         // the same, two steps in front
+    Score kingDanger[KING_DANGER_STEPS];     // for a king under attack, by how heavy the attack is
 };
 
 // Calls f(name, score) for every number in p, always in the same order, so a
@@ -54,4 +61,8 @@ void for_each_param(Params& p, F&& f) {
         f(std::format("mobility[{}]", PIECES[pt]), p.mobility[pt]);
     f(std::string("rookOpenFile"), p.rookOpenFile);
     f(std::string("rookHalfOpenFile"), p.rookHalfOpenFile);
+    f(std::string("shieldNear"), p.shieldNear);
+    f(std::string("shieldFar"), p.shieldFar);
+    for (int i = 0; i < KING_DANGER_STEPS; ++i)
+        f(std::format("kingDanger[{}]", i), p.kingDanger[i]);
 }

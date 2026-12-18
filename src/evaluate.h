@@ -73,8 +73,7 @@ struct EvalTrace {
     std::vector<std::pair<int, int>> uses;  // (number's position in for_each_param's list, White's uses minus Black's)
     int phase = 0;                          // 0 .. PHASE_MAX
     int scaleDivisor = 1;                   // endgame scaling, as the evaluation applied it
-    bool exact = true;                      // false if the score isn't built from the numbers alone
-                                            // (a dead draw, or king safety, which isn't tuned)
+    bool exact = true;                      // false for a dead draw: the score is 0, whatever the numbers
 };
 EvalTrace trace_evaluation(const Board& board, const EvalOptions& options = {});
 // How many numbers EVAL_VALUES has (the length of for_each_param's list).

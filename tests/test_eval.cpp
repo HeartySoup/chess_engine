@@ -16,7 +16,6 @@ static int failures = 0;
 
 static const EvalOptions ALL_ON = { true, true, true, true, true, true, true };
 static const EvalOptions ALL_OFF = { false, false, false, false, false, false, false };
-static const EvalOptions TRACED = { true, true, true, true, true, false, true };  // all but king safety
 
 static Board from_fen(const char* fen) {
     Board b;
@@ -92,11 +91,9 @@ int main() {
             }
             // The trace rebuilds the same score from the numbers (to within rounding: the
             // evaluation works in whole centipawns, the rebuilt score in fractions).
-            // Every term is on except king safety, which isn't built from tunable numbers.
-            const EvalTrace trace = trace_evaluation(b, TRACED);
+            const EvalTrace trace = trace_evaluation(b, ALL_ON);
             if (trace.exact) {
                 ++traced;
-                const int expected = evaluate_details(b, TRACED).final;
                 double mg = 0, eg = 0;
                 // (Written without "auto [index, count]" on purpose: with that, the
                 // optimizer of MSVC 19.52 read every index as 0 here.)
@@ -106,8 +103,8 @@ int main() {
                     eg += double(v.eg) * use.second;
                 }
                 const double rebuilt = (mg * trace.phase + eg * (PHASE_MAX - trace.phase)) / PHASE_MAX / trace.scaleDivisor;
-                if (std::abs(rebuilt - expected) > 2.0) {
-                    std::printf("FAIL trace gives %.1f, evaluation %d: %s\n", rebuilt, expected, b.fen().c_str());
+                if (std::abs(rebuilt - d.final) > 2.0) {
+                    std::printf("FAIL trace gives %.1f, evaluation %d: %s\n", rebuilt, d.final, b.fen().c_str());
                     ++failures;
                 }
             }
@@ -156,18 +153,18 @@ int main() {
     CHECK(details("4k3/8/8/8/3N4/8/7P/4K3 w - - 0 1").terms[MOBILITY][WHITE] == v.mobility[KNIGHT] * 4);  // (h2 pawn: so it is not a dead draw)
     // ...but f5 is guarded by the e6 pawn, so that one doesn't count.
     CHECK(details("4k3/8/4p3/8/3N4/8/8/4K3 w - - 0 1").terms[MOBILITY][WHITE] == v.mobility[KNIGHT] * 3);
-    // King shield: f2 g2 h2 in front of g1 = 3 x 12; with g3 instead of g2, 2 x 12 + 6.
-    CHECK(details("6k1/8/8/8/8/8/5PPP/6K1 w - - 0 1").terms[KING_SAFETY][WHITE] == (Score{ 36, 0 }));
-    CHECK(details("6k1/8/8/8/8/6P1/5P1P/6K1 w - - 0 1").terms[KING_SAFETY][WHITE] == (Score{ 30, 0 }));
+    // King shield: f2 g2 h2 in front of g1 = 3 near; with g3 instead of g2, 2 near and 1 far.
+    CHECK(details("6k1/8/8/8/8/8/5PPP/6K1 w - - 0 1").terms[KING_SAFETY][WHITE] == v.shieldNear * 3);
+    CHECK(details("6k1/8/8/8/8/6P1/5P1P/6K1 w - - 0 1").terms[KING_SAFETY][WHITE] == v.shieldNear * 2 + v.shieldFar);
     // The same pawns in front of a king that walked up to g3 shelter nothing.
     CHECK(details("6k1/8/8/8/5PPP/6K1/8/8 w - - 0 1").terms[KING_SAFETY][WHITE] == Score{});
     // Castled queenside (c1): b2 c2 d2 count.
-    CHECK(details("6k1/8/8/8/8/8/1PPP4/2K5 w - - 0 1").terms[KING_SAFETY][WHITE] == (Score{ 36, 0 }));
+    CHECK(details("6k1/8/8/8/8/8/1PPP4/2K5 w - - 0 1").terms[KING_SAFETY][WHITE] == v.shieldNear * 3);
     // King attack: the queen on h5 hits f7 and h7 (2 squares x 5), the knight on g5 the same two
-    // (2 x 2): 14 units from 2 pieces, 14 x 14 / 6 = 32 off Black's shield of 36.
-    CHECK(details("6k1/5ppp/8/6NQ/8/8/8/6K1 w - - 0 1").terms[KING_SAFETY][BLACK] == (Score{ 4, 0 }));
+    // (2 x 2): 14 units from 2 pieces, step 14 / 4 = 3 of the danger table, on top of Black's shield.
+    CHECK(details("6k1/5ppp/8/6NQ/8/8/8/6K1 w - - 0 1").terms[KING_SAFETY][BLACK] == v.shieldNear * 3 + v.kingDanger[3]);
     // One attacker alone doesn't count.
-    CHECK(details("6k1/5ppp/8/7Q/8/8/8/6K1 w - - 0 1").terms[KING_SAFETY][BLACK] == (Score{ 36, 0 }));
+    CHECK(details("6k1/5ppp/8/7Q/8/8/8/6K1 w - - 0 1").terms[KING_SAFETY][BLACK] == v.shieldNear * 3);
     // Bishop pair, with no pawns: still a win, so no scaling.
     { const EvalDetails d = details("4k3/8/8/8/8/8/8/2B1KB2 w - - 0 1");
       CHECK(d.terms[BISHOP_PAIR][WHITE] == v.bishopPair); CHECK(d.scaleDivisor == 1); }

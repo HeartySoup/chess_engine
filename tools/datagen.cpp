@@ -1,8 +1,11 @@
 // datagen: plays the engine against itself and saves positions from the
 // games, each with the game's final result, for the tuner (tools/tune.cpp).
 //
-//   datagen [games] [file] [nodes]     default: 20000 games, into positions.txt,
-//                                      8000 positions searched per move
+//   datagen [games] [file] [nodes] [first]
+//        default: 20000 games, into positions.txt, 8000 positions searched per
+//        move, starting at game number 0. To add to an earlier run of 30000
+//        games, start the next one at 30000: the same numbers would give the
+//        same openings again.
 //
 // Each line of the file is a position and how its game ended, for White:
 //   rnbqkbnr/pppp1ppp/8/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R b KQkq - 1 2 [0.5]
@@ -148,6 +151,7 @@ int main(int argc, char* argv[]) {
     const int games = argc > 1 ? std::max(1, std::atoi(argv[1])) : 20000;
     const std::string path = argc > 2 ? argv[2] : "positions.txt";
     const std::uint64_t nodes = argc > 3 ? std::uint64_t(std::max(100ll, std::atoll(argv[3]))) : 8000;
+    const int first = argc > 4 ? std::max(0, std::atoi(argv[4])) : 0;
     const int threads = std::max(1, int(std::thread::hardware_concurrency()) - 2);
 
     std::ofstream out(path);
@@ -155,7 +159,7 @@ int main(int argc, char* argv[]) {
         std::cout << "could not write " << path << '\n';
         return 1;
     }
-    std::cout << "playing " << games << " games, " << nodes << " positions per move, " << threads
+    std::cout << "playing " << games << " games (from number " << first << "), " << nodes << " positions per move, " << threads
               << " at a time, into " << path << '\n' << std::flush;
 
     std::atomic<int> next{ 0 };
@@ -168,7 +172,7 @@ int main(int argc, char* argv[]) {
         pool.emplace_back([&] {
             TranspositionTable tt(16);
             for (int number; (number = next++) < games;) {
-                const Game game = play_game(unsigned(number), nodes, tt);
+                const Game game = play_game(unsigned(first + number), nodes, tt);
                 const char* result = game.result == 1.0 ? "1.0" : game.result == 0.0 ? "0.0" : "0.5";
                 std::lock_guard<std::mutex> guard(lock);
                 for (const std::string& fen : game.fens)

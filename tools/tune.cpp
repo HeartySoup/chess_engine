@@ -2,7 +2,7 @@
 // ("Texel tuning", after the engine Texel, whose author Peter Osterlund
 // described it in 2014).
 //
-//   tune [data] [output] [epochs] [--hold h]
+//   tune [data] [output] [epochs] [--hold h] [--all-terms]
 //        default: positions.txt (from datagen), eval_values.h, at most 3000
 //        epochs, hold 1e-8 (see DEFAULT_HOLD)
 //
@@ -70,7 +70,9 @@ constexpr double DEFAULT_HOLD = 1e-8;
 
 // The options the engine plays with: the tuner fits the evaluation the
 // engine actually uses. (Numbers of terms that are off don't change.)
-const EvalOptions OPTIONS{};
+// --all-terms turns on the ones that are off by default as well, to find out
+// whether they help once their numbers are tuned.
+EvalOptions OPTIONS{};
 
 // One number used `count` times (White's uses minus Black's).
 struct Use {
@@ -270,6 +272,9 @@ bool write_values(const std::string& path, const EvalParams& p, const std::strin
         << "    .mobility = " << list(p.mobility, PIECE_TYPE_NB) << ",\n"
         << "    .rookOpenFile = " << score(p.rookOpenFile) << ",\n"
         << "    .rookHalfOpenFile = " << score(p.rookHalfOpenFile) << ",\n"
+        << "    .shieldNear = " << score(p.shieldNear) << ",\n"
+        << "    .shieldFar = " << score(p.shieldFar) << ",\n"
+        << "    .kingDanger = " << list(p.kingDanger, KING_DANGER_STEPS) << ",\n"
         << "};\n";
     return bool(out);
 }
@@ -283,6 +288,7 @@ int main(int argc, char* argv[]) {
     for (int i = 1; i < argc; ++i) {
         const std::string arg = argv[i];
         if (arg == "--hold" && i + 1 < argc) hold = std::atof(argv[++i]);
+        else if (arg == "--all-terms") OPTIONS = { true, true, true, true, true, true, true };
         else plain.push_back(arg);
     }
     const std::string dataPath = plain.size() > 0 ? plain[0] : "positions.txt";

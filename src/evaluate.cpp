@@ -21,18 +21,18 @@ namespace {
 // ordinary amount of room scores about 0.
 constexpr int MOBILITY_TYPICAL[PIECE_TYPE_NB] = { 0, 4, 6, 6, 12, 0 };
 
-// King safety (off by default; middlegame only: with few pieces left,
+// King safety (mostly a middlegame matter: with few pieces left,
 // attacks on the king rarely work, and the king should come out and fight).
-// Shield: own pawns just in front of the king (on its file or next to it).
-constexpr int SHIELD_PAWN_NEAR = 12;  // one square in front
-constexpr int SHIELD_PAWN_FAR = 6;    // two squares in front
+// Shield: own pawns just in front of the king (on its file or next to it),
+// shieldNear and shieldFar in eval_values.h.
 // Attack: each enemy piece that hits squares around the king adds "units":
 // its weight for each such square. A queen is the most dangerous attacker.
 constexpr int KING_ATTACK_WEIGHT[PIECE_TYPE_NB] = { 0, 2, 2, 3, 5, 0 };
-// The penalty grows with the square of the units: one piece near the king is
-// a nuisance, three together are a mating attack. Only counted when at least
-// two pieces join in.
-constexpr int king_danger(int units) { return std::min(units * units / 6, 500); }
+// The units pick an entry of the kingDanger table in eval_values.h, one entry
+// per 4 units. A table rather than "so much per unit", because danger doesn't
+// grow evenly: one piece near the king is a nuisance, three together are a
+// mating attack. Only counted when at least two pieces join in.
+constexpr int king_danger_step(int units) { return std::min(units / 4, KING_DANGER_STEPS - 1); }
 
 // Round piece values, for the endgame-scaling rule below. That rule is chess
 // knowledge (a rook against a bishop is a draw), not something to tune, so
@@ -187,7 +187,6 @@ void add_terms(const Board& board, const EvalOptions& o, Sink& sink) {
 
     if (o.kingSafety) {
         for (Color us : { WHITE, BLACK }) {
-            int mg = 0;
             // The shield only counts for a king that has gone to one side
             // (castled, usually) and stays at the back. Pawns in front of a
             // king in the middle aren't a shelter, they're the center pawns:
@@ -198,11 +197,11 @@ void add_terms(const Board& board, const EvalOptions& o, Sink& sink) {
                 Bitboard near = shift(square_bb(k), up);        // the square in front of the king...
                 near |= shift(near, EAST) | shift(near, WEST);  // ...and the ones either side of it
                 const Bitboard far = shift(near, up);
-                mg += SHIELD_PAWN_NEAR * std::popcount(near & pawns[us]) + SHIELD_PAWN_FAR * std::popcount(far & pawns[us]);
+                sink.add(KING_SAFETY, us, p.shieldNear, std::popcount(near & pawns[us]));
+                sink.add(KING_SAFETY, us, p.shieldFar, std::popcount(far & pawns[us]));
             }
             if (kingAttackers[us] >= 2)
-                mg -= king_danger(kingAttackUnits[us]);
-            sink.add_untuned(KING_SAFETY, us, Score{ mg, 0 });
+                sink.add(KING_SAFETY, us, p.kingDanger[king_danger_step(kingAttackUnits[us])]);
         }
     }
 }
@@ -212,7 +211,6 @@ void add_terms(const Board& board, const EvalOptions& o, Sink& sink) {
 struct SumSink {
     EvalDetails& d;
     void add(EvalTerm t, Color c, const Score& value, int count = 1) { d.terms[t][c] += value * count; }
-    void add_untuned(EvalTerm t, Color c, Score s) { d.terms[t][c] += s; }
 };
 
 }  // namespace
@@ -269,15 +267,8 @@ int param_index(const Score& value) {
 // -1 each time Black does.
 struct TraceSink {
     std::vector<std::pair<int, int>> uses;
-    bool exact = true;
     void add(EvalTerm, Color c, const Score& value, int count = 1) {
         uses.push_back({ param_index(value), c == WHITE ? count : -count });
-    }
-    // A number that isn't one of the parameters (king safety): the tuner
-    // can't model a position that has one.
-    void add_untuned(EvalTerm, Color, Score s) {
-        if (!(s == Score{}))
-            exact = false;
     }
 };
 
@@ -320,7 +311,6 @@ EvalTrace trace_evaluation(const Board& board, const EvalOptions& o) {
             t.uses.push_back(use);
     }
     std::erase_if(t.uses, [](const std::pair<int, int>& u) { return u.second == 0; });
-    t.exact = sink.exact;
     t.scaleDivisor = o.endgameScaling ? evaluate_details(board, o).scaleDivisor : 1;
     return t;
 }
