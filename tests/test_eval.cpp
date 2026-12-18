@@ -1,6 +1,7 @@
 // Tests for the evaluation. Prints "all checks passed", or each check that failed.
 
 #include <cctype>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <sstream>
@@ -15,6 +16,7 @@ static int failures = 0;
 
 static const EvalOptions ALL_ON = { true, true, true, true, true, true, true };
 static const EvalOptions ALL_OFF = { false, false, false, false, false, false, false };
+static const EvalOptions TRACED = { true, true, true, true, true, false, true };  // all but king safety
 
 static Board from_fen(const char* fen) {
     Board b;
@@ -58,8 +60,12 @@ int main() {
     // The board's running totals match a count from scratch; the score is the same
     // for both colors; the details add up; and with every term off, the score is
     // the old one (material and squares only).
+    // The numbers, in the order the tracer numbers them.
+    std::vector<Score> values;
+    for_each_param(EVAL_VALUES, [&](const std::string&, const Score& v) { values.push_back(v); });
+    CHECK(int(values.size()) == eval_param_count());
     std::srand(7);
-    long positions = 0;
+    long positions = 0, traced = 0;
     for (int game = 0; game < 400; ++game) {
         Board b;
         for (int ply = 0; ply < 200; ++ply) {
@@ -84,6 +90,27 @@ int main() {
                             evaluate(mirror, ALL_ON), flipped.c_str());
                 ++failures;
             }
+            // The trace rebuilds the same score from the numbers (to within rounding: the
+            // evaluation works in whole centipawns, the rebuilt score in fractions).
+            // Every term is on except king safety, which isn't built from tunable numbers.
+            const EvalTrace trace = trace_evaluation(b, TRACED);
+            if (trace.exact) {
+                ++traced;
+                const int expected = evaluate_details(b, TRACED).final;
+                double mg = 0, eg = 0;
+                // (Written without "auto [index, count]" on purpose: with that, the
+                // optimizer of MSVC 19.52 read every index as 0 here.)
+                for (const auto& use : trace.uses) {
+                    const Score& v = values[use.first];
+                    mg += double(v.mg) * use.second;
+                    eg += double(v.eg) * use.second;
+                }
+                const double rebuilt = (mg * trace.phase + eg * (PHASE_MAX - trace.phase)) / PHASE_MAX / trace.scaleDivisor;
+                if (std::abs(rebuilt - expected) > 2.0) {
+                    std::printf("FAIL trace gives %.1f, evaluation %d: %s\n", rebuilt, expected, b.fen().c_str());
+                    ++failures;
+                }
+            }
             const int old = taper(b.psq_score(), b.game_phase());
             CHECK(evaluate(b, ALL_OFF) == (b.is_insufficient_material() ? 0 : (b.side_to_move() == WHITE ? old : -old)));
             if (failures > 10)
@@ -91,39 +118,44 @@ int main() {
             b.make_move(moves.moves[std::rand() % moves.size()]);
         }
     }
-    std::printf("%ld positions from random games checked\n", positions);
+    std::printf("%ld positions from random games checked (%ld of them traced)\n", positions, traced);
+    CHECK(traced * 10 > positions * 9);
 
     // ---- 2. Each term, on positions worked out by hand ----
+    // The expected values are written in terms of the numbers in eval_values.h (which the
+    // tuner changes): what's checked is which numbers each position uses, and how often.
+    const EvalParams& v = EVAL_VALUES;
     // The starting position: both sides have the bishop pair. The kings are in the middle, so
     // the pawns in front of them don't count as a shield.
     { const EvalDetails d = details("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1");
       for (Color c : { WHITE, BLACK }) {
-          CHECK(d.terms[BISHOP_PAIR][c] == (Score{ 30, 50 }));
+          CHECK(d.terms[BISHOP_PAIR][c] == v.bishopPair);
           CHECK(d.terms[PASSED_PAWNS][c] == Score{});
           CHECK(d.terms[PAWN_STRUCTURE][c] == Score{});
           CHECK(d.terms[ROOK_FILES][c] == Score{});
           CHECK(d.terms[KING_SAFETY][c] == Score{});
       }
       CHECK(d.final == 0); }
-    // Passed pawns: d5 is passed (4th step of 6: +20/+30). A black pawn on e7 can take it on its way, so then it isn't.
-    CHECK(details("4k3/8/8/3P4/8/8/8/4K3 w - - 0 1").terms[PASSED_PAWNS][WHITE] == (Score{ 20, 30 }));
+    // Passed pawns: d5 is passed (on rank 5: passedPawn[4], counting from 0). A black pawn on e7
+    // can take it on its way, so then it isn't.
+    CHECK(details("4k3/8/8/3P4/8/8/8/4K3 w - - 0 1").terms[PASSED_PAWNS][WHITE] == v.passedPawn[4]);
     CHECK(details("4k3/4p3/8/3P4/8/8/8/4K3 w - - 0 1").terms[PASSED_PAWNS][WHITE] == Score{});
     // A black pawn on e4 is behind d5 (from White's side), so both are passed, as far along as each other.
     { const EvalDetails d = details("4k3/8/8/3P4/4p3/8/8/4K3 w - - 0 1");
-      CHECK(d.terms[PASSED_PAWNS][WHITE] == (Score{ 20, 30 })); CHECK(d.terms[PASSED_PAWNS][BLACK] == (Score{ 20, 30 })); }
+      CHECK(d.terms[PASSED_PAWNS][WHITE] == v.passedPawn[4]); CHECK(d.terms[PASSED_PAWNS][BLACK] == v.passedPawn[4]); }
     // Doubled and isolated: d3 and d4. d3 is doubled (d4 in front), both are isolated;
     // only d4, the front one, counts as passed.
     { const EvalDetails d = details("4k3/8/8/8/3P4/3P4/8/4K3 w - - 0 1");
-      CHECK(d.terms[PAWN_STRUCTURE][WHITE] == (Score{ -30, -50 }));
-      CHECK(d.terms[PASSED_PAWNS][WHITE] == (Score{ 10, 15 })); }
+      CHECK(d.terms[PAWN_STRUCTURE][WHITE] == v.doubledPawn + v.isolatedPawn * 2);
+      CHECK(d.terms[PASSED_PAWNS][WHITE] == v.passedPawn[3]); }
     // c2-d3 protect each other: not isolated.
     CHECK(details("4k3/8/8/8/8/3P4/2P5/4K3 w - - 0 1").terms[PAWN_STRUCTURE][WHITE] == Score{});
     // Rooks: a1 on a file with only a black pawn (half-open), h1 on an empty file (open).
-    CHECK(details("4k3/p7/8/8/8/8/1P6/R3K2R w - - 0 1").terms[ROOK_FILES][WHITE] == (Score{ 37, 16 }));
-    // Mobility: a knight in the middle reaches 8 squares (4 more than typical: +16)...
-    CHECK(details("4k3/8/8/8/3N4/8/7P/4K3 w - - 0 1").terms[MOBILITY][WHITE] == (Score{ 16, 16 }));  // (h2 pawn: so it is not a dead draw)
+    CHECK(details("4k3/p7/8/8/8/8/1P6/R3K2R w - - 0 1").terms[ROOK_FILES][WHITE] == v.rookOpenFile + v.rookHalfOpenFile);
+    // Mobility: a knight in the middle reaches 8 squares (4 more than typical)...
+    CHECK(details("4k3/8/8/8/3N4/8/7P/4K3 w - - 0 1").terms[MOBILITY][WHITE] == v.mobility[KNIGHT] * 4);  // (h2 pawn: so it is not a dead draw)
     // ...but f5 is guarded by the e6 pawn, so that one doesn't count.
-    CHECK(details("4k3/8/4p3/8/3N4/8/8/4K3 w - - 0 1").terms[MOBILITY][WHITE] == (Score{ 12, 12 }));
+    CHECK(details("4k3/8/4p3/8/3N4/8/8/4K3 w - - 0 1").terms[MOBILITY][WHITE] == v.mobility[KNIGHT] * 3);
     // King shield: f2 g2 h2 in front of g1 = 3 x 12; with g3 instead of g2, 2 x 12 + 6.
     CHECK(details("6k1/8/8/8/8/8/5PPP/6K1 w - - 0 1").terms[KING_SAFETY][WHITE] == (Score{ 36, 0 }));
     CHECK(details("6k1/8/8/8/8/6P1/5P1P/6K1 w - - 0 1").terms[KING_SAFETY][WHITE] == (Score{ 30, 0 }));
@@ -138,7 +170,7 @@ int main() {
     CHECK(details("6k1/5ppp/8/7Q/8/8/8/6K1 w - - 0 1").terms[KING_SAFETY][BLACK] == (Score{ 36, 0 }));
     // Bishop pair, with no pawns: still a win, so no scaling.
     { const EvalDetails d = details("4k3/8/8/8/8/8/8/2B1KB2 w - - 0 1");
-      CHECK(d.terms[BISHOP_PAIR][WHITE] == (Score{ 30, 50 })); CHECK(d.scaleDivisor == 1); }
+      CHECK(d.terms[BISHOP_PAIR][WHITE] == v.bishopPair); CHECK(d.scaleDivisor == 1); }
 
     // ---- 3. Endgame scaling ----
     CHECK(details("4k3/8/8/8/8/8/2b5/R3K3 w - - 0 1").scaleDivisor == 8);   // rook against bishop: a draw

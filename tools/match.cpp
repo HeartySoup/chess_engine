@@ -3,11 +3,13 @@
 // play the new version against the old one.
 //
 //   match <engine A> <engine B> [options]
+//     --games <n>          how many games (default 400). Each opening is played
+//                          twice, once with each engine as White, so neither
+//                          gets the better side of an opening more often.
 //     --time <ms>          thinking time per move (default 100)
-//     --rounds <n>         times through the opening list (default 1). Every
-//                          opening is played twice, once with each engine as
-//                          White, so neither gets the better side more often.
 //     --threads <n>        games played at the same time (default: half the cores)
+//     --book <file>        the openings, one per line in UCI moves (default:
+//                          openings.txt next to this program; make_book writes it)
 //     --setA <Name=value>  a UCI option for engine A (can repeat), e.g.
 //     --setB <Name=value>      --setB NullMovePruning=false
 //
@@ -30,6 +32,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <fstream>
 #include <format>
 #include <iostream>
 #include <mutex>
@@ -174,10 +177,11 @@ bool start_engine(EngineProcess& engine, const std::string& path, const std::vec
 }
 
 // ---------------------------------------------------------------------------
-// Openings: a few moves of well-known lines, so that the games differ. Each
-// is played twice, with the engines swapping colors.
+// Openings, so that the games differ. Normally they come from the book file
+// (see make_book.cpp); these well-known lines are only used when there is no
+// book. 40 is too few for long matches: the same games get played again.
 // ---------------------------------------------------------------------------
-const char* OPENINGS[] = {
+const char* FALLBACK_OPENINGS[] = {
     "e2e4 e7e5 g1f3 b8c6 f1b5 a7a6",          // Ruy Lopez
     "e2e4 e7e5 g1f3 b8c6 f1c4 f8c5",          // Italian
     "e2e4 e7e5 g1f3 b8c6 d2d4 e5d4 f3d4 g8f6", // Scotch
@@ -219,6 +223,44 @@ const char* OPENINGS[] = {
     "b2b3 e7e5 c1b2 b8c6 e2e3 g8f6",          // Larsen
     "f2f4 d7d5 g1f3 g8f6 e2e3 g7g6",          // Bird
 };
+
+// Reads a book: one opening per line, UCI moves from the starting position.
+// Empty lines and lines starting with # are skipped, and so is any opening
+// with a move that isn't legal.
+bool load_book(const std::string& path, std::vector<std::string>& openings) {
+    std::ifstream in(path);
+    if (!in)
+        return false;
+    for (std::string line; std::getline(in, line);) {
+        if (!line.empty() && line.back() == '\r')
+            line.pop_back();
+        if (line.empty() || line[0] == '#')
+            continue;
+        Board board;
+        std::istringstream moves(line);
+        bool legal = true;
+        for (std::string text; legal && moves >> text;) {
+            const Move m = parse_uci(board, text);
+            legal = !m.is_null();
+            if (legal)
+                board.make_move(m);
+        }
+        if (legal)
+            openings.push_back(line);
+        else
+            std::cout << "skipping a book line with an illegal move: " << line << '\n';
+    }
+    return !openings.empty();
+}
+
+// The folder this program is in, so it can find its book wherever it's run from.
+std::string program_folder() {
+    char path[MAX_PATH];
+    const DWORD length = GetModuleFileNameA(nullptr, path, MAX_PATH);
+    std::string s(path, length);
+    const std::size_t slash = s.find_last_of("\\/");
+    return slash == std::string::npos ? "" : s.substr(0, slash + 1);
+}
 
 // ---------------------------------------------------------------------------
 // Playing one game
@@ -321,7 +363,7 @@ double elo_from_score(double score) {
 
 int main(int argc, char* argv[]) {
     if (argc < 3) {
-        std::cout << "usage: match <engine A> <engine B> [--time ms] [--rounds n] [--threads n]"
+        std::cout << "usage: match <engine A> <engine B> [--games n] [--time ms] [--threads n] [--book file]"
                      " [--setA Name=value] [--setB Name=value]\n";
         return 1;
     }
@@ -329,27 +371,39 @@ int main(int argc, char* argv[]) {
 
     const std::string paths[2] = { argv[1], argv[2] };
     std::vector<std::string> options[2];
-    int moveTimeMs = 100, rounds = 1;
+    int moveTimeMs = 100, games = 400;
     int threads = std::max(1, int(std::thread::hardware_concurrency()) / 2);
+    std::string bookPath = program_folder() + "openings.txt";
     for (int i = 3; i + 1 < argc; i += 2) {
         const std::string flag = argv[i], value = argv[i + 1];
         if (flag == "--time") moveTimeMs = std::stoi(value);
-        else if (flag == "--rounds") rounds = std::stoi(value);
+        else if (flag == "--games") games = std::stoi(value);
         else if (flag == "--threads") threads = std::stoi(value);
+        else if (flag == "--book") bookPath = value;
         else if (flag == "--setA") options[0].push_back(value);
         else if (flag == "--setB") options[1].push_back(value);
         else { std::cout << "unknown option " << flag << '\n'; return 1; }
     }
 
-    // Every game to play: an opening, and which engine has White.
+    std::vector<std::string> openings;
+    if (!load_book(bookPath, openings)) {
+        std::cout << "No opening book at " << bookPath << ": using the 40 built-in openings.\n";
+        openings.assign(std::begin(FALLBACK_OPENINGS), std::end(FALLBACK_OPENINGS));
+    }
+
+    // Every game to play: an opening, and which engine has White. Games come
+    // in pairs, the same opening with colors swapped: jobs 0 and 1, 2 and 3, ...
     struct Job { int opening; bool aIsWhite; };
     std::vector<Job> jobs;
-    for (int r = 0; r < rounds; ++r)
-        for (int o = 0; o < int(std::size(OPENINGS)); ++o) {
-            jobs.push_back({ o, true });
-            jobs.push_back({ o, false });
-        }
+    const int pairs = std::max(1, games / 2);
+    for (int p = 0; p < pairs; ++p) {
+        jobs.push_back({ p % int(openings.size()), true });
+        jobs.push_back({ p % int(openings.size()), false });
+    }
     threads = std::clamp(threads, 1, int(jobs.size()));
+    if (pairs > int(openings.size()))
+        std::cout << std::format("Only {} openings for {} pairs of games: some are played more than once, "
+                                 "so the margin of error below is too small.\n", openings.size(), pairs);
 
     for (int e = 0; e < 2; ++e) {
         std::cout << (e == 0 ? "A: " : "B: ") << paths[e];
@@ -357,12 +411,15 @@ int main(int argc, char* argv[]) {
             std::cout << "  " << option;
         std::cout << '\n';
     }
-    std::cout << std::format("{} games, {} ms per move, {} at a time\n\n", jobs.size(), moveTimeMs, threads) << std::flush;
+    std::cout << std::format("{} games, {} ms per move, {} at a time, openings from {} ({} in it)\n\n",
+                             jobs.size(), moveTimeMs, threads, bookPath, openings.size()) << std::flush;
 
     std::atomic<int> nextJob{0};
     std::mutex resultsMutex;
     int wins = 0, draws = 0, losses = 0, finished = 0;
     bool failed = false;
+    constexpr int NOT_PLAYED = 99;
+    std::vector<int> aScores(jobs.size(), NOT_PLAYED);  // each game's result for A: +1, 0, -1
 
     // Each thread runs its own pair of engines and plays games until none are left.
     auto worker = [&] {
@@ -377,13 +434,14 @@ int main(int argc, char* argv[]) {
         for (int j; (j = nextJob++) < int(jobs.size());) {
             const Job job = jobs[j];
             EngineProcess* byColor[2] = { job.aIsWhite ? &a : &b, job.aIsWhite ? &b : &a };
-            const GameResult g = play_game(byColor, OPENINGS[job.opening], moveTimeMs);
+            const GameResult g = play_game(byColor, openings[job.opening], moveTimeMs);
             const int aScore = job.aIsWhite ? g.whiteScore : -g.whiteScore;
 
             std::lock_guard<std::mutex> lock(resultsMutex);
+            aScores[j] = aScore;
             ++finished;
             if (aScore > 0) ++wins; else if (aScore < 0) ++losses; else ++draws;
-            std::cout << std::format("[{:>3}/{}] opening {:>2}, A as {}: {:<6} {:<40} total: A +{} ={} -{}\n",
+            std::cout << std::format("[{:>4}/{}] opening {:>4}, A as {}: {:<6} {:<40} total: A +{} ={} -{}\n",
                                      finished, jobs.size(), job.opening + 1, job.aIsWhite ? "White" : "Black",
                                      aScore > 0 ? "A wins" : aScore < 0 ? "B wins" : "draw",
                                      std::format("({}, move {})", g.reason, g.moves), wins, draws, losses) << std::flush;
@@ -397,17 +455,38 @@ int main(int argc, char* argv[]) {
     if (failed || finished == 0)
         return 1;
 
-    // The score, and how sure we can be of it. Each game is a random sample:
-    // the spread of the results says how far the average might be from the
-    // truth (95% of the time within 1.96 "standard errors").
-    const double n = finished;
-    const double score = (wins + 0.5 * draws) / n;
-    const double variance = (wins * std::pow(1.0 - score, 2) + draws * std::pow(0.5 - score, 2)
-                             + losses * std::pow(0.0 - score, 2)) / n;
+    // The score, and how sure we can be of it.
+    //
+    // The two games of a pair aren't independent: they start from the same
+    // opening, so if it suits one style, it suits it with either color. So
+    // the samples are the pairs, not the games: A gets 0, 1/2, 1, 1 1/2 or 2
+    // points from each. The spread of those says how far the average might
+    // be from the truth: 95% of the time within 1.96 "standard errors".
+    // (Counting games as independent would make the margin look smaller than
+    // it really is.)
+    int pairCount[5] = {};  // pairs where A got 0, 1, 2, 3, 4 half-points
+    double sum = 0, sumOfSquares = 0;
+    int n = 0;
+    for (int p = 0; p < pairs; ++p) {
+        if (aScores[2 * p] == NOT_PLAYED || aScores[2 * p + 1] == NOT_PLAYED)
+            continue;
+        const int halfPoints = (aScores[2 * p] + 1) + (aScores[2 * p + 1] + 1);
+        ++pairCount[halfPoints];
+        const double x = halfPoints / 4.0;  // A's share of the pair's points
+        sum += x;
+        sumOfSquares += x * x;
+        ++n;
+    }
+    if (n == 0)
+        return 1;
+    const double score = sum / n;
+    const double variance = std::max(0.0, sumOfSquares / n - score * score);
     const double margin = 1.96 * std::sqrt(variance / n);
     const double elo = elo_from_score(score);
     const double low = elo_from_score(score - margin), high = elo_from_score(score + margin);
     std::cout << std::format("\nA scored {:.1f}% (+{} ={} -{})\n", 100.0 * score, wins, draws, losses)
+              << std::format("Pairs (same opening, colors swapped), by A's points: 0: {}, 1/2: {}, 1: {}, 1 1/2: {}, 2: {}\n",
+                             pairCount[0], pairCount[1], pairCount[2], pairCount[3], pairCount[4])
               << std::format("Elo difference: {:+.0f}, 95% sure it's between {:+.0f} and {:+.0f}\n", elo, low, high);
     return 0;
 }

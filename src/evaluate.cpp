@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <bit>
 #include <format>
+#include <unordered_map>
 
 int taper(Score s, int phase) {
     const int p = std::min(phase, PHASE_MAX);  // promotions can push it past 24
@@ -12,44 +13,16 @@ int taper(Score s, int phase) {
 namespace {
 
 // ---------------------------------------------------------------------------
-// The numbers, in centipawns, {middlegame, endgame}.
-//
-// These are first guesses of a sensible size, close to what other simple
-// engines use. Matches tell whether each term helps at all; finding the
-// best numbers ("tuning") is a later step.
+// The evaluation's numbers are in eval_values.h (what each means: see
+// eval_params.h and the term code below). The few here are not tuned.
 // ---------------------------------------------------------------------------
 
-// Two bishops cover both colors of square, which one bishop never can.
-constexpr Score BISHOP_PAIR_BONUS = {30, 50};
-
-// A passed pawn (no enemy pawn can ever block or take it) by how far it has
-// come: index = its rank counted from its own side (1 = not moved yet,
-// 6 = one step from promoting). The PeSTO tables already like advanced
-// pawns; this is extra, for the ones nothing can stop.
-constexpr Score PASSED_PAWN_BONUS[8] = {
-    {0, 0}, {0, 5}, {5, 10}, {10, 15}, {20, 30}, {35, 55}, {55, 85}, {0, 0},
-};
-
-// Doubled: another pawn of the same color stands in front of it on its file
-// (it can't protect that pawn, and blocks nothing the other doesn't).
-// Isolated: no pawns of its own on the files next to it, so no pawn can
-// ever protect it.
-constexpr Score DOUBLED_PAWN = {-10, -20};
-constexpr Score ISOLATED_PAWN = {-10, -15};
-
-// Mobility: for each square a piece can go to, counted from a typical number
-// so an ordinary amount of room scores about 0. Squares that an enemy pawn
-// guards don't count: a piece can rarely go there without being lost.
-constexpr Score MOBILITY_PER_SQUARE[PIECE_TYPE_NB] = { {}, {4, 4}, {5, 5}, {2, 4}, {1, 2}, {} };
+// Mobility is counted from a typical number of squares, so a piece with an
+// ordinary amount of room scores about 0.
 constexpr int MOBILITY_TYPICAL[PIECE_TYPE_NB] = { 0, 4, 6, 6, 12, 0 };
 
-// A rook on a file with no pawns at all ("open"), or with only enemy pawns
-// ("half-open"), can use the whole file to get into the enemy position.
-constexpr Score ROOK_OPEN_FILE = {25, 10};
-constexpr Score ROOK_HALF_OPEN_FILE = {12, 6};
-
-// King safety, middlegame only (with few pieces left, attacks on the king
-// rarely work, and the king should come out and fight).
+// King safety (off by default; middlegame only: with few pieces left,
+// attacks on the king rarely work, and the king should come out and fight).
 // Shield: own pawns just in front of the king (on its file or next to it).
 constexpr int SHIELD_PAWN_NEAR = 12;  // one square in front
 constexpr int SHIELD_PAWN_FAR = 6;    // two squares in front
@@ -60,6 +33,11 @@ constexpr int KING_ATTACK_WEIGHT[PIECE_TYPE_NB] = { 0, 2, 2, 3, 5, 0 };
 // a nuisance, three together are a mating attack. Only counted when at least
 // two pieces join in.
 constexpr int king_danger(int units) { return std::min(units * units / 6, 500); }
+
+// Round piece values, for the endgame-scaling rule below. That rule is chess
+// knowledge (a rook against a bishop is a draw), not something to tune, so
+// it doesn't use the tuned values.
+constexpr int NOMINAL_VALUE[PIECE_TYPE_NB] = { 100, 300, 300, 500, 900, 0 };
 
 // ---------------------------------------------------------------------------
 // Masks for the pawn terms, worked out once while compiling.
@@ -101,11 +79,11 @@ Bitboard pawn_attacks_bb(Color c, Bitboard pawns) {
                       : shift(pawns, SOUTH_EAST) | shift(pawns, SOUTH_WEST);
 }
 
-// The value of c's pieces other than pawns and the king (endgame values).
+// The value of c's pieces other than pawns and the king, in round numbers.
 int piece_material(const Board& board, Color c) {
     int value = 0;
     for (PieceType pt : { KNIGHT, BISHOP, ROOK, QUEEN })
-        value += PIECE_VALUE[pt].eg * std::popcount(board.pieces(c, pt));
+        value += NOMINAL_VALUE[pt] * std::popcount(board.pieces(c, pt));
     return value;
 }
 
@@ -113,8 +91,7 @@ int piece_material(const Board& board, Color c) {
 // win: a rook against a bishop, or a rook and bishop against a rook, is
 // usually a draw, and two knights can't force mate at all. Then the score is
 // divided by 8: still a little better, but nothing to play for.
-// (A queen against a rook is a win, and is worth 424 more, so the line is
-// drawn at 400.)
+// (A queen against a rook is a win: 400 more, so the line is drawn there.)
 int scale_divisor(const Board& board, int blended) {
     if (blended == 0)
         return 1;
@@ -129,18 +106,18 @@ int scale_divisor(const Board& board, int blended) {
     return 1;
 }
 
-}  // namespace
-
-EvalDetails evaluate_details(const Board& board, const EvalOptions& o) {
-    EvalDetails d;
-    d.phase = std::min(board.game_phase(), PHASE_MAX);
-    d.total = board.psq_score();
-    if (board.is_insufficient_material()) {
-        d.deadDraw = true;  // nothing else matters: nobody can win
-        d.blended = taper(d.total, d.phase);
-        return d;
-    }
-
+// ---------------------------------------------------------------------------
+// The terms. Written once, as a template, for two kinds of "sink" that
+// receive each number as it's used:
+//   SumSink   adds them up: the normal evaluation.
+//   TraceSink counts how often each number was used, for the tuner (see
+//             trace_evaluation below).
+// One piece of code for both means the tuner's picture of the evaluation can
+// never drift apart from the real one.
+// ---------------------------------------------------------------------------
+template <class Sink>
+void add_terms(const Board& board, const EvalOptions& o, Sink& sink) {
+    const EvalParams& p = EVAL_VALUES;
     const Bitboard occupied = board.occupied();
     const Bitboard pawns[COLOR_NB] = { board.pieces(WHITE, PAWN), board.pieces(BLACK, PAWN) };
     const Bitboard pawnAttacks[COLOR_NB] = { pawn_attacks_bb(WHITE, pawns[WHITE]), pawn_attacks_bb(BLACK, pawns[BLACK]) };
@@ -154,8 +131,9 @@ EvalDetails evaluate_details(const Board& board, const EvalOptions& o) {
         const Color them = opposite(us);
         const Bitboard ours = pawns[us], theirs = pawns[them];
 
+        // Two bishops cover both colors of square, which one bishop never can.
         if (o.bishopPair && std::popcount(board.pieces(us, BISHOP)) >= 2)
-            d.terms[BISHOP_PAIR][us] += BISHOP_PAIR_BONUS;
+            sink.add(BISHOP_PAIR, us, p.bishopPair);
 
         // Pawns, one at a time.
         for (Bitboard b = ours; b;) {
@@ -163,37 +141,45 @@ EvalDetails evaluate_details(const Board& board, const EvalOptions& o) {
             // Of two pawns on one file, the one in front counts as the passed
             // pawn (the one behind can't pass it), and the one behind as doubled.
             const bool frontMost = (PAWN_MASKS.forwardFile[us][s] & ours) == 0;
+            // Passed: no enemy pawn can ever block or take it. Worth more the
+            // further it has come.
             if (o.passedPawns && frontMost && (PAWN_MASKS.passedSpan[us][s] & theirs) == 0)
-                d.terms[PASSED_PAWNS][us] += PASSED_PAWN_BONUS[relative_rank(us, s)];
+                sink.add(PASSED_PAWNS, us, p.passedPawn[relative_rank(us, s)]);
             if (o.pawnStructure) {
+                // Doubled: another pawn of its own stands in front of it.
                 if (!frontMost)
-                    d.terms[PAWN_STRUCTURE][us] += DOUBLED_PAWN;
+                    sink.add(PAWN_STRUCTURE, us, p.doubledPawn);
+                // Isolated: no pawns of its own on the files next to it, so no
+                // pawn can ever protect it.
                 if ((PAWN_MASKS.adjacentFiles[file_of(s)] & ours) == 0)
-                    d.terms[PAWN_STRUCTURE][us] += ISOLATED_PAWN;
+                    sink.add(PAWN_STRUCTURE, us, p.isolatedPawn);
             }
         }
 
         // Pieces: the squares each one attacks give mobility and king attacks.
+        // Mobility doesn't count squares an enemy pawn guards: a piece can
+        // rarely go there without being lost.
         const Bitboard goodSquares = ~board.pieces(us) & ~pawnAttacks[them];
         for (PieceType pt : { KNIGHT, BISHOP, ROOK, QUEEN }) {
             for (Bitboard b = board.pieces(us, pt); b;) {
                 const Square s = pop_lsb(b);
                 const Bitboard attacks = piece_attacks(make_piece(us, pt), s, occupied);
                 if (o.mobility)
-                    d.terms[MOBILITY][us] += MOBILITY_PER_SQUARE[pt]
-                                             * (std::popcount(attacks & goodSquares) - MOBILITY_TYPICAL[pt]);
+                    sink.add(MOBILITY, us, p.mobility[pt], std::popcount(attacks & goodSquares) - MOBILITY_TYPICAL[pt]);
                 if (o.kingSafety) {
                     if (const Bitboard nearKing = attacks & kingZone[them]) {
                         ++kingAttackers[them];
                         kingAttackUnits[them] += KING_ATTACK_WEIGHT[pt] * std::popcount(nearKing);
                     }
                 }
+                // A rook on a file with no pawns at all ("open"), or with only
+                // enemy pawns ("half-open"), can use the whole file.
                 if (pt == ROOK && o.rookFiles) {
                     const Bitboard file = file_bb(file_of(s));
                     if ((file & (ours | theirs)) == 0)
-                        d.terms[ROOK_FILES][us] += ROOK_OPEN_FILE;
+                        sink.add(ROOK_FILES, us, p.rookOpenFile);
                     else if ((file & ours) == 0)
-                        d.terms[ROOK_FILES][us] += ROOK_HALF_OPEN_FILE;
+                        sink.add(ROOK_FILES, us, p.rookHalfOpenFile);
                 }
             }
         }
@@ -216,9 +202,33 @@ EvalDetails evaluate_details(const Board& board, const EvalOptions& o) {
             }
             if (kingAttackers[us] >= 2)
                 mg -= king_danger(kingAttackUnits[us]);
-            d.terms[KING_SAFETY][us] += Score{ mg, 0 };
+            sink.add_untuned(KING_SAFETY, us, Score{ mg, 0 });
         }
     }
+}
+
+// The normal evaluation: each number, times how often it applies, added to
+// its term's total for that side.
+struct SumSink {
+    EvalDetails& d;
+    void add(EvalTerm t, Color c, const Score& value, int count = 1) { d.terms[t][c] += value * count; }
+    void add_untuned(EvalTerm t, Color c, Score s) { d.terms[t][c] += s; }
+};
+
+}  // namespace
+
+EvalDetails evaluate_details(const Board& board, const EvalOptions& o) {
+    EvalDetails d;
+    d.phase = std::min(board.game_phase(), PHASE_MAX);
+    d.total = board.psq_score();
+    if (board.is_insufficient_material()) {
+        d.deadDraw = true;  // nothing else matters: nobody can win
+        d.blended = taper(d.total, d.phase);
+        return d;
+    }
+
+    SumSink sink{ d };
+    add_terms(board, o, sink);
 
     for (int t = 0; t < EVAL_TERM_NB; ++t)
         d.total += d.terms[t][WHITE] - d.terms[t][BLACK];
@@ -236,6 +246,83 @@ int evaluate(const Board& board, const EvalOptions& options) {
     // move", so flip the sign when it's Black's turn.
     const int score = evaluate_details(board, options).final;
     return board.side_to_move() == WHITE ? score : -score;
+}
+
+// ---------------------------------------------------------------------------
+// Tracing, for the tuner
+// ---------------------------------------------------------------------------
+namespace {
+
+// Each number in EVAL_VALUES gets a position in the list for_each_param
+// makes. The tracer finds a number's position from its address.
+int param_index(const Score& value) {
+    static const std::unordered_map<const Score*, int> index = [] {
+        std::unordered_map<const Score*, int> m;
+        int i = 0;
+        for_each_param(EVAL_VALUES, [&](const std::string&, const Score& v) { m[&v] = i++; });
+        return m;
+    }();
+    return index.at(&value);
+}
+
+// Counts the numbers instead of adding them: +1 each time White uses one,
+// -1 each time Black does.
+struct TraceSink {
+    std::vector<std::pair<int, int>> uses;
+    bool exact = true;
+    void add(EvalTerm, Color c, const Score& value, int count = 1) {
+        uses.push_back({ param_index(value), c == WHITE ? count : -count });
+    }
+    // A number that isn't one of the parameters (king safety): the tuner
+    // can't model a position that has one.
+    void add_untuned(EvalTerm, Color, Score s) {
+        if (!(s == Score{}))
+            exact = false;
+    }
+};
+
+}  // namespace
+
+int eval_param_count() {
+    int n = 0;
+    for_each_param(EVAL_VALUES, [&](const std::string&, const Score&) { ++n; });
+    return n;
+}
+
+EvalTrace trace_evaluation(const Board& board, const EvalOptions& o) {
+    EvalTrace t;
+    t.phase = std::min(board.game_phase(), PHASE_MAX);
+    if (board.is_insufficient_material()) {
+        t.exact = false;  // the score is 0, whatever the numbers
+        return t;
+    }
+    TraceSink sink;
+    // Material and squares: the board keeps these as a running total, so
+    // they're counted here, piece by piece.
+    for (Bitboard b = board.occupied(); b;) {
+        const Square s = pop_lsb(b);
+        const Piece piece = board.piece_on(s);
+        const Color c = color_of(piece);
+        const PieceType pt = type_of(piece);
+        sink.add(EVAL_TERM_NB, c, EVAL_VALUES.pieceValue[pt]);
+        sink.add(EVAL_TERM_NB, c, EVAL_VALUES.psq[pt][c == WHITE ? (s ^ 56) : s]);  // see psqt.cpp
+    }
+    add_terms(board, o, sink);
+
+    // Add up the uses of each number, and keep the ones that don't cancel out.
+    std::sort(sink.uses.begin(), sink.uses.end());
+    // (Plain .first/.second rather than "auto [index, count]": see the note
+    // in tests/test_eval.cpp about MSVC 19.52.)
+    for (const std::pair<int, int>& use : sink.uses) {
+        if (!t.uses.empty() && t.uses.back().first == use.first)
+            t.uses.back().second += use.second;
+        else
+            t.uses.push_back(use);
+    }
+    std::erase_if(t.uses, [](const std::pair<int, int>& u) { return u.second == 0; });
+    t.exact = sink.exact;
+    t.scaleDivisor = o.endgameScaling ? evaluate_details(board, o).scaleDivisor : 1;
+    return t;
 }
 
 Score psq_from_scratch(const Board& board) {

@@ -1,6 +1,8 @@
 #pragma once
 
 #include <string>
+#include <utility>
+#include <vector>
 
 #include "board.h"
 #include "psqt.h"
@@ -59,6 +61,24 @@ int evaluate(const Board& board, const EvalOptions& options = {});
 
 // The same evaluation, with each part kept (from White's view).
 EvalDetails evaluate_details(const Board& board, const EvalOptions& options = {});
+
+// --- For the tuner (tools/tune.cpp) ---
+
+// How the evaluation of one position is put together from the numbers in
+// EVAL_VALUES: which numbers it used, and how many times. With these, the
+// tuner can work out the evaluation for any other choice of numbers without
+// running the evaluation again:
+//   score = sum of (uses x number), blended by phase, divided by scaleDivisor
+struct EvalTrace {
+    std::vector<std::pair<int, int>> uses;  // (number's position in for_each_param's list, White's uses minus Black's)
+    int phase = 0;                          // 0 .. PHASE_MAX
+    int scaleDivisor = 1;                   // endgame scaling, as the evaluation applied it
+    bool exact = true;                      // false if the score isn't built from the numbers alone
+                                            // (a dead draw, or king safety, which isn't tuned)
+};
+EvalTrace trace_evaluation(const Board& board, const EvalOptions& options = {});
+// How many numbers EVAL_VALUES has (the length of for_each_param's list).
+int eval_param_count();
 
 // Blends a middlegame/endgame score into one number by game phase:
 //   phase 24 (everything on the board) -> the middlegame number

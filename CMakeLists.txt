@@ -43,9 +43,25 @@ add_executable(test_eval tests/test_eval.cpp)
 target_link_libraries(test_eval PRIVATE chess_core)
 add_test(NAME eval COMMAND test_eval)
 
+# Writes the opening book the match tool plays from (tools/openings.txt).
+add_executable(make_book tools/make_book.cpp)
+target_link_libraries(make_book PRIVATE chess_core)
+
+# Tuning the evaluation: datagen plays the engine against itself and saves
+# positions with each game's result; tune fits the evaluation's numbers to
+# them and writes a new eval_values.h.
+add_executable(datagen tools/datagen.cpp)
+target_link_libraries(datagen PRIVATE chess_core)
+add_executable(tune tools/tune.cpp)
+target_link_libraries(tune PRIVATE chess_core)
+
 # Plays two engines against each other, to measure whether a change helps.
-# Windows only: it starts the engines as separate programs.
+# Windows only: it starts the engines as separate programs. It reads its
+# openings from openings.txt next to it, copied here from tools/.
 if(WIN32)
     add_executable(match tools/match.cpp)
     target_link_libraries(match PRIVATE chess_core)
+    if(EXISTS ${CMAKE_SOURCE_DIR}/tools/openings.txt)
+        configure_file(tools/openings.txt ${CMAKE_BINARY_DIR}/openings.txt COPYONLY)
+    endif()
 endif()
