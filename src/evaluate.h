@@ -25,13 +25,11 @@ struct EvalOptions {
     bool passedPawns = true;     // pawns no enemy pawn can stop, more the further they are
     bool pawnStructure = true;   // doubled and isolated pawns are weak
     bool mobility = true;        // pieces with more squares to go to are better
-    // Rooks belong on open files. Off: over 1600 games it was worth about 0,
-    // probably because mobility already rewards a rook on an open file.
-    bool rookFiles = false;
-    // Pawns in front of a castled king, and enemy pieces aimed at it. Off for
-    // now: in 1280-game matches it didn't win back what it costs in speed
-    // (-7 Elo, give or take 14). Its numbers need proper tuning first.
-    bool kingSafety = false;
+    // The next two cost about 5% in speed. With hand-picked numbers they didn't
+    // win that back; with tuned ones they do (4000-game matches against the
+    // same opponent: +47 Elo with both, +29 tuned without them).
+    bool rookFiles = true;       // rooks belong on open files
+    bool kingSafety = true;      // pawns in front of a castled king, and enemy pieces aimed at it
     bool endgameScaling = true;  // a side with no pawns and only a little more material can't win
 };
 

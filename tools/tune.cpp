@@ -2,9 +2,9 @@
 // ("Texel tuning", after the engine Texel, whose author Peter Osterlund
 // described it in 2014).
 //
-//   tune [data] [output] [epochs] [--hold h] [--all-terms]
+//   tune [data] [output] [epochs] [--hold h]
 //        default: positions.txt (from datagen), eval_values.h, at most 3000
-//        epochs, hold 1e-8 (see DEFAULT_HOLD)
+//        epochs, hold 3e-9 (see DEFAULT_HOLD)
 //
 // The idea. Take many positions from games, each with how its game ended
 // (1 = White won, 0.5 = draw, 0 = Black won). A good evaluation should
@@ -66,13 +66,14 @@ constexpr int PATIENCE = 500;          // stop after this many epochs without a 
 // swing by 300, and pairs of numbers the data can't tell apart (the queen's
 // middlegame and endgame values) drift far in opposite directions; on games
 // the tuner never saw, that predicted results hardly better than this.
-constexpr double DEFAULT_HOLD = 1e-8;
+// On 1.75 million positions 3e-9 played better than 1e-9 (+47 Elo against +33,
+// each give or take 8), even though 1e-9 had the smaller error. So let matches
+// decide, not the error. With more positions, a weaker hold may do better.
+constexpr double DEFAULT_HOLD = 3e-9;
 
 // The options the engine plays with: the tuner fits the evaluation the
 // engine actually uses. (Numbers of terms that are off don't change.)
-// --all-terms turns on the ones that are off by default as well, to find out
-// whether they help once their numbers are tuned.
-EvalOptions OPTIONS{};
+constexpr EvalOptions OPTIONS{};
 
 // One number used `count` times (White's uses minus Black's).
 struct Use {
@@ -288,7 +289,6 @@ int main(int argc, char* argv[]) {
     for (int i = 1; i < argc; ++i) {
         const std::string arg = argv[i];
         if (arg == "--hold" && i + 1 < argc) hold = std::atof(argv[++i]);
-        else if (arg == "--all-terms") OPTIONS = { true, true, true, true, true, true, true };
         else plain.push_back(arg);
     }
     const std::string dataPath = plain.size() > 0 ? plain[0] : "positions.txt";

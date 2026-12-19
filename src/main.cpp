@@ -722,7 +722,7 @@ static void print_help() {
         "  setoption name Hash value <MB>   transposition table size (default 16; 0 = off)\n"
         "  setoption name Clear Hash        empty the transposition table\n"
         "  setoption name <switch> value <true|false>   turn a search technique or an evaluation\n"
-        "                          term on or off (all on by default, except RookFiles and KingSafety):\n"
+        "                          term on or off (all on by default):\n"
         "                          search: HistoryHeuristic, PVS, AspirationWindows, NullMovePruning,\n"
         "                                  LateMoveReductions\n"
         "                          evaluation: BishopPair, PassedPawns, PawnStructure, Mobility,\n"
