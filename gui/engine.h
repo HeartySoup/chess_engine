@@ -58,9 +58,9 @@ public:
     explicit Engine(const QString& programPath, QObject* parent = nullptr);
     ~Engine() override;  // ends the program too
 
-    // Think about this position from now on, instead of any earlier one.
-    // Starts the program if it isn't running.
-    void analyze(const Board& position);
+    // Think about this position from now on, instead of any earlier one: until
+    // told to stop, or for this long. Starts the program if it isn't running.
+    void analyze(const Board& position, int milliseconds = 0);
     // Stop thinking. The program keeps running, ready for the next position.
     void stop();
     // How many lines to look for (fewer if the position has fewer moves). It
@@ -70,6 +70,8 @@ public:
 Q_SIGNALS:
     // The engine knows more about the position it was last given.
     void analysis_ready(const Analysis& analysis);
+    // The time given to analyze is over, and this is what it knows at the end.
+    void finished(const Analysis& analysis);
     // The program couldn't be started, or ended by itself.
     void failed(const QString& reason);
 
@@ -91,4 +93,5 @@ private:
     Analysis analysis;           // what it has said about it so far
     bool changed = false;        // ... and it said something new, not reported yet
     std::optional<Board> next;   // the position to search as soon as it can
+    int nextTime = 0;            // ... for this many milliseconds, 0 for no limit
 };

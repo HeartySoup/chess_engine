@@ -71,6 +71,7 @@ public:
     void add_comment(int id, const std::string& text);
     void add_comment_before(int id, const std::string& text);
     void add_nag(int id, int nag) { nodes[id].nags.push_back(nag); }
+    void remove_nag(int id, int nag) { std::erase(nodes[id].nags, nag); }
 
     // Facts about the game, as PGN stores them: "White" -> "Carlsen, Magnus".
     const std::vector<std::pair<std::string, std::string>>& tags() const { return tagList; }

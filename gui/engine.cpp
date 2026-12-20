@@ -42,9 +42,10 @@ Engine::~Engine() {
 // the last one is ever searched.
 // ---------------------------------------------------------------------------
 
-void Engine::analyze(const Board& position) {
+void Engine::analyze(const Board& position, int milliseconds) {
     stop();
     next = position;
+    nextTime = milliseconds;
     if (process.state() == QProcess::NotRunning) process.start(path, QStringList());
     else if (ready && !searching) start_search();
 }
@@ -73,7 +74,7 @@ void Engine::start_search() {
     }
     send(QString("setoption name MultiPV value %1").arg(lineCount));
     send("position fen " + QString::fromStdString(start.fen()) + (moves.isEmpty() ? "" : " moves" + moves));
-    send("go infinite");
+    send(nextTime > 0 ? QString("go movetime %1").arg(nextTime) : "go infinite");
     searching = true;
 }
 
@@ -106,8 +107,10 @@ void Engine::handle_line(const QString& text) {
         ready = true;
         if (next && !searching) start_search();
     } else if (words[0] == "bestmove") {
+        const bool byItself = searching && !stopping;  // the time was up
         searching = stopping = false;
         if (next) start_search();
+        else if (byItself) Q_EMIT finished(analysis);
     } else if (words[0] == "info" && searching && !stopping) {
         // (After "stop" a few more of these can come, about the old position.)
         // The line is pairs of a name and a value, in any order, except that

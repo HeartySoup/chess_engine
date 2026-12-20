@@ -25,6 +25,7 @@ add_library(chess_core STATIC
     src/tt.cpp
     src/game.cpp
     src/pgn.cpp
+    src/review.cpp
 )
 target_include_directories(chess_core PUBLIC src)
 
@@ -47,6 +48,9 @@ add_test(NAME eval COMMAND test_eval)
 add_executable(test_pgn tests/test_pgn.cpp)
 target_link_libraries(test_pgn PRIVATE chess_core)
 add_test(NAME pgn COMMAND test_pgn)
+add_executable(test_review tests/test_review.cpp)
+target_link_libraries(test_review PRIVATE chess_core)
+add_test(NAME review COMMAND test_review)
 
 # Writes the opening book the match tool plays from (tools/openings.txt).
 add_executable(make_book tools/make_book.cpp)
@@ -91,6 +95,8 @@ if(BUILD_GUI)
             gui/moves_widget.cpp gui/moves_widget.h
             gui/eval_bar.cpp gui/eval_bar.h
             gui/engine.cpp gui/engine.h
+            gui/reviewer.cpp gui/reviewer.h
+            gui/review_graph.cpp gui/review_graph.h
         )
         target_include_directories(chess_ui PUBLIC gui)
         target_link_libraries(chess_ui PUBLIC chess_core Qt6::Widgets)

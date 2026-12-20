@@ -37,6 +37,8 @@
 #include "eval_bar.h"
 #include "main_window.h"
 #include "moves_widget.h"
+#include "review_graph.h"
+#include "reviewer.h"
 
 static int failures = 0;
 #define CHECK(x) \
@@ -455,6 +457,77 @@ int main(int argc, char* argv[]) {
       std::printf("480 steps back in %lld ms\n", ms); CHECK(ms < 5000);
       ui.action("To the end")->trigger(); ui.picture("long");
       CHECK(ui.moves->viewport()->rect().contains(ui.moves->move_rect(last - 3 > 0 ? last : 1).center()) || last == 0); }
+
+    // ---- 15. The review ----
+    auto* reviewer = ui.window.findChild<Reviewer*>();
+    auto* graph = ui.window.findChild<ReviewGraph*>();
+    const auto reviewButton = [&] {
+        for (QPushButton* b : ui.window.findChildren<QPushButton*>()) if (b->text().contains("review", Qt::CaseInsensitive)) return b;
+        return static_cast<QPushButton*>(nullptr);
+    };
+    const auto point_at = [&](int index, QEvent::Type type, Qt::MouseButtons held) {
+        QMouseEvent event(type, QPointF(graph->place(index).x(), 10), graph->mapToGlobal(QPointF(graph->place(index).x(), 10)),
+                          type == QEvent::MouseMove ? Qt::NoButton : Qt::LeftButton, held, Qt::NoModifier);
+        QCoreApplication::sendEvent(graph, &event);
+    };
+    const auto review_done = [&] { return wait_until([&] { return !reviewer->running(); }, 120000); };
+    reviewer->set_time(60);
+    ui.button("Starting position")->click();
+    CHECK(!reviewButton()->isEnabled()); CHECK(!graph->isVisible());
+    const char* shortGame = "1. e4 e5 2. Qh5 Ke7 3. Qxe5#";
+    CHECK(ui.window.open_text(shortGame)); CHECK(reviewButton()->isEnabled());
+    ui.click_move(2);
+    CHECK(ui.wait_for_depth(6));
+    const int depthBefore = ui.best().depth; ui.answers = 0;
+    reviewButton()->click();
+    CHECK(reviewer->running()); CHECK(graph->isVisible()); CHECK(reviewButton()->text() == "Stop the review (1 of 6)");  // the mate is known at once
+    CHECK(review_done()); CHECK(reviewButton()->text() == "Review game");
+    run_for(50);
+    CHECK(ui.best().depth >= depthBefore);                         // the engine on the board just went on
+    CHECK(ui.move_text().find("Ke7??\n2... ") != std::string::npos);  // with something better
+    CHECK(ui.moves->toPlainText().contains("Ke7??")); CHECK(!ui.window.isWindowModified());  // no file
+    CHECK_FEN("rnbqkbnr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNBQKBNR w KQkq e6 0 2");                  // still where it was
+    ui.click_move(4); CHECK(ui.shows("2... Ke7 is a blunder: from ")); CHECK(ui.shows(" to #1. Better was 2... ")); ui.picture("review_short");
+    // The graph: click a move, drag to another, and it knows the end of the game.
+    CHECK(graph->place(5).y() == 0); CHECK(std::abs(graph->place(0).y() - graph->height() / 2.0) < graph->height() / 5.0);
+    point_at(3, QEvent::MouseButtonPress, Qt::LeftButton); CHECK(ui.status() == "Black to move"); CHECK(ui.shows("2. Qh5"));
+    point_at(5, QEvent::MouseMove, Qt::LeftButton); CHECK(ui.status() == "Checkmate, White wins"); CHECK(ui.shows("3. Qxe5#: 1-0"));
+    point_at(0, QEvent::MouseMove, Qt::NoButton); CHECK(ui.status() == "Checkmate, White wins");  // just looking
+    point_at(0, QEvent::MouseButtonPress, Qt::LeftButton); CHECK_FEN(START_FEN); CHECK(ui.shows("The start: "));
+    // Another review doesn't add things twice.
+    reviewButton()->click(); CHECK(review_done()); CHECK(ui.moves->toPlainText().count("Ke7??") == 1); CHECK(!ui.moves->toPlainText().contains("????"));
+    // Deleting a move: the part before it stays.
+    ui.click_move(4); ui.action("Delete from here on")->trigger();
+    CHECK(graph->isVisible()); CHECK(ui.shows("2. Qh5"));
+    ui.click_move(1); ui.action("Delete from here on")->trigger(); CHECK(!graph->isVisible());
+
+    // Changing things while it runs.
+    const char* longer = "1. e4 e5 2. Nf3 Nc6 3. Bc4 Nd4 4. Nxe5 Qg5 5. Nxf7 Qxg2 6. Rf1 Qxe4+ 7. Be2 Nf3# 0-1";
+    CHECK(ui.window.open_text(longer)); reviewButton()->click();
+    CHECK(wait_until([&] { return reviewButton()->text().contains("(4 of"); }));
+    ui.click_move(2); ui.drag("d2", "d4"); CHECK(reviewer->running());        // a variation: it goes on
+    ui.action("Make this the main line")->trigger(); CHECK(!reviewer->running()); CHECK(!graph->isVisible());
+    CHECK(ui.window.open_text(longer)); reviewButton()->click();
+    CHECK(wait_until([&] { return reviewButton()->text().contains("(3 of"); })); ui.picture("review_running");
+    reviewButton()->click(); CHECK(!reviewer->running()); CHECK(graph->isVisible()); CHECK(reviewButton()->text() == "Review game");
+    const QString stopped = ui.moves->toPlainText(); run_for(200); CHECK(ui.moves->toPlainText() == stopped); CHECK(!stopped.contains('?'));
+    reviewButton()->click(); CHECK(ui.window.open_text(shortGame)); CHECK(!reviewer->running()); run_for(200); CHECK(!graph->isVisible());
+    // In a file it counts as a change, and it's saved with the game.
+    write(QByteArray(longer) + "\n"); CHECK(ui.window.open_file(path)); reviewButton()->click(); CHECK(review_done());
+    CHECK(ui.window.isWindowModified()); CHECK(ui.window.save_file(path));
+    { const std::string saved = read(); CHECK(saved.find("Qxg2") != std::string::npos); CHECK(saved.find(" $4 (") != std::string::npos || saved.find(" $2 (") != std::string::npos); }
+    ui.action("To the end")->trigger(); ui.picture("review");
+    // Without an engine there's no review, and the rest works.
+    reviewButton()->click(); wait_until([&] { return reviewButton()->text().contains("(3 of"); });
+    reviewer->findChild<QProcess*>()->kill();
+    CHECK(wait_until([&] { return !reviewer->running(); })); CHECK(ui.status() == "No review. The engine stopped unexpectedly"); CHECK(!graph->isVisible());
+    reviewButton()->click(); CHECK(review_done()); CHECK(graph->isVisible());  // a new engine
+    // A game of one's own can start with Black, and the engine on the board can be off.
+    ui.button("Engine")->click();
+    CHECK(ui.window.open_text("[FEN \"6k1/5ppp/8/8/8/8/8/R3K3 b - - 0 1\"]\n\n1... h6 2. Ra8+ Kh7")); reviewButton()->click(); CHECK(review_done());
+    CHECK(!ui.shows("Depth ")); CHECK(graph->place(0).y() < graph->height() / 2.0);
+    ui.button("Engine")->click();
+    reviewButton()->click();  // closing must end both engines
 
     // Closing the window in the middle of a search: the engine goes along at
     // once, not after the 2 seconds it's allowed.

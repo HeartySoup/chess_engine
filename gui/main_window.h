@@ -8,6 +8,7 @@
 #include "board.h"
 #include "game.h"
 #include "move.h"
+#include "review.h"
 
 class BoardWidget;
 class MovesWidget;
@@ -20,14 +21,16 @@ class QListWidget;
 class QMenu;
 class QPushButton;
 class QSpinBox;
+class ReviewGraph;
+class Reviewer;
 struct Analysis;
 
 // ---------------------------------------------------------------------------
 // The program's window: the board with the evaluation bar next to it, and
 // under it what the engine thinks, buttons to step through the moves, and a
 // box with the position as FEN, which you can edit to show another position.
-// On the right are the moves of the game, and if a file with several games is
-// open, a list of those.
+// On the right are the moves of the game, the review of the game, and if a file
+// with several games is open, a list of those.
 //
 // The window owns the game (`game`) and knows which move you are looking at
 // (`current`). The widgets only show them. Every change goes through go_to,
@@ -71,6 +74,8 @@ private:
     // Shows the position after this move. Everything in the window matches it
     // from then on.
     void go_to(int node);
+    // Which of the things you can do are possible now.
+    void update_actions();
     // Some moves were added, deleted, or put in another order.
     void game_changed();
     // Shows `game` from its beginning, after it was replaced by another.
@@ -92,6 +97,20 @@ private:
     void show_games();  // fills the list of games
     void show_file_name();
 
+    // --- The review ---
+    // Starts a review of the main line, or stops the one that is running.
+    void review_game();
+    // The engine has looked at the position after this many moves.
+    void position_reviewed(int index, const Analysis& analysis);
+    void finish_review();
+    // Forgets the review: there's another game now.
+    void clear_review();
+    // Shows what is known so far: the graph, the numbers of mistakes, the button.
+    void show_review();
+    // ... and what it says about the move on the board.
+    void show_verdict();
+
+    // --- The engine ---
     // Tells the engine what to do now: think about `board`, or rest because
     // it's switched off or the game is over.
     void update_engine();
@@ -118,8 +137,12 @@ private:
     bool gameDamaged = false;  // a part of it couldn't be read, so writing it would lose that part
     bool losesText = false;    // ... and that has happened: don't write over the file without asking
 
+    Review review;                                // of the game on the board, empty if there is none
+    std::vector<std::pair<int, int>> reviewMarks;  // the symbols that reviews have put into it
+
     // Qt deletes these together with the window: they are its children.
     Engine* engine;
+    Reviewer* reviewer;
     EvalBar* evalBar;
     BoardWidget* boardWidget;
     QPushButton* engineButton;  // stays down while the engine is on
@@ -133,6 +156,10 @@ private:
     QLabel* titleLabel;         // who played, and the result
     QListWidget* gameList;      // only there if the file has several games
     MovesWidget* movesWidget;
+    ReviewGraph* reviewGraph;
+    QLabel* verdictLabel;       // what the review says about the move on the board
+    QLabel* countsLabel;        // how many mistakes each side made
+    QPushButton* reviewButton;
 
     // Things you can do. An action has a name, its keys, and whether it's
     // possible now; menus and buttons both show the same ones.

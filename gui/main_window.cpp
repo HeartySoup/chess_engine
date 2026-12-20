@@ -35,6 +35,8 @@
 #include "moves_widget.h"
 #include "notation.h"
 #include "pgn.h"
+#include "review_graph.h"
+#include "reviewer.h"
 
 namespace {
 
@@ -110,6 +112,26 @@ QString game_title(const Game& game) {
     return title;
 }
 
+QString result_text(double whitePoints) {
+    return whitePoints == 1 ? "1-0" : whitePoints == 0 ? "0-1" : QString(u"\u00BD-\u00BD");
+}
+
+// What the review says about this move: "12... Qh4: -0.20", or
+// "12... Qh4 is a blunder: from -0.20 to +5.10. Better was 12... Nf6."
+QString verdict(const Review& review, int i) {
+    const ReviewedPosition& position = review.at(i);
+    const QString move = i == 0 ? "The start" : QString::fromStdString(position.move);
+    if (!position.score) return move;
+    const QString score = QString::fromStdString(position.score->text);
+    const Judgment judgment = review.judgment(i);
+    if (judgment == Judgment::FINE) return move + ": " + score;
+
+    const PositionScore& before = *review.at(i - 1).score;  // without it there would be no judgment
+    const char* what = judgment == Judgment::BLUNDER ? "a blunder" : judgment == Judgment::MISTAKE ? "a mistake" : "an inaccuracy";
+    return QString("%1 is %2: from %3 to %4. Better was %5.")
+        .arg(move, what, QString::fromStdString(before.text), score, QString::fromStdString(before.bestText));
+}
+
 // A score from White's view: "+0.35", or "#3" / "#-3" for a checkmate in 3
 // moves by White / Black. (The engine's own `analyze` command writes it the
 // same way.)
@@ -142,6 +164,15 @@ MainWindow::MainWindow(const QString& engineProgram) {
     gameList = new QListWidget;
     gameList->setUniformItemSizes(true);  // quicker with thousands of games
     movesWidget = new MovesWidget;
+    reviewer = new Reviewer(engineProgram, this);
+    reviewGraph = new ReviewGraph;
+    verdictLabel = new QLabel;
+    verdictLabel->setWordWrap(true);
+    verdictLabel->setAlignment(Qt::AlignLeft | Qt::AlignTop);
+    // Always room for two lines, so that nothing jumps while you step through.
+    verdictLabel->setMinimumHeight(2 * verdictLabel->fontMetrics().lineSpacing());
+    countsLabel = new QLabel;
+    reviewButton = new QPushButton;
 
     // Layouts place widgets for you and move them when the window changes
     // size: a few rows, under the board in a column.
@@ -194,6 +225,10 @@ MainWindow::MainWindow(const QString& engineProgram) {
     rightColumn->addWidget(titleLabel);
     rightColumn->addWidget(gameList, 1);
     rightColumn->addWidget(movesWidget, 2);  // twice as high as the list of games
+    rightColumn->addWidget(reviewGraph);
+    rightColumn->addWidget(verdictLabel);
+    rightColumn->addWidget(countsLabel);
+    rightColumn->addWidget(reviewButton);
     auto* right = new QWidget;
     right->setLayout(rightColumn);
 
@@ -225,6 +260,18 @@ MainWindow::MainWindow(const QString& engineProgram) {
     connect(lineCountBox, &QSpinBox::valueChanged, this, &MainWindow::update_engine);  // after the one above
     connect(engine, &Engine::analysis_ready, this, &MainWindow::show_analysis);
     connect(engine, &Engine::failed, this, &MainWindow::engine_failed);
+
+    connect(reviewButton, &QPushButton::clicked, this, &MainWindow::review_game);
+    connect(reviewGraph, &ReviewGraph::point_clicked, this, [this](int index) {
+        go_to(review.at(index).node);
+        boardWidget->setFocus();
+    });
+    connect(reviewer, &Reviewer::position_done, this, &MainWindow::position_reviewed);
+    connect(reviewer, &Reviewer::finished, this, &MainWindow::finish_review);
+    connect(reviewer, &Reviewer::failed, this, [this](const QString& reason) {
+        clear_review();
+        statusBar()->showMessage("No review. " + reason);
+    });
 
     // Keys for the buttons. While you type in the FEN box they go to the box
     // instead (the arrow keys move the cursor there), so the board starts with
@@ -303,6 +350,8 @@ void MainWindow::new_game(const Board& start) {
 void MainWindow::show_game() {
     titleLabel->setText(game_title(game));
     titleLabel->setVisible(!titleLabel->text().isEmpty());
+    clear_review();
+    reviewMarks.clear();
     movesWidget->set_game(game);
     line = game.line_through(Game::ROOT);
     go_to(Game::ROOT);
@@ -345,6 +394,13 @@ void MainWindow::game_changed() {
     setWindowModified(!filePath.isEmpty());  // shows a * in the title
     movesWidget->set_game(game);
     line.clear();  // it may have changed too: go_to works it out again
+
+    // Is the review still about this game? What was added after its last move
+    // doesn't matter. If moves it knows are gone, only the part before stays.
+    const int before = review.size();
+    review.keep_common(game);
+    if (review.size() < before && (reviewer->running() || review.size() < 2)) clear_review();
+    else show_review();
 }
 
 void MainWindow::go_to(int node) {
@@ -357,15 +413,20 @@ void MainWindow::go_to(int node) {
     fenBox->setText(QString::fromStdString(board.fen()));
     fenBox->setCursorPosition(0);  // show the beginning if it's too long to fit
     statusBar()->showMessage(describe(board));
+    update_actions();
+    show_verdict();
+    update_engine();
+}
 
-    const bool atStart = node == Game::ROOT, atEnd = node == line.back();
+void MainWindow::update_actions() {
+    const bool atStart = current == Game::ROOT, atEnd = current == line.back();
     backAction->setEnabled(!atStart);
     startAction->setEnabled(!atStart);
     forwardAction->setEnabled(!atEnd);
     endAction->setEnabled(!atEnd);
     deleteAction->setEnabled(!atStart);
-    mainLineAction->setEnabled(!game.in_main_line(node));
-    update_engine();
+    mainLineAction->setEnabled(!game.in_main_line(current));
+    reviewButton->setEnabled(!game.node(Game::ROOT).children.empty());
 }
 
 // ---------------------------------------------------------------------------
@@ -521,6 +582,100 @@ void MainWindow::closeEvent(QCloseEvent* event) {
 void MainWindow::show_file_name() {
     // Qt shows the [*] as a * while setWindowModified is true.
     setWindowTitle(filePath.isEmpty() ? "Chess analysis" : QFileInfo(filePath).fileName() + "[*] - Chess analysis");
+}
+
+// ---------------------------------------------------------------------------
+// The review
+//
+// review.h has the rules, the reviewer brings the scores, and here they come
+// together. The numbers of the moves are the same everywhere: position 12 is
+// the one after 12 moves, counting both sides', also in the graph.
+// ---------------------------------------------------------------------------
+
+void MainWindow::review_game() {
+    if (reviewer->running()) {
+        reviewer->stop();  // what it found so far stays on the graph
+        show_review();
+        return;
+    }
+    review = Review(game);
+    const Board end = game.board_at(game.line_through(Game::ROOT).back());
+    // Where the game is over, the result says it all.
+    if (const std::optional<double> result = final_result(end))
+        review.set_score(review.size() - 1, { *result, result_text(*result).toStdString(), {}, "" });
+    reviewer->start(end);
+    show_review();
+}
+
+void MainWindow::position_reviewed(int index, const Analysis& analysis) {
+    if (!analysis.lines.empty()) {
+        const AnalysisLine& best = analysis.lines[0];
+        const Board position = game.board_at(review.at(index).node);
+        review.set_score(index, { expected_points(best), score_text(best).toStdString(), best.moves,
+                                  line_to_san(position, { best.moves[0] }) });
+    }
+    show_review();
+}
+
+void MainWindow::finish_review() {
+    const std::string before = write_pgn(game);
+    for (const auto& [node, nag] : reviewMarks) game.remove_nag(node, nag);  // from the review before this one
+    reviewMarks = annotate(game, review);
+
+    // The game has new variations, but you may be looking at a move right now:
+    // keep the place, and let the engine go on thinking.
+    if (write_pgn(game) != before) {
+        gameEdited = true;
+        setWindowModified(!filePath.isEmpty());
+    }
+    movesWidget->set_game(game);
+    movesWidget->set_current(current);
+    line = game.line_through(line.back());  // a better line can go on where it ended
+    update_actions();
+    show_review();
+}
+
+void MainWindow::clear_review() {
+    reviewer->stop();
+    review = Review();
+    show_review();
+}
+
+void MainWindow::show_review() {
+    int known = 0;
+    std::vector<ReviewGraph::Point> points(review.size());
+    for (int i = 0; i < review.size(); ++i) {
+        points[i].tip = verdict(review, i);
+        points[i].judgment = review.judgment(i);
+        if (!review.at(i).score) continue;
+        points[i].points = review.at(i).score->points;
+        ++known;
+    }
+    reviewGraph->set_points(std::move(points));
+
+    // A small table, which also explains the colors of the dots.
+    QString table = "<table cellspacing='4'><tr><td></td>", white = "<tr><td>White</td>", black = "<tr><td>Black</td>";
+    for (const auto& [kind, name] : { std::pair{ Judgment::INACCURACY, "Inaccuracies" }, { Judgment::MISTAKE, "Mistakes" },
+                                      { Judgment::BLUNDER, "Blunders" } }) {
+        table += QString("<td><font color='%1'>&#9679;</font> %2</td>").arg(judgment_color(kind).name(), name);  // a dot
+        white += QString("<td align='center'>%1</td>").arg(review.count(true, kind));
+        black += QString("<td align='center'>%1</td>").arg(review.count(false, kind));
+    }
+    countsLabel->setText(table + "</tr>" + white + "</tr>" + black + "</tr></table>");
+
+    const bool there = review.size() > 0;
+    reviewGraph->setVisible(there);
+    countsLabel->setVisible(there);
+    verdictLabel->setVisible(there);
+    reviewButton->setText(reviewer->running() ? QString("Stop the review (%1 of %2)").arg(known).arg(review.size()) : "Review game");
+    reviewButton->setShortcut(QKeySequence("R"));  // a new text takes the key away
+    show_verdict();
+}
+
+void MainWindow::show_verdict() {
+    const int i = review.index_of(current);
+    reviewGraph->set_current(i);
+    verdictLabel->setText(i < 0 ? QString() : verdict(review, i));
 }
 
 // ---------------------------------------------------------------------------
