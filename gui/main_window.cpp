@@ -1,8 +1,10 @@
 #include "main_window.h"
 
 #include <QAction>
+#include <QActionGroup>
 #include <QClipboard>
 #include <QCloseEvent>
+#include <QDate>
 #include <QFile>
 #include <QFileDialog>
 #include <QFileInfo>
@@ -17,11 +19,13 @@
 #include <QPainter>
 #include <QPushButton>
 #include <QSaveFile>
+#include <QSettings>
 #include <QSignalBlocker>
 #include <QSpinBox>
 #include <QSplitter>
 #include <QStatusBar>
 #include <QStringDecoder>
+#include <QStyleHints>
 #include <QToolButton>
 #include <QVBoxLayout>
 
@@ -32,11 +36,16 @@
 #include "board_widget.h"
 #include "engine.h"
 #include "eval_bar.h"
+#include "levels.h"
 #include "moves_widget.h"
 #include "notation.h"
+#include "openings.h"
+#include "opponent.h"
 #include "pgn.h"
+#include "play_dialog.h"
 #include "review_graph.h"
 #include "reviewer.h"
+#include "themes.h"
 
 namespace {
 
@@ -142,8 +151,6 @@ QString score_text(const AnalysisLine& line) {
 }  // namespace
 
 MainWindow::MainWindow(const QString& engineProgram) {
-    make_actions();
-
     engine = new Engine(engineProgram, this);
     evalBar = new EvalBar;
     boardWidget = new BoardWidget;
@@ -152,7 +159,7 @@ MainWindow::MainWindow(const QString& engineProgram) {
     engineButton->setChecked(true);
     lineCountBox = new QSpinBox;
     lineCountBox->setRange(1, MAX_LINES);
-    lineCountBox->setValue(3);
+    lineCountBox->setValue(QSettings().value("lines", 3).toInt());
     lineCountBox->setFocusPolicy(Qt::ClickFocus);
     depthLabel = new QLabel;
     auto* flipButton = new QPushButton("Flip board");
@@ -163,7 +170,10 @@ MainWindow::MainWindow(const QString& engineProgram) {
     titleLabel->setWordWrap(true);
     gameList = new QListWidget;
     gameList->setUniformItemSizes(true);  // quicker with thousands of games
+    openingLabel = new CutLabel;
     movesWidget = new MovesWidget;
+    opponent = new Opponent(engineProgram, this);
+    playButton = new QPushButton;
     reviewer = new Reviewer(engineProgram, this);
     reviewGraph = new ReviewGraph;
     verdictLabel = new QLabel;
@@ -173,6 +183,8 @@ MainWindow::MainWindow(const QString& engineProgram) {
     verdictLabel->setMinimumHeight(2 * verdictLabel->fontMetrics().lineSpacing());
     countsLabel = new QLabel;
     reviewButton = new QPushButton;
+
+    make_actions();
 
     // Layouts place widgets for you and move them when the window changes
     // size: a few rows, under the board in a column.
@@ -223,12 +235,14 @@ MainWindow::MainWindow(const QString& engineProgram) {
 
     auto* rightColumn = new QVBoxLayout;
     rightColumn->addWidget(titleLabel);
+    rightColumn->addWidget(openingLabel);
     rightColumn->addWidget(gameList, 1);
     rightColumn->addWidget(movesWidget, 2);  // twice as high as the list of games
     rightColumn->addWidget(reviewGraph);
     rightColumn->addWidget(verdictLabel);
     rightColumn->addWidget(countsLabel);
     rightColumn->addWidget(reviewButton);
+    rightColumn->addWidget(playButton);
     auto* right = new QWidget;
     right->setLayout(rightColumn);
 
@@ -252,14 +266,17 @@ MainWindow::MainWindow(const QString& engineProgram) {
     connect(movesWidget, &MovesWidget::move_clicked, boardWidget, [this] { boardWidget->setFocus(); });
     connect(movesWidget, &MovesWidget::menu_wanted, this, [this](const QPoint& at) { movesMenu->popup(at); });
     connect(gameList, &QListWidget::currentRowChanged, this, &MainWindow::choose_game);
-    connect(flipButton, &QPushButton::clicked, boardWidget, &BoardWidget::flip);
-    connect(flipButton, &QPushButton::clicked, evalBar, &EvalBar::flip);
+    connect(flipButton, &QPushButton::clicked, this, &MainWindow::flip_board);
 
     connect(engineButton, &QPushButton::toggled, this, &MainWindow::update_engine);
     connect(lineCountBox, &QSpinBox::valueChanged, this, &MainWindow::change_line_count);
     connect(lineCountBox, &QSpinBox::valueChanged, this, &MainWindow::update_engine);  // after the one above
     connect(engine, &Engine::analysis_ready, this, &MainWindow::show_analysis);
     connect(engine, &Engine::failed, this, &MainWindow::engine_failed);
+
+    connect(playButton, &QPushButton::clicked, this, &MainWindow::play_or_resign);
+    connect(opponent, &Opponent::move_chosen, this, &MainWindow::play);
+    connect(opponent, &Opponent::failed, this, [this](const QString& reason) { finish_playing(std::nullopt, "The game can't go on. " + reason); });
 
     connect(reviewButton, &QPushButton::clicked, this, &MainWindow::review_game);
     connect(reviewGraph, &ReviewGraph::point_clicked, this, [this](int index) {
@@ -282,6 +299,7 @@ MainWindow::MainWindow(const QString& engineProgram) {
     boardWidget->setFocus();
 
     change_line_count();
+    restoreGeometry(QSettings().value("window").toByteArray());  // where the window was last time
     new_game(Board());
 }
 
@@ -315,6 +333,47 @@ void MainWindow::make_actions() {
     movesMenu->addSeparator();
     mainLineAction = add(movesMenu, "&Make this the main line", {}, &MainWindow::make_main_line);
     deleteAction = add(movesMenu, "&Delete from here on", { QKeySequence("Delete") }, &MainWindow::delete_move);
+
+    // How it looks. In a group only one action can be checked, like the
+    // buttons of an old radio. What you choose is remembered by QSettings.
+    QMenu* view = menuBar()->addMenu("&View");
+    const auto choice = [this](QMenu* menu, QActionGroup* group, const QString& name, bool checked, auto what) {
+        QAction* action = menu->addAction(name);
+        action->setCheckable(true);
+        group->addAction(action);
+        connect(action, &QAction::triggered, this, what);
+        if (checked) {
+            action->setChecked(true);
+            what();
+        }
+    };
+    QMenu* colors = view->addMenu("&Board colors");
+    auto* colorGroup = new QActionGroup(this);
+    const QString usedColors = QSettings().value("boardColors", board_themes()[0].name).toString();
+    for (const BoardTheme& theme : board_themes())
+        choice(colors, colorGroup, theme.name, usedColors == theme.name, [this, &theme] { use_theme(theme); });
+
+    QMenu* window = view->addMenu("&Window colors");
+    auto* windowGroup = new QActionGroup(this);
+    const QString usedWindow = QSettings().value("windowColors", "Like Windows").toString();
+    for (const auto& [name, scheme] : { std::pair{ "Like Windows", Qt::ColorScheme::Unknown }, { "Light", Qt::ColorScheme::Light },
+                                        { "Dark", Qt::ColorScheme::Dark } }) {
+        choice(window, windowGroup, name, usedWindow == name, [this, name, scheme] {
+            QGuiApplication::styleHints()->setColorScheme(scheme);
+            QSettings().setValue("windowColors", name);
+            movesWidget->set_current(current);  // the mark on the move has colors of its own
+        });
+    }
+}
+
+void MainWindow::use_theme(const BoardTheme& theme) {
+    boardWidget->set_theme(theme);
+    QSettings().setValue("boardColors", theme.name);
+}
+
+void MainWindow::flip_board() {
+    boardWidget->flip();
+    evalBar->flip();
 }
 
 // ---------------------------------------------------------------------------
@@ -350,6 +409,7 @@ void MainWindow::new_game(const Board& start) {
 void MainWindow::show_game() {
     titleLabel->setText(game_title(game));
     titleLabel->setVisible(!titleLabel->text().isEmpty());
+    stop_playing();
     clear_review();
     reviewMarks.clear();
     movesWidget->set_game(game);
@@ -360,8 +420,15 @@ void MainWindow::show_game() {
 void MainWindow::play(Move move) {
     const std::size_t known = game.node(current).children.size();
     const int node = game.add_move(current, move);
-    if (game.node(current).children.size() > known) game_changed();
+    const bool isNew = game.node(current).children.size() > known;
+    // If you take back a move against the engine and play another one, that's
+    // how the game really went. The old moves stay as a variation.
+    const bool promote = playing && !game.in_main_line(node);
+    if (promote) game.make_main_line(node);
+    if (isNew || promote) game_changed();
     go_to(node);
+    // The same move again: then the engine has already answered it too.
+    if (playing && !game.node(node).children.empty() && board.side_to_move() != *playing) go_to(game.node(node).children[0]);
 }
 
 void MainWindow::back() {
@@ -413,9 +480,13 @@ void MainWindow::go_to(int node) {
     fenBox->setText(QString::fromStdString(board.fen()));
     fenBox->setCursorPosition(0);  // show the beginning if it's too long to fit
     statusBar()->showMessage(describe(board));
+    const QString opening = QString::fromStdString(opening_of_game(board));
+    openingLabel->setText(opening);
+    openingLabel->setToolTip(opening);  // it may be cut off
     update_actions();
     show_verdict();
     update_engine();
+    next_turn();
 }
 
 void MainWindow::update_actions() {
@@ -426,7 +497,7 @@ void MainWindow::update_actions() {
     endAction->setEnabled(!atEnd);
     deleteAction->setEnabled(!atStart);
     mainLineAction->setEnabled(!game.in_main_line(current));
-    reviewButton->setEnabled(!game.node(Game::ROOT).children.empty());
+    reviewButton->setEnabled(!playing && !game.node(Game::ROOT).children.empty());
 }
 
 // ---------------------------------------------------------------------------
@@ -567,6 +638,8 @@ void MainWindow::paste_game() {
 }
 
 bool MainWindow::may_leave() {
+    if (playing && current != Game::ROOT
+        && QMessageBox::question(this, "Chess analysis", "You are in the middle of a game. Stop playing?") != QMessageBox::Yes) return false;
     if (!isWindowModified()) return true;
     const auto answer = QMessageBox::question(this, "Chess analysis", "Save the changes to " + QFileInfo(filePath).fileName() + "?",
                                               QMessageBox::Save | QMessageBox::Discard | QMessageBox::Cancel);
@@ -575,13 +648,103 @@ bool MainWindow::may_leave() {
 }
 
 void MainWindow::closeEvent(QCloseEvent* event) {
-    if (may_leave()) event->accept();
-    else event->ignore();
+    if (!may_leave()) {
+        event->ignore();
+        return;
+    }
+    QSettings().setValue("window", saveGeometry());
+    event->accept();
 }
 
 void MainWindow::show_file_name() {
     // Qt shows the [*] as a * while setWindowModified is true.
     setWindowTitle(filePath.isEmpty() ? "Chess analysis" : QFileInfo(filePath).fileName() + "[*] - Chess analysis");
+}
+
+// ---------------------------------------------------------------------------
+// Playing against the engine
+//
+// It's an ordinary game, with one rule added: at the end of the line, when
+// it's the engine's turn, the opponent is asked for a move. That is played the
+// same way as yours. So you can still step back and look around. And to take
+// back a move, go back to before it and play another one.
+// ---------------------------------------------------------------------------
+
+void MainWindow::play_or_resign() {
+    if (!playing) {
+        Board start;
+        const bool canStartHere = start.set_fen(board.fen()) && !final_result(start);
+        if (const std::optional<GameChoice> choice = ask_for_game(this, canStartHere)) start_playing(*choice);
+    } else if (QMessageBox::question(this, "Chess analysis", "Resign this game?") == QMessageBox::Yes && playing) {
+        finish_playing(*playing == WHITE ? 0 : 1, "You resigned");
+    }
+}
+
+void MainWindow::start_playing(const GameChoice& choice) {
+    Board start;
+    if (choice.fromHere) start.set_fen(board.fen());  // the position without the moves before it
+    if (!may_leave()) return;
+    new_game(start);
+
+    const char* name = levels()[choice.level].name;
+    game.set_tag("Event", "Game against the engine");
+    game.set_tag("Date", QDate::currentDate().toString("yyyy.MM.dd").toStdString());
+    game.set_tag("White", choice.you == WHITE ? "You" : std::string("Engine (") + name + ")");
+    game.set_tag("Black", choice.you == BLACK ? "You" : std::string("Engine (") + name + ")");
+    titleLabel->setText(game_title(game));
+    titleLabel->show();
+
+    playing = choice.you;
+    playLevel = choice.level;
+    if (boardWidget->is_flipped() != (choice.you == BLACK)) flip_board();  // your pieces at the bottom
+    // No help during the game.
+    engineWasOn = engineButton->isChecked();
+    engineButton->setChecked(false);
+    engineButton->setEnabled(false);
+    playButton->setText("Resign");
+    boardWidget->setFocus();
+    go_to(Game::ROOT);
+}
+
+void MainWindow::next_turn() {
+    opponent->stop();  // whatever it was thinking about, you may be somewhere else now
+    const bool yourTurn = !playing || board.side_to_move() == *playing;
+    boardWidget->set_locked(!yourTurn);
+    if (!playing || !game.node(current).children.empty()) return;
+
+    if (const std::optional<double> result = final_result(board)) {
+        const bool won = *result == (*playing == WHITE ? 1 : 0);
+        finish_playing(result, *result == 0.5 ? describe(board) : won ? "Checkmate, you win!" : "Checkmate, you lose");
+    } else if (board.repetitions() >= 2) {
+        finish_playing(0.5, "Draw: the same position for the third time");
+    } else if (board.halfmove_clock() >= 100) {
+        finish_playing(0.5, "Draw: 50 moves without a capture or a pawn move");
+    } else if (!yourTurn) {
+        statusBar()->showMessage("The engine is thinking...");
+        opponent->think(board, levels()[playLevel]);
+    }
+}
+
+void MainWindow::finish_playing(std::optional<double> whitePoints, const QString& reason) {
+    if (whitePoints) {
+        game.set_tag("Result", *whitePoints == 1 ? "1-0" : *whitePoints == 0 ? "0-1" : "1/2-1/2");
+        titleLabel->setText(game_title(game));
+        gameEdited = true;
+        setWindowModified(!filePath.isEmpty());
+    }
+    stop_playing();
+    update_actions();
+    statusBar()->showMessage(reason);
+}
+
+void MainWindow::stop_playing() {
+    playButton->setText("Play against the engine...");
+    if (!playing) return;
+    playing.reset();
+    opponent->stop();
+    boardWidget->set_locked(false);
+    engineButton->setEnabled(true);
+    engineButton->setChecked(engineWasOn);  // which also makes it look at the board again
 }
 
 // ---------------------------------------------------------------------------
@@ -726,6 +889,7 @@ void MainWindow::change_line_count() {
         moveLabels[i]->setVisible(i < count);
     }
     engine->set_line_count(count);
+    QSettings().setValue("lines", count);
 }
 
 void MainWindow::clear_lines(int first) {

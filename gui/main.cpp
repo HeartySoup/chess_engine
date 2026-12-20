@@ -8,6 +8,10 @@ int main(int argc, char* argv[]) {
     init_attack_tables();  // must run before anything uses the attack tables
 
     QApplication app(argc, argv);
+    // Under these names QSettings remembers what the user has chosen.
+    app.setOrganizationName("HeartySoup");
+    app.setApplicationName("Chess analysis");
+
     // The engine is a separate program, in the same folder as this one. (Qt
     // adds the ".exe" on Windows by itself.)
     MainWindow window(QCoreApplication::applicationDirPath() + "/engine");

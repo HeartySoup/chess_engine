@@ -23,7 +23,7 @@ void Reviewer::start(const Board& end) {
     active = true;
     // If the game is over there, the engine has nothing to say about it.
     if (final_result(board)) next_position();
-    else engine->analyze(board, timePerPosition);
+    else look();
 }
 
 void Reviewer::stop() {
@@ -38,5 +38,7 @@ void Reviewer::next_position() {
         return;
     }
     board.undo_move();
-    engine->analyze(board, timePerPosition);
+    look();
 }
+
+void Reviewer::look() { engine->analyze(board, QString("movetime %1").arg(timePerPosition)); }

@@ -1,6 +1,5 @@
 #pragma once
 
-#include <QPainterPath>
 #include <QPointF>
 #include <QRectF>
 #include <QWidget>
@@ -10,6 +9,7 @@
 #include "board.h"
 #include "move.h"
 #include "movegen.h"
+#include "themes.h"
 
 // ---------------------------------------------------------------------------
 // The chess board on screen: draws whatever position it was last given, and
@@ -40,6 +40,12 @@ public:
 
     // Turn the board around: Black at the bottom, or White again.
     void flip();
+    bool is_flipped() const { return flipped; }
+
+    void set_theme(const BoardTheme& newTheme);
+
+    // While it's locked, no piece can be moved: it's somebody else's turn.
+    void set_locked(bool nowLocked);
 
     // Qt asks these when it lays out the window.
     QSize sizeHint() const override { return { 640, 640 }; }         // the size it would like
@@ -91,13 +97,14 @@ private:
     void draw_highlights(QPainter& painter) const;
     void draw_coordinates(QPainter& painter) const;
     void draw_targets(QPainter& painter) const;
-    void draw_piece(QPainter& painter, Piece piece, const QRectF& square) const;
     void draw_arrow(QPainter& painter, int i) const;
     void draw_promotion_choice(QPainter& painter) const;
 
     Board board;
     MoveList legalMoves;  // in `board`
     bool flipped = false;
+    bool locked = false;
+    BoardTheme theme;
     std::vector<Move> arrows;  // most important first
 
     Square selected = NO_SQUARE;   // the piece being moved stands here
@@ -106,13 +113,4 @@ private:
     bool selectedBefore = false;   // it was already selected when the button went down
     QPointF pressedAt, mouseAt;    // where the button went down, and where the mouse is now
     std::vector<Move> promotions;  // while asking which piece to promote to: the four moves
-
-    // One piece's shape, as outlines rather than pixels, so it stays sharp at
-    // any size. Made once, in the constructor, on a square that is 1 wide.
-    struct PieceShape {
-        QPainterPath body;     // everything inside the piece's outer edge
-        QPainterPath outline;  // the lines of a white piece: its edge and details
-        QPainterPath solid;    // a black piece, with its details left open
-    };
-    PieceShape shapes[PIECE_TYPE_NB];
 };

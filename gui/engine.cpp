@@ -42,10 +42,10 @@ Engine::~Engine() {
 // the last one is ever searched.
 // ---------------------------------------------------------------------------
 
-void Engine::analyze(const Board& position, int milliseconds) {
+void Engine::analyze(const Board& position, const QString& limit) {
     stop();
     next = position;
-    nextTime = milliseconds;
+    nextLimit = limit;
     if (process.state() == QProcess::NotRunning) process.start(path, QStringList());
     else if (ready && !searching) start_search();
 }
@@ -74,7 +74,7 @@ void Engine::start_search() {
     }
     send(QString("setoption name MultiPV value %1").arg(lineCount));
     send("position fen " + QString::fromStdString(start.fen()) + (moves.isEmpty() ? "" : " moves" + moves));
-    send(nextTime > 0 ? QString("go movetime %1").arg(nextTime) : "go infinite");
+    send("go " + nextLimit);
     searching = true;
 }
 
@@ -107,7 +107,7 @@ void Engine::handle_line(const QString& text) {
         ready = true;
         if (next && !searching) start_search();
     } else if (words[0] == "bestmove") {
-        const bool byItself = searching && !stopping;  // the time was up
+        const bool byItself = searching && !stopping;  // it reached its limit
         searching = stopping = false;
         if (next) start_search();
         else if (byItself) Q_EMIT finished(analysis);

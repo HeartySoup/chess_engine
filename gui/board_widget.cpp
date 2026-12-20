@@ -6,17 +6,13 @@
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPolygonF>
-#include <QTransform>
 
 #include <algorithm>
 #include <cmath>
 
-namespace {
+#include "pieces.h"
 
-const QColor LIGHT_SQUARE(240, 217, 181);
-const QColor DARK_SQUARE(181, 136, 99);
-const QColor WHITE_PIECE(255, 255, 255);
-const QColor BLACK_PIECE(30, 30, 30);
+namespace {
 
 // These are drawn over a square. The last number is how solid they are, out
 // of 255: the square still shows through.
@@ -31,52 +27,9 @@ const QColor OTHER_ARROW(30, 100, 200, 105);
 // a1 (file 0, rank 0) is dark, and the colors alternate from there.
 bool is_dark(Square s) { return (file_of(s) + rank_of(s)) % 2 == 0; }
 
-// The chess symbols, by PieceType. Unicode has two sets: drawn as lines
-// (meant for White) and filled in (meant for Black).
-constexpr char16_t LINE_SYMBOLS[PIECE_TYPE_NB] = { u'\u2659', u'\u2658', u'\u2657', u'\u2656', u'\u2655', u'\u2654' };
-constexpr char16_t SOLID_SYMBOLS[PIECE_TYPE_NB] = { u'\u265F', u'\u265E', u'\u265D', u'\u265C', u'\u265B', u'\u265A' };
-
-// One symbol's shape. The font can be any size: the shape is scaled later.
-QPainterPath symbol_path(char16_t symbol) {
-    QFont font("Segoe UI Symbol");  // comes with Windows
-    font.setPixelSize(200);
-    QPainterPath path;
-    path.addText(0, 0, font, QString(QChar(symbol)));
-    return path;
-}
-
 }  // namespace
 
-BoardWidget::BoardWidget(QWidget* parent) : QWidget(parent) {
-    for (int pt = 0; pt < PIECE_TYPE_NB; ++pt) {
-        const QPainterPath lines = symbol_path(LINE_SYMBOLS[pt]);
-        const QPainterPath solid = symbol_path(SOLID_SYMBOLS[pt]);
-
-        // The space between a piece's lines is empty, so the board would show
-        // through. The body fills it: a path is made of closed loops, and
-        // joining each loop, filled in, covers everything up to the outer edge.
-        QPainterPath body;
-        for (const QPolygonF& loop : lines.toSubpathPolygons()) {
-            QPainterPath filled;
-            filled.addPolygon(loop);
-            body = body.united(filled);
-        }
-
-        // Scale from the font's size to a square 1 wide. Every piece gets the
-        // same scale, so a pawn stays smaller than a king. Then move it to
-        // the middle of the square, standing on the same line as the others.
-        constexpr double SCALE = 0.95 / 200, FLOOR = 0.92;
-        const auto fit = [&](const QPainterPath& path) {
-            const QRectF box = path.boundingRect();
-            QTransform t;
-            t.translate(0.5, FLOOR);
-            t.scale(SCALE, SCALE);
-            t.translate(-box.center().x(), -box.bottom());
-            return t.map(path);
-        };
-        shapes[pt] = { fit(body), fit(lines), fit(solid) };
-    }
-}
+BoardWidget::BoardWidget(QWidget* parent) : QWidget(parent), theme(board_themes()[0]) {}
 
 void BoardWidget::set_position(const Board& position) {
     board = position;
@@ -95,6 +48,16 @@ void BoardWidget::set_arrows(const std::vector<Move>& moves) {
 void BoardWidget::flip() {
     flipped = !flipped;
     update();  // asks Qt to call paintEvent soon
+}
+
+void BoardWidget::set_theme(const BoardTheme& newTheme) {
+    theme = newTheme;
+    update();
+}
+
+void BoardWidget::set_locked(bool nowLocked) {
+    locked = nowLocked;
+    if (locked) deselect();
 }
 
 // ---------------------------------------------------------------------------
@@ -140,7 +103,7 @@ Square BoardWidget::square_at(QPointF point) const {
 
 void BoardWidget::select(Square s) {
     const Piece piece = s == NO_SQUARE ? NO_PIECE : board.piece_on(s);
-    const bool canMove = piece != NO_PIECE && color_of(piece) == board.side_to_move();
+    const bool canMove = !locked && piece != NO_PIECE && color_of(piece) == board.side_to_move();
     selected = canMove ? s : NO_SQUARE;
     buttonDown = dragging = selectedBefore = false;
     promotions.clear();
@@ -265,7 +228,7 @@ void BoardWidget::paintEvent(QPaintEvent*) {
 
 void BoardWidget::draw_squares(QPainter& painter) const {
     for (int s = 0; s < SQUARE_NB; ++s)
-        painter.fillRect(square_rect(Square(s)), is_dark(Square(s)) ? DARK_SQUARE : LIGHT_SQUARE);
+        painter.fillRect(square_rect(Square(s)), is_dark(Square(s)) ? theme.dark : theme.light);
 }
 
 // Colors on squares that matter now: the last move, a king in check, and the
@@ -292,12 +255,12 @@ void BoardWidget::draw_coordinates(QPainter& painter) const {
     const int bottomRank = flipped ? 7 : 0, leftFile = flipped ? 7 : 0;
     for (int i = 0; i < 8; ++i) {
         const Square bottom = make_square(i, bottomRank);
-        painter.setPen(is_dark(bottom) ? LIGHT_SQUARE : DARK_SQUARE);
+        painter.setPen(is_dark(bottom) ? theme.light : theme.dark);
         painter.drawText(square_rect(bottom).adjusted(margin, margin, -margin, -margin),
                          Qt::AlignRight | Qt::AlignBottom, QString(QChar('a' + i)));
 
         const Square left = make_square(leftFile, i);
-        painter.setPen(is_dark(left) ? LIGHT_SQUARE : DARK_SQUARE);
+        painter.setPen(is_dark(left) ? theme.light : theme.dark);
         painter.drawText(square_rect(left).adjusted(margin, margin, -margin, -margin),
                          Qt::AlignLeft | Qt::AlignTop, QString(QChar('1' + i)));
     }
@@ -354,25 +317,7 @@ void BoardWidget::draw_promotion_choice(QPainter& painter) const {
     painter.fillRect(board_rect(), DIMMED);
     for (int i = 0; i < int(promotions.size()); ++i) {
         const QRectF square = square_rect(promotion_square(i));
-        painter.fillRect(square, LIGHT_SQUARE);
+        painter.fillRect(square, theme.light);
         draw_piece(painter, make_piece(board.side_to_move(), promotions[i].promotion_type()), square);
     }
-}
-
-void BoardWidget::draw_piece(QPainter& painter, Piece piece, const QRectF& square) const {
-    const PieceShape& shape = shapes[type_of(piece)];
-
-    // The shapes are drawn for a square 1 wide at (0, 0). Instead of changing
-    // them, move and stretch the painter's coordinates onto this square.
-    painter.save();
-    painter.translate(square.topLeft());
-    painter.scale(square.width(), square.height());
-    if (color_of(piece) == WHITE) {
-        painter.fillPath(shape.body, WHITE_PIECE);
-        painter.fillPath(shape.outline, BLACK_PIECE);
-    } else {
-        painter.fillPath(shape.body, WHITE_PIECE);  // shows through the details
-        painter.fillPath(shape.solid, BLACK_PIECE);
-    }
-    painter.restore();  // back to normal coordinates
 }

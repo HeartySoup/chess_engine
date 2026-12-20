@@ -26,6 +26,8 @@ add_library(chess_core STATIC
     src/game.cpp
     src/pgn.cpp
     src/review.cpp
+    src/openings.cpp
+    src/levels.cpp
 )
 target_include_directories(chess_core PUBLIC src)
 
@@ -51,6 +53,9 @@ add_test(NAME pgn COMMAND test_pgn)
 add_executable(test_review tests/test_review.cpp)
 target_link_libraries(test_review PRIVATE chess_core)
 add_test(NAME review COMMAND test_review)
+add_executable(test_play tests/test_play.cpp)
+target_link_libraries(test_play PRIVATE chess_core)
+add_test(NAME play COMMAND test_play)
 
 # Writes the opening book the match tool plays from (tools/openings.txt).
 add_executable(make_book tools/make_book.cpp)
@@ -85,17 +90,21 @@ if(BUILD_GUI)
         file(GLOB QT_FOLDERS "C:/Qt/6.*/msvc*_64")
         list(APPEND CMAKE_PREFIX_PATH ${QT_FOLDERS})
     endif()
-    find_package(Qt6 QUIET COMPONENTS Widgets)
+    find_package(Qt6 6.8 QUIET COMPONENTS Widgets)
     if(Qt6_FOUND)
         # The window and its parts, in a library so that the app and its test
         # can share them.
         add_library(chess_ui STATIC
             gui/main_window.cpp gui/main_window.h
             gui/board_widget.cpp gui/board_widget.h
+            gui/pieces.cpp gui/pieces.h
+            gui/themes.h
             gui/moves_widget.cpp gui/moves_widget.h
             gui/eval_bar.cpp gui/eval_bar.h
             gui/engine.cpp gui/engine.h
             gui/reviewer.cpp gui/reviewer.h
+            gui/opponent.cpp gui/opponent.h
+            gui/play_dialog.cpp gui/play_dialog.h
             gui/review_graph.cpp gui/review_graph.h
         )
         target_include_directories(chess_ui PUBLIC gui)
@@ -107,7 +116,8 @@ if(BUILD_GUI)
         target_compile_definitions(chess_ui PUBLIC QT_NO_KEYWORDS)
 
         # WIN32: a window program, so no console opens with it.
-        add_executable(chess_gui WIN32 gui/main.cpp)
+        # app.rc gives the program its icon.
+        add_executable(chess_gui WIN32 gui/main.cpp gui/app.rc)
         target_link_libraries(chess_gui PRIVATE chess_ui)
         # The app runs the engine as a separate program, from its own folder,
         # so building the app builds the engine too.

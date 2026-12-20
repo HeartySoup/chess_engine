@@ -2,6 +2,7 @@
 
 #include <QMainWindow>
 
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -13,6 +14,7 @@
 class BoardWidget;
 class MovesWidget;
 class Engine;
+class Opponent;
 class EvalBar;
 class QAction;
 class QLabel;
@@ -23,6 +25,8 @@ class QPushButton;
 class QSpinBox;
 class ReviewGraph;
 class Reviewer;
+struct BoardTheme;
+struct GameChoice;
 struct Analysis;
 
 // ---------------------------------------------------------------------------
@@ -49,6 +53,8 @@ public:
     bool open_text(const QString& text, const QString& path = QString());
     // Writes all games that are open to this file.
     bool save_file(const QString& path);
+    // Starts a game against the engine.
+    void start_playing(const GameChoice& choice);
 
 protected:
     // The user wants to close the window. This can still refuse.
@@ -97,6 +103,21 @@ private:
     void show_games();  // fills the list of games
     void show_file_name();
 
+    // --- Playing against the engine ---
+    // The button: asks what kind of game to play, or whether to resign.
+    void play_or_resign();
+    // After every move and every step: is the game over, or is it the
+    // engine's turn?
+    void next_turn();
+    // The game is over, for this reason. White's points, or nothing if nobody won or drew.
+    void finish_playing(std::optional<double> whitePoints, const QString& reason);
+    // Back to normal: the engine is there to help again.
+    void stop_playing();
+
+    // --- Looks ---
+    void flip_board();
+    void use_theme(const BoardTheme& theme);
+
     // --- The review ---
     // Starts a review of the main line, or stops the one that is running.
     void review_game();
@@ -137,12 +158,17 @@ private:
     bool gameDamaged = false;  // a part of it couldn't be read, so writing it would lose that part
     bool losesText = false;    // ... and that has happened: don't write over the file without asking
 
+    std::optional<Color> playing;  // during a game against the engine: the side you play
+    int playLevel = 0;             // ... and the engine's level
+    bool engineWasOn = true;       // ... and whether it was thinking along before
+
     Review review;                                // of the game on the board, empty if there is none
     std::vector<std::pair<int, int>> reviewMarks;  // the symbols that reviews have put into it
 
     // Qt deletes these together with the window: they are its children.
     Engine* engine;
     Reviewer* reviewer;
+    Opponent* opponent;
     EvalBar* evalBar;
     BoardWidget* boardWidget;
     QPushButton* engineButton;  // stays down while the engine is on
@@ -154,12 +180,14 @@ private:
     QLabel* moveLabels[MAX_LINES];
     QLineEdit* fenBox;
     QLabel* titleLabel;         // who played, and the result
+    QLabel* openingLabel;       // the name of the opening
     QListWidget* gameList;      // only there if the file has several games
     MovesWidget* movesWidget;
     ReviewGraph* reviewGraph;
     QLabel* verdictLabel;       // what the review says about the move on the board
     QLabel* countsLabel;        // how many mistakes each side made
     QPushButton* reviewButton;
+    QPushButton* playButton;
 
     // Things you can do. An action has a name, its keys, and whether it's
     // possible now; menus and buttons both show the same ones.

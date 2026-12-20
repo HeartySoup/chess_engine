@@ -42,6 +42,7 @@ Q_SIGNALS:
 
 private:
     void next_position();
+    void look();  // at the position it has got to
 
     Engine* engine;
     Board board;  // the position it is at
