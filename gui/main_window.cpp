@@ -1,14 +1,17 @@
 #include "main_window.h"
 
+#include <QGridLayout>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLineEdit>
 #include <QPainter>
 #include <QPushButton>
+#include <QSpinBox>
 #include <QStatusBar>
 #include <QVBoxLayout>
 
 #include <algorithm>
+#include <cmath>
 #include <optional>
 
 #include "board_widget.h"
@@ -86,8 +89,8 @@ QString describe(const Board& board) {
 // A score from White's view: "+0.35", or "#3" / "#-3" for a checkmate in 3
 // moves by White / Black. (The engine's own `analyze` command writes it the
 // same way.)
-QString score_text(const Analysis& a) {
-    return a.mate ? QString("#%1").arg(a.score) : QString::asprintf("%+.2f", a.score / 100.0);
+QString score_text(const AnalysisLine& line) {
+    return line.mate ? QString("#%1").arg(line.score) : QString::asprintf("%+.2f", line.score / 100.0);
 }
 
 }  // namespace
@@ -101,7 +104,10 @@ MainWindow::MainWindow(const QString& engineProgram) {
     engineButton = new QPushButton("Engine");
     engineButton->setCheckable(true);
     engineButton->setChecked(true);
-    lineLabel = new CutLabel;
+    lineCountBox = new QSpinBox;
+    lineCountBox->setRange(1, MAX_LINES);
+    lineCountBox->setValue(3);
+    lineCountBox->setFocusPolicy(Qt::ClickFocus);
     depthLabel = new QLabel;
     undoButton = new QPushButton("Undo");
     redoButton = new QPushButton("Redo");
@@ -111,27 +117,41 @@ MainWindow::MainWindow(const QString& engineProgram) {
     auto* startButton = new QPushButton("Starting position");
 
     // Layouts place widgets for you and move them when the window changes
-    // size: three rows, under the board in a column.
-    auto* thoughts = new QHBoxLayout;
-    thoughts->addWidget(engineButton);
-    thoughts->addWidget(lineLabel, 1);  // 1: this one takes the spare width
-    thoughts->addWidget(depthLabel);
+    // size: a few rows, under the board in a column.
+    auto* engineRow = new QHBoxLayout;
+    engineRow->addWidget(engineButton);
+    engineRow->addWidget(new QLabel("Lines"));
+    engineRow->addWidget(lineCountBox);
+    engineRow->addStretch();  // empty space takes the spare width
+    engineRow->addWidget(depthLabel);
+
+    // A grid, so that the moves start at the same place in every row.
+    auto* lines = new QGridLayout;
+    lines->setColumnStretch(1, 1);  // the moves take the spare width
+    for (int i = 0; i < MAX_LINES; ++i) {
+        scoreLabels[i] = new QLabel;
+        scoreLabels[i]->setMinimumWidth(scoreLabels[i]->fontMetrics().horizontalAdvance("+00.00"));
+        moveLabels[i] = new CutLabel;
+        lines->addWidget(scoreLabels[i], i, 0);
+        lines->addWidget(moveLabels[i], i, 1);
+    }
 
     auto* buttons = new QHBoxLayout;
     buttons->addWidget(undoButton);
     buttons->addWidget(redoButton);
     buttons->addWidget(flipButton);
-    buttons->addStretch();  // empty space takes the spare width
+    buttons->addStretch();
     buttons->addWidget(startButton);
 
     auto* row = new QHBoxLayout;
     row->addWidget(new QLabel("FEN"));
-    row->addWidget(fenBox, 1);
+    row->addWidget(fenBox, 1);  // 1: this one takes the spare width
     row->addWidget(showButton);
 
     auto* column = new QVBoxLayout;
     column->addWidget(new BoardArea(evalBar, boardWidget), 1);  // the board takes the spare height
-    column->addLayout(thoughts);
+    column->addLayout(engineRow);
+    column->addLayout(lines);
     column->addLayout(buttons);
     column->addLayout(row);
 
@@ -153,6 +173,8 @@ MainWindow::MainWindow(const QString& engineProgram) {
     connect(flipButton, &QPushButton::clicked, evalBar, &EvalBar::flip);
 
     connect(engineButton, &QPushButton::toggled, this, &MainWindow::update_engine);
+    connect(lineCountBox, &QSpinBox::valueChanged, this, &MainWindow::change_line_count);
+    connect(lineCountBox, &QSpinBox::valueChanged, this, &MainWindow::update_engine);  // after the one above
     connect(engine, &Engine::analysis_ready, this, &MainWindow::show_analysis);
     connect(engine, &Engine::failed, this, &MainWindow::engine_failed);
 
@@ -166,6 +188,7 @@ MainWindow::MainWindow(const QString& engineProgram) {
     boardWidget->setFocusPolicy(Qt::ClickFocus);
     boardWidget->setFocus();
 
+    change_line_count();
     show_position();
 }
 
@@ -222,28 +245,57 @@ void MainWindow::show_position() {
 void MainWindow::update_engine() {
     const std::optional<double> result = final_result(board);
     if (engineButton->isChecked() && !result) {
-        // The bar and the text keep showing the last position's until the
+        // The bar and the rows keep showing the last position's until the
         // first answer comes, a moment later. Clearing them would flicker.
         engine->analyze(board);
         return;
     }
     engine->stop();
-    boardWidget->set_arrow(Move());
-    lineLabel->clear();
+    boardWidget->set_arrows({});
+    clear_lines();
     depthLabel->clear();
     if (result) evalBar->show_result(*result);
     else evalBar->clear();
 }
 
 void MainWindow::show_analysis(const Analysis& a) {
-    evalBar->show_analysis(a);
-    boardWidget->set_arrow(a.line[0]);
-    lineLabel->setText(score_text(a) + "   " + QString::fromStdString(line_to_san(board, a.line)));
+    const AnalysisLine& best = a.lines[0];
+    evalBar->show_score(best);
     depthLabel->setText(QString("Depth %1, %2M positions/s")
-                            .arg(a.depth).arg(double(a.nodesPerSecond) / 1e6, 0, 'f', 1));
+                            .arg(best.depth).arg(double(a.nodesPerSecond) / 1e6, 0, 'f', 1));
+
+    std::vector<Move> arrows;
+    const int count = std::min(int(a.lines.size()), MAX_LINES);
+    for (int i = 0; i < count; ++i) {
+        const AnalysisLine& line = a.lines[i];
+        scoreLabels[i]->setText(score_text(line));
+        moveLabels[i]->setText(QString::fromStdString(line_to_san(board, line.moves)));
+        // An arrow says "this is a good move", so only draw it for moves that
+        // are nearly as good as the best: at most 0.05 points worse, which is
+        // about half a pawn in an even game.
+        if (std::abs(expected_points(line) - expected_points(best)) <= 0.05) arrows.push_back(line.moves[0]);
+    }
+    clear_lines(count);  // the position may have fewer moves than there are rows
+    boardWidget->set_arrows(arrows);
+}
+
+void MainWindow::change_line_count() {
+    const int count = lineCountBox->value();
+    for (int i = 0; i < MAX_LINES; ++i) {
+        scoreLabels[i]->setVisible(i < count);
+        moveLabels[i]->setVisible(i < count);
+    }
+    engine->set_line_count(count);
+}
+
+void MainWindow::clear_lines(int first) {
+    for (int i = first; i < MAX_LINES; ++i) {
+        scoreLabels[i]->clear();
+        moveLabels[i]->clear();
+    }
 }
 
 void MainWindow::engine_failed(const QString& reason) {
     engineButton->setChecked(false);  // pressing it again starts a new one
-    lineLabel->setText(reason);
+    moveLabels[0]->setText(reason);
 }

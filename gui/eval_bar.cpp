@@ -15,22 +15,24 @@ const QColor BLACK_SIDE(55, 55, 55);
 const QColor INACTIVE(150, 150, 150);
 const QColor MIDDLE(200, 60, 40);
 
-// How many points White can expect from a score, between 0 and 1. This is the
-// tuner's formula, with the K it found in our own games (tools/tune.cpp).
-// Drawing the score itself would waste the bar: the step from 0 to +2 decides
-// most games, the step from +8 to +10 changes nothing.
-double expected_points(int centipawns) {
-    constexpr double K = 0.794;
-    return 1.0 / (1.0 + std::pow(10.0, -K * centipawns / 400.0));
-}
-
 }  // namespace
 
-void EvalBar::show_analysis(const Analysis& a) {
+// This is the tuner's formula, with the K it found in our own games
+// (tools/tune.cpp). It says more than the score itself: the step from 0 to +2
+// decides most games, the step from +8 to +10 changes nothing.
+double expected_points(const AnalysisLine& line) {
+    if (line.mate) return line.score > 0 ? 1 : 0;
+    constexpr double K = 0.794;
+    return 1.0 / (1.0 + std::pow(10.0, -K * line.score / 400.0));
+}
+
+void EvalBar::show_score(const AnalysisLine& line) {
+    const double points = expected_points(line);
+    const int size = std::abs(line.score);
     // Which side is better shows in where the text is, so it needs no sign.
-    if (a.mate) show_share(a.score > 0 ? 1 : 0, QString("#%1").arg(std::abs(a.score)));
+    if (line.mate) show_share(points, QString("#%1").arg(size));
     // Never quite full without a mate: there's still something to play for.
-    else show_share(std::clamp(expected_points(a.score), 0.03, 0.97), QString::number(std::abs(a.score) / 100.0, 'f', 1));
+    else show_share(std::clamp(points, 0.03, 0.97), QString::number(size / 100.0, 'f', 1));
 }
 
 void EvalBar::show_result(double whitePoints) {

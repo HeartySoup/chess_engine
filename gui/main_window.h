@@ -13,6 +13,7 @@ class EvalBar;
 class QLabel;
 class QLineEdit;
 class QPushButton;
+class QSpinBox;
 struct Analysis;
 
 // ---------------------------------------------------------------------------
@@ -45,8 +46,12 @@ private:
     // Tells the engine what to do now: think about `board`, or rest because
     // it's switched off or the game is over.
     void update_engine();
-    // The engine finished another depth: show what it thinks now.
+    // The engine found out more: show what it thinks now.
     void show_analysis(const Analysis& analysis);
+    // Shows as many rows as there are lines to look for, and tells the engine.
+    void change_line_count();
+    // Empties the rows from this one on.
+    void clear_lines(int first = 0);
     // The engine isn't there. Everything else keeps working.
     void engine_failed(const QString& reason);
 
@@ -58,8 +63,12 @@ private:
     EvalBar* evalBar;
     BoardWidget* boardWidget;
     QPushButton* engineButton;  // stays down while the engine is on
-    QLabel* lineLabel;          // the score and the moves the engine expects
+    QSpinBox* lineCountBox;     // how many lines to look for
     QLabel* depthLabel;         // how deep and how fast it searches
+    // One row for each line: its score, and the moves the engine expects.
+    static constexpr int MAX_LINES = 5;
+    QLabel* scoreLabels[MAX_LINES];
+    QLabel* moveLabels[MAX_LINES];
     QPushButton* undoButton;
     QPushButton* redoButton;
     QLineEdit* fenBox;

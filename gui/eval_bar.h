@@ -3,7 +3,11 @@
 #include <QString>
 #include <QWidget>
 
-struct Analysis;
+struct AnalysisLine;
+
+// How many points White can expect, from 0 (loses) to 1 (wins), by the score
+// of this line.
+double expected_points(const AnalysisLine& line);
 
 // The bar next to the board that shows who is better: the more of it is
 // white, the better for White. Half and half is an even game.
@@ -13,7 +17,7 @@ class EvalBar : public QWidget {
 public:
     explicit EvalBar(QWidget* parent = nullptr) : QWidget(parent) {}
 
-    void show_analysis(const Analysis& analysis);
+    void show_score(const AnalysisLine& line);
     // The game is over: White got 1, 0.5 or 0 points.
     void show_result(double whitePoints);
     // Nothing to show: the engine is off.

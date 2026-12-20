@@ -61,6 +61,7 @@ struct SearchOptions {
     bool nullMove = true;    // null-move pruning: skip positions that are good even after passing
     bool lmr = true;         // late move reductions: search moves late in the order less deeply
     EvalOptions eval;        // which evaluation terms are on (see evaluate.h)
+    int multiPv = 1;         // how many of the best moves to report, each with its score and line
 };
 
 // What happened during a search, for people curious about how it went.
@@ -74,17 +75,25 @@ struct SearchStats {
     std::uint64_t aspirationFails = 0;  // depths redone because the score fell outside the window
 };
 
+// One move the engine considers, with what it's worth and how the game would
+// go on.
+struct SearchLine {
+    int score;               // side to move's view, centipawns or a mate score
+    std::vector<Move> pv;    // the "principal variation": the line the engine
+                             // expects, best move first
+};
+
 // What the search found after finishing one depth.
 struct SearchReport {
     int depth;               // how many plies were searched in full
     int selDepth;            // the deepest ply reached (captures and checks go further)
-    int score;               // side to move's view, centipawns or a mate score
+    int score;               // the best line's score and moves, see SearchLine
     std::uint64_t nodes;     // positions visited so far
     std::int64_t timeMs;     // time used so far
-    std::vector<Move> pv;    // the "principal variation": the line the engine
-                             // expects, best move first
+    std::vector<Move> pv;
     int hashfull;            // how full the transposition table is, in thousandths
     SearchStats stats;       // counts so far, see above
+    std::vector<SearchLine> others;  // the next best lines, better ones first (only if multiPv > 1)
 };
 
 // Searches the position and returns the best move found (the null move if

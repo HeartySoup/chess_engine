@@ -25,7 +25,8 @@ const QColor SELECTED(70, 140, 60, 140);
 const QColor CHECK(220, 30, 30, 150);
 const QColor TARGET(30, 60, 20, 90);
 const QColor DIMMED(0, 0, 0, 120);
-const QColor ARROW(30, 100, 200, 185);
+const QColor BEST_ARROW(30, 100, 200, 185);
+const QColor OTHER_ARROW(30, 100, 200, 105);
 
 // a1 (file 0, rank 0) is dark, and the colors alternate from there.
 bool is_dark(Square s) { return (file_of(s) + rank_of(s)) % 2 == 0; }
@@ -81,13 +82,13 @@ void BoardWidget::set_position(const Board& position) {
     board = position;
     legalMoves = {};
     generate_legal_moves(board, legalMoves);
-    arrow = {};
+    arrows.clear();
     deselect();  // a half-made move belongs to the old position
 }
 
-void BoardWidget::set_arrow(Move move) {
-    if (move == arrow) return;  // nothing to draw again
-    arrow = move;
+void BoardWidget::set_arrows(const std::vector<Move>& moves) {
+    if (moves == arrows) return;  // nothing to draw again
+    arrows = moves;
     update();
 }
 
@@ -251,7 +252,8 @@ void BoardWidget::paintEvent(QPaintEvent*) {
         draw_piece(painter, piece, square_rect(Square(s)));
     }
     painter.setOpacity(1.0);
-    if (!arrow.is_null()) draw_arrow(painter);
+    // The most important arrow last, so it lies on top where they cross.
+    for (int i = int(arrows.size()) - 1; i >= 0; --i) draw_arrow(painter, i);
 
     if (dragging) {  // last, so it passes over the other pieces
         QRectF square = square_rect(selected);
@@ -328,12 +330,12 @@ void BoardWidget::draw_targets(QPainter& painter) const {
 
 // From the middle of one square to the middle of another. It's one shape, not
 // a line and a triangle: where two see-through shapes overlap, it gets darker.
-void BoardWidget::draw_arrow(QPainter& painter) const {
-    const QPointF from = square_rect(arrow.from()).center(), to = square_rect(arrow.to()).center();
+void BoardWidget::draw_arrow(QPainter& painter, int i) const {
+    const QPointF from = square_rect(arrows[i].from()).center(), to = square_rect(arrows[i].to()).center();
     const double size = board_rect().width() / 8;
     const QLineF line(from, to);
     const double length = line.length(), neck = length - size * 0.38;  // where the head begins
-    const double start = size * 0.1, half = size * 0.08, headHalf = size * 0.2;
+    const double start = size * 0.1, half = size * (i == 0 ? 0.08 : 0.045), headHalf = size * (i == 0 ? 0.2 : 0.15);
 
     // Draw it as if it pointed to the right from (0, 0), and let the painter
     // turn it. (Qt counts a line's angle the other way around.)
@@ -341,7 +343,7 @@ void BoardWidget::draw_arrow(QPainter& painter) const {
     painter.translate(from);
     painter.rotate(-line.angle());
     painter.setPen(Qt::NoPen);
-    painter.setBrush(ARROW);
+    painter.setBrush(i == 0 ? BEST_ARROW : OTHER_ARROW);
     painter.drawPolygon(QPolygonF({ { start, -half }, { neck, -half }, { neck, -headHalf }, { length, 0 },
                                     { neck, headHalf }, { neck, half }, { start, half } }));
     painter.restore();

@@ -13,6 +13,7 @@
 #include <QMouseEvent>
 #include <QProcess>
 #include <QPushButton>
+#include <QSpinBox>
 #include <QStatusBar>
 
 #include <algorithm>
@@ -62,14 +63,22 @@ struct Ui {
     int answers = 0;         // how many times the engine reported something
     bool staleAnswer = false;  // one was about another position than the one shown
     Analysis last;
+    bool badLines = false;  // lines that aren't all different moves, or not best first
 
     explicit Ui(const QString& engineProgram) : window(engineProgram) {
         QObject::connect(engine, &Engine::analysis_ready, &window, [this](const Analysis& a) {
             ++answers;
             last = a;
             // In the test below the side to move always has a mate in 1.
-            if (a.mate && std::abs(a.score) == 1 && (a.score > 0) != (fen().find(" w ") != std::string::npos))
-                staleAnswer = true;
+            const bool white = fen().find(" w ") != std::string::npos;
+            const AnalysisLine& best = a.lines[0];
+            if (best.mate && std::abs(best.score) == 1 && (best.score > 0) != white) staleAnswer = true;
+            for (std::size_t i = 1; i < a.lines.size(); ++i) {
+                for (std::size_t j = 0; j < i; ++j)
+                    if (a.lines[i].depth == a.lines[j].depth && a.lines[i].moves[0] == a.lines[j].moves[0]) badLines = true;
+                if (a.lines[i].depth != a.lines[0].depth || a.lines[i].mate || a.lines[i - 1].mate) continue;
+                if (white ? a.lines[i].score > a.lines[i - 1].score : a.lines[i].score < a.lines[i - 1].score) badLines = true;
+            }
         });
         window.setAttribute(Qt::WA_DontShowOnScreen);  // everything but the last step of showing it
         window.show();
@@ -117,11 +126,19 @@ struct Ui {
             if (label->text().contains(text)) return true;
         return false;
     }
+    // How many of the engine's rows have something in them.
+    int rows_used() const {
+        int used = 0;
+        for (const QLabel* label : window.findChildren<QLabel*>())
+            used += label->isVisible() && (label->text().startsWith("+") || label->text().startsWith("-") || label->text().startsWith("#"));
+        return used;
+    }
     // Waits for an answer about the position as it is now.
     bool wait_for_depth(int depth) {
         last = {};
-        return wait_until([&] { return last.depth >= depth; });
+        return wait_until([&] { return !last.lines.empty() && last.lines.back().depth >= depth; });
     }
+    const AnalysisLine& best() const { return last.lines.at(0); }
     void picture(const char* name) {
         if (!folder.isEmpty()) window.grab().save(folder + "/" + name + ".png");
     }
@@ -241,25 +258,25 @@ int main(int argc, char* argv[]) {
     ui.window.resize(720, 860);
     ui.button("Starting position")->click();
     CHECK(ui.wait_for_depth(8)); ui.picture("engine");
-    CHECK(!ui.last.mate && std::abs(ui.last.score) < 100);
+    CHECK(!ui.best().mate && std::abs(ui.best().score) < 100);
     CHECK(ui.bar->white_share() > 0.3 && ui.bar->white_share() < 0.7);
-    CHECK(ui.shows("Depth ") && ui.shows("   1. "));
+    CHECK(ui.shows("Depth ") && ui.shows("1. "));
     ui.drag("e2", "e4"); ui.drag("e7", "e5"); ui.drag("g1", "f3");
     CHECK(ui.wait_for_depth(8)); ui.picture("engine_black");
-    CHECK(ui.shows("   2... "));  // it knows the moves so far
+    CHECK(ui.shows("2... "));  // it knows the moves so far
     ui.button("Flip board")->click(); ui.picture("engine_flipped"); ui.button("Flip board")->click();
 
     // Scores are from White's view, whoever is to move.
     ui.load("4k3/8/8/8/8/8/8/Q3K3 b - - 0 1");
-    CHECK(ui.wait_for_depth(5)); CHECK(ui.last.score > 0); CHECK(ui.bar->white_share() > 0.9);
+    CHECK(ui.wait_for_depth(5)); CHECK(ui.best().score > 0); CHECK(ui.bar->white_share() > 0.9);
     const char* whiteMates = "6k1/5ppp/8/8/8/8/8/R3K3 w - - 0 1";
     const char* blackMates = "r3k3/8/8/8/8/8/5PPP/6K1 b - - 0 1";
     ui.load(whiteMates);
     CHECK(ui.wait_for_depth(3)); ui.picture("engine_mate");
-    CHECK(ui.shows("#1   1. Ra8#")); CHECK(ui.bar->white_share() == 1 && ui.bar->text() == "#1");
+    CHECK(ui.shows("#1") && ui.shows("1. Ra8#")); CHECK(ui.bar->white_share() == 1 && ui.bar->text() == "#1");
     ui.load(blackMates);
     CHECK(ui.wait_for_depth(3));
-    CHECK(ui.shows("#-1   1... Ra1#")); CHECK(ui.bar->white_share() == 0 && ui.bar->text() == "#1");
+    CHECK(ui.shows("#-1") && ui.shows("1... Ra1#")); CHECK(ui.bar->white_share() == 0 && ui.bar->text() == "#1");
 
     // Change the position faster than the engine can follow: no answer may
     // be about an old one, and the last position must still get its answer.
@@ -268,8 +285,22 @@ int main(int argc, char* argv[]) {
         ui.load(i % 2 ? blackMates : whiteMates);
         if (i % 3 == 0) run_for(i % 7);
     }
-    CHECK(ui.wait_for_depth(3)); CHECK(ui.last.mate && ui.last.score == -1);
+    CHECK(ui.wait_for_depth(3)); CHECK(ui.best().mate && ui.best().score == -1);
     CHECK(!ui.staleAnswer);
+
+    // Several lines: as many as asked for, or as many as there are moves.
+    QSpinBox* lineCount = ui.window.findChild<QSpinBox*>();
+    ui.button("Starting position")->click();
+    for (const int count : { 1, 5, 2, 3 }) {
+        lineCount->setValue(count);
+        CHECK(ui.wait_for_depth(7)); CHECK(int(ui.last.lines.size()) == count); CHECK(ui.rows_used() == count);
+        if (count == 5) ui.picture("lines_5");
+    }
+    ui.load("7k/5K2/8/8/8/8/P7/8 b - - 0 1");      // only Kh7: the other rows must be emptied
+    CHECK(ui.wait_for_depth(5)); CHECK(ui.rows_used() == 1); ui.picture("lines_1_move");
+    ui.load("r1bqkbnr/pppp1ppp/2n5/4p3/2B1P3/5Q2/PPPP1PPP/RNB1K1NR w KQkq - 0 1");  // Qxf7#, and then nothing as good
+    CHECK(ui.wait_for_depth(6)); CHECK(ui.rows_used() == 3); CHECK(ui.best().mate); ui.picture("lines_mate");
+    CHECK(!ui.badLines);
 
     // ---- 11. When it must rest ----
     ui.load(whiteMates);

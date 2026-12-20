@@ -11,16 +11,21 @@
 #include "board.h"
 #include "move.h"
 
-// What the engine thinks of a position, after searching it to some depth.
-struct Analysis {
-    int depth = 0;
+// One move worth considering, according to the engine.
+struct AnalysisLine {
+    int depth = 0;  // how many moves ahead it has looked, counting both sides' moves
     // From White's view: plus is good for White. If `mate` is set, the score
     // is the number of moves to checkmate (minus: Black gives it), otherwise
     // it is in centipawns.
     int score = 0;
     bool mate = false;
+    std::vector<Move> moves;  // the move, and how the game would go on
+};
+
+// What the engine thinks of a position so far.
+struct Analysis {
+    std::vector<AnalysisLine> lines;  // best first, never empty
     std::uint64_t nodesPerSecond = 0;
-    std::vector<Move> line;  // the best moves for both sides, starting with the one to play now
 };
 
 // ---------------------------------------------------------------------------
@@ -37,10 +42,12 @@ struct Analysis {
 //   uciok                             (after a list of its options)
 //   > isready
 //   readyok
+//   > setoption name MultiPV value 2  show me the 2 best moves
 //   > position fen ... moves e2e4
 //   > go infinite                     think until I say stop
-//   info depth 1 score cp -30 pv e7e5
-//   info depth 2 ...                  and so on, deeper and deeper
+//   info depth 1 multipv 1 score cp -30 pv e7e5
+//   info depth 1 multipv 2 score cp -35 pv c7c5
+//   info depth 2 multipv 1 ...        and so on, deeper and deeper
 //   > stop
 //   bestmove e7e5                     the search is over
 // ---------------------------------------------------------------------------
@@ -56,9 +63,12 @@ public:
     void analyze(const Board& position);
     // Stop thinking. The program keeps running, ready for the next position.
     void stop();
+    // How many lines to look for (fewer if the position has fewer moves). It
+    // counts from the next call to analyze.
+    void set_line_count(int count) { lineCount = count; }
 
 Q_SIGNALS:
-    // The engine finished another depth of the position it was last given.
+    // The engine knows more about the position it was last given.
     void analysis_ready(const Analysis& analysis);
     // The program couldn't be started, or ended by itself.
     void failed(const QString& reason);
@@ -66,7 +76,7 @@ Q_SIGNALS:
 private:
     void send(const QString& command);
     void read_output();
-    void handle_line(const QString& line);
+    void handle_line(const QString& text);
     void start_search();
     void program_ended(const QString& reason);
 
@@ -76,6 +86,9 @@ private:
     bool ready = false;      // it has answered "readyok"
     bool searching = false;  // we sent "go", and its "bestmove" hasn't come yet
     bool stopping = false;   // ... and we sent "stop" since
+    int lineCount = 1;
     Board current;               // the position being searched
+    Analysis analysis;           // what it has said about it so far
+    bool changed = false;        // ... and it said something new, not reported yet
     std::optional<Board> next;   // the position to search as soon as it can
 };

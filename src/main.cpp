@@ -355,6 +355,13 @@ static std::string human_score(int score, Color sideToMove) {
     return std::format("{:+.2f}", score * sign / 100.0);
 }
 
+// Everything a report has found, the best line first.
+static std::vector<SearchLine> all_lines(const SearchReport& r) {
+    std::vector<SearchLine> lines{ { r.score, r.pv } };
+    lines.insert(lines.end(), r.others.begin(), r.others.end());
+    return lines;
+}
+
 // Reads what comes after "go":
 //   go depth 8                        search 8 plies deep
 //   go movetime 2000                  think for 2 seconds
@@ -399,13 +406,18 @@ struct BackgroundSearch {
         infinite = limits.infinite;
         thread = std::thread([this, board, limits, options, &tt] {
             const Move best = search(board, limits, options, tt, stop, [](const SearchReport& r) {
-                std::string pv;
-                for (Move m : r.pv)
-                    pv += ' ' + m.to_uci();
                 const auto ms = static_cast<std::uint64_t>(std::max<std::int64_t>(1, r.timeMs));
-                say(std::format("info depth {} seldepth {} score {} nodes {} nps {} hashfull {} time {} pv{}\n",
-                                r.depth, r.selDepth, uci_score(r.score), r.nodes,
-                                r.nodes * 1000 / ms, r.hashfull, r.timeMs, pv));
+                std::string text;
+                int number = 0;
+                for (const SearchLine& line : all_lines(r)) {  // one "info" for each, numbered by "multipv"
+                    std::string pv;
+                    for (Move m : line.pv)
+                        pv += ' ' + m.to_uci();
+                    text += std::format("info depth {} seldepth {} multipv {} score {} nodes {} nps {} hashfull {} time {} pv{}\n",
+                                        r.depth, r.selDepth, ++number, uci_score(line.score), r.nodes,
+                                        r.nodes * 1000 / ms, r.hashfull, r.timeMs, pv);
+                }
+                say(text);
             });
             say("bestmove " + best.to_uci() + '\n');
         });
@@ -476,7 +488,11 @@ static void handle_analyze(const Board& board, std::istringstream& args, const S
     const Move best = search(board, limits, options, tt, neverStop, [&](const SearchReport& r) {
         std::cout << std::format("{:>7}  {:>7}  {:>11}  {:>5} ms  {}\n",
                                  std::format("{}/{}", r.depth, r.selDepth), human_score(r.score, board.side_to_move()),
-                                 r.nodes, r.timeMs, line_to_san(board, r.pv)) << std::flush;
+                                 r.nodes, r.timeMs, line_to_san(board, r.pv));
+        for (const SearchLine& line : r.others)  // (with the MultiPV option)
+            std::cout << std::format("{:>7}  {:>7}  {:>11}  {:>8}  {}\n", "", human_score(line.score, board.side_to_move()),
+                                     "", "", line_to_san(board, line.pv));
+        std::cout << std::flush;
         last = r;
     });
 
@@ -494,7 +510,8 @@ static std::string options_text(const SearchOptions& o) {
     for (auto [on, name] : { std::pair{o.history, "history"}, {o.pvs, "pvs"}, {o.aspiration, "aspiration"},
                              {o.nullMove, "null-move"}, {o.lmr, "lmr"} })
         if (on) s += std::string(s.empty() ? "" : " ") + name;
-    return s.empty() ? "none (plain alpha-beta)" : s;
+    if (s.empty()) s = "none (plain alpha-beta)";
+    return o.multiPv > 1 ? s + std::format(", {} lines", o.multiPv) : s;
 }
 
 // Which evaluation terms are off, as one line ("all on" if none).
@@ -640,6 +657,10 @@ static const char* SWITCH_NAMES[] = {
     "BishopPair", "PassedPawns", "PawnStructure", "Mobility", "RookFiles", "KingSafety", "EndgameScaling",
 };
 
+// The most lines the MultiPV option accepts. (A position never has more than
+// 218 legal moves, and the search reports at most one line per move.)
+static constexpr int MAX_MULTI_PV = 218;
+
 static bool* search_switch(SearchOptions& o, const std::string& name) {
     if (name == "historyheuristic")   return &o.history;
     if (name == "pvs")                return &o.pvs;
@@ -658,6 +679,7 @@ static bool* search_switch(SearchOptions& o, const std::string& name) {
 
 // UCI:  setoption name Hash value 64    the table's size in MB (0 turns it off)
 //       setoption name Clear Hash       empty the table
+//       setoption name MultiPV value 3  report the 3 best moves, not only the best
 //       setoption name NullMovePruning value false   (and the other switches above)
 static void handle_setoption(std::istringstream& args, TranspositionTable& tt, SearchOptions& options) {
     std::string token, name, value;
@@ -678,6 +700,14 @@ static void handle_setoption(std::istringstream& args, TranspositionTable& tt, S
         tt.resize(std::size_t(mb));
     } else if (name == "clear hash") {
         tt.clear();
+    } else if (name == "multipv") {
+        int lines = 0;
+        try { lines = std::stoi(value); } catch (...) {}
+        if (lines < 1 || lines > MAX_MULTI_PV) {
+            std::cout << std::format("info string MultiPV must be a number from 1 to {}\n", MAX_MULTI_PV) << std::flush;
+            return;
+        }
+        options.multiPv = lines;
     } else if (bool* on = search_switch(options, name)) {
         if (value != "true" && value != "false") {
             std::cout << "info string " << name << " must be true or false\n" << std::flush;
@@ -721,6 +751,7 @@ static void print_help() {
         "  ucinewgame            reset to the starting position and empty the table\n"
         "  setoption name Hash value <MB>   transposition table size (default 16; 0 = off)\n"
         "  setoption name Clear Hash        empty the transposition table\n"
+        "  setoption name MultiPV value <n>  show the n best moves with their lines (default 1)\n"
         "  setoption name <switch> value <true|false>   turn a search technique or an evaluation\n"
         "                          term on or off (all on by default):\n"
         "                          search: HistoryHeuristic, PVS, AspirationWindows, NullMovePruning,\n"
@@ -759,7 +790,8 @@ int main() {
             std::cout << "id name MyEngine\n"
                 << "id author Lucas Ma\n"
                 << std::format("option name Hash type spin default {} min 1 max 4096\n", TranspositionTable::DEFAULT_MB)
-                << "option name Clear Hash type button\n";
+                << "option name Clear Hash type button\n"
+                << std::format("option name MultiPV type spin default 1 min 1 max {}\n", MAX_MULTI_PV);
             SearchOptions defaults;
             for (const char* name : SWITCH_NAMES) {
                 std::string lower = name;

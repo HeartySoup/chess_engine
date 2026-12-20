@@ -59,6 +59,8 @@ void Engine::stop() {
 void Engine::start_search() {
     current = *next;
     next.reset();
+    analysis = {};  // what we knew was about another position
+    changed = false;
 
     // Send the moves of the game too, not just the position: the engine needs
     // them to see a repetition coming. Stepping back through a copy of the
@@ -69,6 +71,7 @@ void Engine::start_search() {
         moves.prepend(' ' + QString::fromStdString(start.last_move().to_uci()));
         start.undo_move();
     }
+    send(QString("setoption name MultiPV value %1").arg(lineCount));
     send("position fen " + QString::fromStdString(start.fen()) + (moves.isEmpty() ? "" : " moves" + moves));
     send("go infinite");
     searching = true;
@@ -84,10 +87,16 @@ void Engine::read_output() {
     // The text arrives in pieces of any size. Only take whole lines; the rest
     // of a half-finished one comes with the next call.
     while (process.canReadLine()) handle_line(QString::fromUtf8(process.readLine()).trimmed());
+
+    // The lines of one depth arrive together, so report them together, once.
+    if (changed && searching && !stopping) {
+        changed = false;
+        Q_EMIT analysis_ready(analysis);
+    }
 }
 
-void Engine::handle_line(const QString& line) {
-    const QStringList words = line.split(' ', Qt::SkipEmptyParts);
+void Engine::handle_line(const QString& text) {
+    const QStringList words = text.split(' ', Qt::SkipEmptyParts);
     if (words.isEmpty()) return;
 
     if (words[0] == "uciok") {
@@ -103,32 +112,41 @@ void Engine::handle_line(const QString& line) {
         // (After "stop" a few more of these can come, about the old position.)
         // The line is pairs of a name and a value, in any order, except that
         // everything after "pv" is moves.
-        Analysis a;
+        AnalysisLine line;
+        int rank = 1;  // engines may leave "multipv" out if there is only one line
+        std::uint64_t speed = analysis.nodesPerSecond;
         bool scored = false;
         for (int i = 1; i < words.size(); ++i) {
             const auto number = [&](int at) { return words.value(at).toLongLong(); };  // 0 if it's missing
             if (words[i] == "string") return;  // a message for people
             if (words[i] == "lowerbound" || words[i] == "upperbound") return;  // not the real score yet
-            if (words[i] == "depth") a.depth = int(number(++i));
-            else if (words[i] == "nps") a.nodesPerSecond = std::uint64_t(number(++i));
+            if (words[i] == "depth") line.depth = int(number(++i));
+            else if (words[i] == "multipv") rank = int(number(++i));
+            else if (words[i] == "nps") speed = std::uint64_t(number(++i));
             else if (words[i] == "score") {
-                a.mate = words.value(++i) == "mate";
-                a.score = int(number(++i));
+                line.mate = words.value(++i) == "mate";
+                line.score = int(number(++i));
                 scored = true;
             } else if (words[i] == "pv") {
                 Board board = current;
                 while (++i < words.size()) {
                     const Move move = parse_uci(board, words[i].toStdString());
                     if (move.is_null()) break;  // not legal here: don't trust the rest
-                    a.line.push_back(move);
+                    line.moves.push_back(move);
                     board.make_move(move);
                 }
             }
         }
-        if (!scored || a.line.empty()) return;
+        const int known = int(analysis.lines.size());
+        if (!scored || line.moves.empty() || rank < 1 || rank > known + 1) return;
         // UCI scores are from the view of the side to move.
-        if (current.side_to_move() == BLACK) a.score = -a.score;
-        Q_EMIT analysis_ready(a);
+        if (current.side_to_move() == BLACK) line.score = -line.score;
+
+        // It replaces the line of this rank from the last depth, or is a new one.
+        if (rank > known) analysis.lines.push_back(line);
+        else analysis.lines[rank - 1] = line;
+        analysis.nodesPerSecond = speed;
+        changed = true;
     }
 }
 

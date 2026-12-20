@@ -31,12 +31,12 @@ public:
     explicit BoardWidget(QWidget* parent = nullptr);
 
     // Show this position from now on. The widget keeps its own copy. Any
-    // arrow goes away: it belonged to the old position.
+    // arrows go away: they belonged to the old position.
     void set_position(const Board& position);
 
-    // Draws an arrow for this move, instead of any earlier one. The null move
-    // means no arrow.
-    void set_arrow(Move move);
+    // Draws an arrow for each of these moves, instead of any earlier ones. The
+    // first is the most important, so it stands out the most.
+    void set_arrows(const std::vector<Move>& moves);
 
     // Turn the board around: Black at the bottom, or White again.
     void flip();
@@ -92,13 +92,13 @@ private:
     void draw_coordinates(QPainter& painter) const;
     void draw_targets(QPainter& painter) const;
     void draw_piece(QPainter& painter, Piece piece, const QRectF& square) const;
-    void draw_arrow(QPainter& painter) const;
+    void draw_arrow(QPainter& painter, int i) const;
     void draw_promotion_choice(QPainter& painter) const;
 
     Board board;
     MoveList legalMoves;  // in `board`
     bool flipped = false;
-    Move arrow;  // the null move if there is none
+    std::vector<Move> arrows;  // most important first
 
     Square selected = NO_SQUARE;   // the piece being moved stands here
     bool buttonDown = false;       // the mouse button went down on it and is still down

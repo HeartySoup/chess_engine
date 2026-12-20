@@ -19,6 +19,14 @@ using Clock = std::chrono::steady_clock;
 struct PvLine {
     Move moves[MAX_PLY];
     int length = 0;
+
+    std::vector<Move> to_vector() const { return { moves, moves + length }; }
+};
+
+// One of the best lines from the root, and its score.
+struct RootLine {
+    int score = 0;
+    PvLine pv;
 };
 
 // Captures and queen promotions: the moves that change the material
@@ -77,6 +85,7 @@ public:
     Move run(const std::function<void(const SearchReport&)>& onIteration);
 
 private:
+    void search_root(RootLine& line);
     int negamax(int depth, int ply, int alpha, int beta, PvLine& pv);
     int quiescence(int ply, int alpha, int beta);
     int move_order_score(Move m, int ply, Move ttMove) const;
@@ -103,7 +112,8 @@ private:
     std::uint64_t nodes = 0;
     SearchStats stats;
     int selDepth = 0;
-    PvLine previousPv;           // the best line from the last finished depth
+    std::vector<Move> excluded;  // moves not to search at the root: their lines were found already
+    PvLine previousPv;           // the line being searched, as the last depth found it
     Move killers[MAX_PLY][2];    // per ply, two quiet moves that recently caused a cutoff
     // History: for each side and each (from, to) pair, how well that quiet
     // move has done anywhere in the search so far. Goes up when it causes a
@@ -136,6 +146,11 @@ int lmr_reduction(int depth, int moveNumber) {
 //   - there is always a finished answer to play when time runs out;
 //   - each depth's best line is tried first by the next depth, which makes
 //     alpha-beta cut far more (see move_order_score).
+//
+// Alpha-beta only finds the best move: of the others it just proves that they
+// are worse, not by how much. So to get several lines (multiPv), each depth is
+// searched several times: once for the best move, then again without that move
+// for the second best, then without those two, and so on.
 // ---------------------------------------------------------------------------
 Move Searcher::run(const std::function<void(const SearchReport&)>& onIteration) {
     MoveList rootMoves;
@@ -145,54 +160,51 @@ Move Searcher::run(const std::function<void(const SearchReport&)>& onIteration) 
 
     plan_time();
     tt.new_search();
-    Move best;
-    int lastScore = 0;
-    const int maxDepth = std::min(limits.depth, MAX_PLY - 1);
+    std::vector<RootLine> lines;  // from the last finished depth, best first
+    const int lineCount = std::clamp(options.multiPv, 1, rootMoves.size());
+    const int maxDepth = std::clamp(limits.depth, 1, MAX_PLY - 1);
 
     for (rootDepth = 1; rootDepth <= maxDepth; ++rootDepth) {
         selDepth = 0;
-        PvLine pv;
-
-        // Aspiration window: the score rarely changes much from one depth to
-        // the next, so instead of the full range, search a narrow window
-        // around the last score. A narrow window means more cutoffs. If the
-        // real score turns out to be outside it (the search "fails low" or
-        // "fails high"), widen that side and search again.
-        int delta = 25;  // centipawns either side of the last score
-        int alpha = -INFINITE_SCORE, beta = INFINITE_SCORE;
-        if (options.aspiration && rootDepth >= 5 && !is_mate_score(lastScore)) {
-            alpha = lastScore - delta;
-            beta = lastScore + delta;
-        }
-        int score = 0;
-        while (true) {
-            score = negamax(rootDepth, 0, alpha, beta, pv);
+        excluded.clear();
+        std::vector<RootLine> found;
+        while (int(found.size()) < lineCount) {
+            // Start from what the last depth knew: its best line that isn't
+            // taken yet. (None at depth 1, and after a surprise perhaps not.)
+            RootLine line;
+            for (const RootLine& old : lines) {
+                if (std::find(excluded.begin(), excluded.end(), old.pv.moves[0]) == excluded.end()) {
+                    line = old;
+                    break;
+                }
+            }
+            search_root(line);
             if (stopped)
                 break;
-            if (score <= alpha)
-                alpha = std::max(score - delta, -INFINITE_SCORE);   // failed low: the score is lower than hoped
-            else if (score >= beta)
-                beta = std::min(score + delta, INFINITE_SCORE);     // failed high: higher than hoped
-            else
-                break;  // inside the window: the score is exact
-            ++stats.aspirationFails;
-            delta *= 2;  // each time it fails, widen faster
+            excluded.push_back(line.pv.moves[0]);
+            found.push_back(line);
         }
         if (stopped)
             break;  // this depth didn't finish: its result can't be trusted, keep the last one
 
-        best = pv.moves[0];
-        lastScore = score;
-        extend_pv(pv);
-        previousPv = pv;
-        onIteration({rootDepth, selDepth, score, nodes, elapsed_ms(),
-                     std::vector<Move>(pv.moves, pv.moves + pv.length), tt.hashfull(), stats});
+        // Nearly always in order already. But each line is a search of its own,
+        // and a later one can see something that an earlier one missed.
+        std::stable_sort(found.begin(), found.end(),
+                         [](const RootLine& a, const RootLine& b) { return a.score > b.score; });
+        lines = std::move(found);
+
+        SearchReport report{ rootDepth, selDepth, lines[0].score, nodes, elapsed_ms(),
+                             lines[0].pv.to_vector(), tt.hashfull(), stats, {} };
+        for (std::size_t i = 1; i < lines.size(); ++i)
+            report.others.push_back({ lines[i].score, lines[i].pv.to_vector() });
+        onIteration(report);
 
         if (limits.infinite)
             continue;  // keep going until told to stop
         // A mate within the depth searched is certain, and a deeper search
         // can't find a quicker one, so there's nothing left to find.
-        if (is_mate_score(score) && MATE_SCORE - std::abs(score) <= rootDepth)
+        if (std::all_of(lines.begin(), lines.end(), [&](const RootLine& line) {
+                return is_mate_score(line.score) && MATE_SCORE - std::abs(line.score) <= rootDepth; }))
             break;
         // The next depth usually takes several times longer than everything
         // so far. If half the planned time is gone, it probably won't finish.
@@ -205,7 +217,40 @@ Move Searcher::run(const std::function<void(const SearchReport&)>& onIteration) 
     if (limits.infinite)
         while (!stopSignal.load())
             std::this_thread::sleep_for(std::chrono::milliseconds(1));
-    return best;
+    return lines[0].pv.moves[0];
+}
+
+// Searches the root to rootDepth, without the excluded moves. `line` comes in
+// as what the last depth found and goes out as what this one found.
+void Searcher::search_root(RootLine& line) {
+    const int lastScore = line.score;
+    previousPv = line.pv;
+
+    // Aspiration window: the score rarely changes much from one depth to
+    // the next, so instead of the full range, search a narrow window
+    // around the last score. A narrow window means more cutoffs. If the
+    // real score turns out to be outside it (the search "fails low" or
+    // "fails high"), widen that side and search again.
+    int delta = 25;  // centipawns either side of the last score
+    int alpha = -INFINITE_SCORE, beta = INFINITE_SCORE;
+    if (options.aspiration && rootDepth >= 5 && !is_mate_score(lastScore)) {
+        alpha = lastScore - delta;
+        beta = lastScore + delta;
+    }
+    while (true) {
+        const int score = line.score = negamax(rootDepth, 0, alpha, beta, line.pv);
+        if (stopped)
+            return;
+        if (score <= alpha)
+            alpha = std::max(score - delta, -INFINITE_SCORE);   // failed low: the score is lower than hoped
+        else if (score >= beta)
+            beta = std::min(score + delta, INFINITE_SCORE);     // failed high: higher than hoped
+        else
+            break;  // inside the window: the score is exact
+        ++stats.aspirationFails;
+        delta *= 2;  // each time it fails, widen faster
+    }
+    extend_pv(line.pv);
 }
 
 // ---------------------------------------------------------------------------
@@ -319,6 +364,17 @@ int Searcher::negamax(int depth, int ply, int alpha, int beta, PvLine& pv) {
     if (ply > 0 && board.halfmove_clock() >= 100)
         return 0;  // draw by the 50-move rule (after the checkmate test: mate still wins)
 
+    // Looking for the second best line or a later one: skip the moves whose
+    // lines we have.
+    const bool skipping = ply == 0 && !excluded.empty();
+    if (skipping) {
+        MoveList rest;
+        for (Move m : moves)
+            if (std::find(excluded.begin(), excluded.end(), m) == excluded.end())
+                rest.add(m);
+        moves = rest;
+    }
+
     int scores[256];
     for (int i = 0; i < moves.size(); ++i)
         scores[i] = move_order_score(moves.moves[i], ply, ttMove);
@@ -416,6 +472,9 @@ int Searcher::negamax(int depth, int ply, int alpha, int beta, PvLine& pv) {
     // Remember what was found. What the score means depends on how the
     // search here ended (see Bound in tt.h). If no move beat alpha, there's
     // no best move to remember: they were all "too weak", by unknown amounts.
+    // And without the best moves, the score isn't this position's real score.
+    if (skipping)
+        return best;
     const Bound bound = best >= beta           ? Bound::LOWER
                       : best > alphaAtStart    ? Bound::EXACT
                                                : Bound::UPPER;
