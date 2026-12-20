@@ -78,24 +78,36 @@ if(BUILD_GUI)
     endif()
     find_package(Qt6 QUIET COMPONENTS Widgets)
     if(Qt6_FOUND)
-        add_executable(chess_gui
-            gui/main.cpp
+        # The window and its parts, in a library so that the app and its test
+        # can share them.
+        add_library(chess_ui STATIC
             gui/main_window.cpp gui/main_window.h
             gui/board_widget.cpp gui/board_widget.h
         )
-        target_link_libraries(chess_gui PRIVATE chess_core Qt6::Widgets)
+        target_include_directories(chess_ui PUBLIC gui)
+        target_link_libraries(chess_ui PUBLIC chess_core Qt6::Widgets)
         # AUTOMOC: Qt's "moc" program writes the extra code behind Q_OBJECT.
-        # WIN32_EXECUTABLE: a window program, so no console opens with it.
-        set_target_properties(chess_gui PROPERTIES AUTOMOC ON WIN32_EXECUTABLE ON)
+        set_target_properties(chess_ui PROPERTIES AUTOMOC ON)
         # No short names for Qt's keywords (slots, emit, ...): the engine uses
         # some of those words itself.
-        target_compile_definitions(chess_gui PRIVATE QT_NO_KEYWORDS)
+        target_compile_definitions(chess_ui PUBLIC QT_NO_KEYWORDS)
+
+        # WIN32: a window program, so no console opens with it.
+        add_executable(chess_gui WIN32 gui/main.cpp)
+        target_link_libraries(chess_gui PRIVATE chess_ui)
         # The app needs Qt's DLLs next to it; Qt's own tool copies them there.
         if(WIN32)
             add_custom_command(TARGET chess_gui POST_BUILD
                 COMMAND Qt6::windeployqt --verbose 0 --no-translations --no-compiler-runtime
                         --no-opengl-sw --no-system-d3d-compiler --no-system-dxc-compiler $<TARGET_FILE:chess_gui>)
         endif()
+
+        # Clicks and drags in the window, without showing it. It uses the DLLs
+        # copied for the app, so the app is built first.
+        add_executable(test_gui tests/test_gui.cpp)
+        target_link_libraries(test_gui PRIVATE chess_ui)
+        add_dependencies(test_gui chess_gui)
+        add_test(NAME gui COMMAND test_gui)
     else()
         message(STATUS "Qt not found: skipping the app (chess_gui)")
     endif()
