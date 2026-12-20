@@ -455,6 +455,16 @@ static std::string search_stats_text(const SearchStats& s, const SearchOptions& 
     if (o.lmr)
         t += std::format("  late move reductions : {} moves searched less deeply ({} of them looked good, so searched again)\n",
                          s.reducedMoves, s.reSearches);
+    if (o.reverseFutility)
+        t += std::format("  reverse futility     : {} positions given up on, being far above beta\n", s.reverseFutilityCutoffs);
+    if (o.futility)
+        t += std::format("  futility pruning     : {} quiet moves skipped, being far below alpha\n", s.futilityPruned);
+    if (o.lateMovePruning)
+        t += std::format("  late move pruning    : {} quiet moves skipped, late in the order\n", s.lateMovesPruned);
+    if (o.see)
+        t += std::format("  exchange (SEE)       : {} captures skipped that lose material\n", s.seePruned);
+    if (o.iir)
+        t += std::format("  iterative reduction  : {} positions searched a ply less, the table knowing no move\n", s.iirReductions);
     if (o.aspiration)
         t += std::format("  aspiration windows   : {} times a depth was redone with a wider window\n", s.aspirationFails);
     return t;
@@ -508,7 +518,8 @@ static void handle_analyze(const Board& board, std::istringstream& args, const S
 static std::string options_text(const SearchOptions& o) {
     std::string s;
     for (auto [on, name] : { std::pair{o.history, "history"}, {o.pvs, "pvs"}, {o.aspiration, "aspiration"},
-                             {o.nullMove, "null-move"}, {o.lmr, "lmr"} })
+                             {o.nullMove, "null-move"}, {o.lmr, "lmr"}, {o.reverseFutility, "reverse-futility"},
+                             {o.futility, "futility"}, {o.lateMovePruning, "lmp"}, {o.see, "see"}, {o.iir, "iir"} })
         if (on) s += std::string(s.empty() ? "" : " ") + name;
     if (s.empty()) s = "none (plain alpha-beta)";
     return o.multiPv > 1 ? s + std::format(", {} lines", o.multiPv) : s;
@@ -654,6 +665,7 @@ static void handle_tt(const Board& board, const TranspositionTable& tt) {
 // names. Names arrive in lowercase. nullptr = not one of them.
 static const char* SWITCH_NAMES[] = {
     "HistoryHeuristic", "PVS", "AspirationWindows", "NullMovePruning", "LateMoveReductions",
+    "ReverseFutility", "FutilityPruning", "LateMovePruning", "SEEPruning", "IIR",
     "BishopPair", "PassedPawns", "PawnStructure", "Mobility", "RookFiles", "KingSafety", "EndgameScaling",
 };
 
@@ -667,6 +679,11 @@ static bool* search_switch(SearchOptions& o, const std::string& name) {
     if (name == "aspirationwindows")  return &o.aspiration;
     if (name == "nullmovepruning")    return &o.nullMove;
     if (name == "latemovereductions") return &o.lmr;
+    if (name == "reversefutility")    return &o.reverseFutility;
+    if (name == "futilitypruning")    return &o.futility;
+    if (name == "latemovepruning")    return &o.lateMovePruning;
+    if (name == "seepruning")         return &o.see;
+    if (name == "iir")                return &o.iir;
     if (name == "bishoppair")         return &o.eval.bishopPair;
     if (name == "passedpawns")        return &o.eval.passedPawns;
     if (name == "pawnstructure")      return &o.eval.pawnStructure;
@@ -755,7 +772,8 @@ static void print_help() {
         "  setoption name <switch> value <true|false>   turn a search technique or an evaluation\n"
         "                          term on or off (all on by default):\n"
         "                          search: HistoryHeuristic, PVS, AspirationWindows, NullMovePruning,\n"
-        "                                  LateMoveReductions\n"
+        "                                  LateMoveReductions, ReverseFutility, FutilityPruning,\n"
+        "                                  LateMovePruning, SEEPruning, IIR\n"
         "                          evaluation: BishopPair, PassedPawns, PawnStructure, Mobility,\n"
         "                                  RookFiles, KingSafety, EndgameScaling\n"
         "  go depth <n>          search n plies deep, then answer with bestmove\n"

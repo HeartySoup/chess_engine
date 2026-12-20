@@ -3,7 +3,9 @@
 #include <algorithm>
 
 // Found by letting each level play 160 games against the next one. The higher
-// one gets 83 to 96 points out of 100, and the last step is smaller.
+// one gets 77 to 96 points out of 100, and the last step is smaller (73).
+// Measured again after the search got its pruning: a depth now goes faster
+// but less thoroughly, so levels 8 and 9 search deeper than before.
 static constexpr Level LEVELS[] = {
     { "1 - Beginner",       1, 0,    250, 30, 2 },
     { "2 - Beginner",       1, 0,    140, 30, 2 },
@@ -12,8 +14,8 @@ static constexpr Level LEVELS[] = {
     { "5 - Club player",    3, 0,    65,  20, 6 },
     { "6 - Club player",    3, 0,    35,  12, 6 },
     { "7 - Strong player",  4, 0,    30,  10, 8 },
-    { "8 - Strong player",  5, 0,    18,  6,  10 },
-    { "9 - Expert",         7, 0,    5,   3,  10 },
+    { "8 - Strong player",  6, 0,    18,  6,  10 },
+    { "9 - Expert",         9, 0,    5,   3,  10 },
     { "10 - Full strength", 0, 3000, 0,   1,  10 },
 };
 

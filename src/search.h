@@ -51,15 +51,21 @@ struct SearchLimits {
 // normally; each can be switched off (setoption) to see what it does.
 //
 // The first three never change the answer, only how quickly it's found.
-// The last two are "selective": they search moves that look bad less deeply,
-// betting that they really are bad. With those two off, the search gives
-// exactly the same scores as plain minimax (the tests check this).
+// The others are "selective": they search moves that look bad less deeply, or
+// not at all, betting that they really are bad. With those off, the search
+// gives exactly the same scores as plain minimax (the tests check this).
 struct SearchOptions {
     bool history = true;     // order quiet moves by how often they caused cutoffs before
     bool pvs = true;         // principal variation search: prove other moves worse cheaply
     bool aspiration = true;  // start each depth with a narrow window around the last score
     bool nullMove = true;    // null-move pruning: skip positions that are good even after passing
     bool lmr = true;         // late move reductions: search moves late in the order less deeply
+    bool reverseFutility = true;  // give up on positions far above beta when little depth is left
+    bool futility = false;        // skip quiet moves that can't bring a position far below alpha back
+                                  // (off: in matches it made no clear difference, +5 +- 11 over 2000 games)
+    bool lateMovePruning = true;  // with little depth left, skip quiet moves late in the order
+    bool see = true;              // skip captures that lose material, judged by static exchange evaluation
+    bool iir = true;              // internal iterative reduction: less depth where the table knows no move
     EvalOptions eval;        // which evaluation terms are on (see evaluate.h)
     int multiPv = 1;         // how many of the best moves to report, each with its score and line
 };
@@ -73,6 +79,11 @@ struct SearchStats {
     std::uint64_t reducedMoves = 0;     // moves searched less deeply by late move reductions
     std::uint64_t reSearches = 0;       // ...that then looked good, so were searched again in full
     std::uint64_t aspirationFails = 0;  // depths redone because the score fell outside the window
+    std::uint64_t reverseFutilityCutoffs = 0;  // positions given up on because they were far above beta
+    std::uint64_t futilityPruned = 0;   // quiet moves skipped by futility pruning
+    std::uint64_t lateMovesPruned = 0;  // quiet moves skipped by late move pruning
+    std::uint64_t seePruned = 0;        // captures skipped because they lose material
+    std::uint64_t iirReductions = 0;    // positions searched one ply less, as the table knew no move
 };
 
 // One move the engine considers, with what it's worth and how the game would
@@ -109,6 +120,15 @@ struct SearchReport {
 Move search(Board board, const SearchLimits& limits, const SearchOptions& options,
             TranspositionTable& tt, const std::atomic<bool>& stop,
             const std::function<void(const SearchReport&)>& onIteration);
+
+// Static exchange evaluation (SEE): if both sides keep capturing on the
+// square this move goes to, cheapest piece first, and each may stop whenever
+// going on would cost it, does the side making the move come out at least
+// `threshold` centipawns ahead? It only looks at that one square, so it's a
+// quick guess, not a search. Castling and promotions count as winning 0.
+//   Pawn takes a knight defended by a pawn:     wins 300 - 100 = 200
+//   Queen takes a pawn defended by a pawn:      loses 900 - 100 = 800
+bool see_at_least(const Board& board, Move m, int threshold);
 
 // The line the table remembers from this position: its best move, then the
 // best move stored for the position after that, and so on. Stops where the

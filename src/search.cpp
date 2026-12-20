@@ -55,6 +55,10 @@ int score_to_tt(int score, int ply) {
     return score;
 }
 
+// What each piece is worth in an exchange (SEE), by PieceType. Rough and round
+// on purpose: an exchange only needs to know who comes out ahead.
+constexpr int SEE_VALUE[PIECE_TYPE_NB] = { 100, 300, 300, 500, 900, 20000 };
+
 int score_from_tt(int score, int ply) {
     if (score >= MATE_BOUND) return score - ply;
     if (score <= -MATE_BOUND) return score + ply;
@@ -119,7 +123,13 @@ private:
     // move has done anywhere in the search so far. Goes up when it causes a
     // cutoff, down when it was tried and didn't. See update_history.
     int history[COLOR_NB][SQUARE_NB][SQUARE_NB] = {};
+    // The evaluation of the position at each ply of the line being searched
+    // (NO_EVAL when in check), to see whether the side to move is doing better
+    // than two plies ago.
+    int evalAt[MAX_PLY + 2] = {};
 };
+
+constexpr int NO_EVAL = -INFINITE_SCORE;
 
 // History scores stay between -MAX_HISTORY and +MAX_HISTORY.
 constexpr int MAX_HISTORY = 16384;
@@ -330,6 +340,36 @@ int Searcher::negamax(int depth, int ply, int alpha, int beta, PvLine& pv) {
     // asks "is this better than alpha, yes or no?". Pruning is safer in those.
     const bool pvNode = beta - alpha > 1;
 
+    // How the position looks without searching: the guess the pruning below
+    // goes by. (In check there is no such guess: every way out must be tried.)
+    // "Improving": better than two plies ago, when it was our move as well.
+    // Then our position is getting better, and it's less safe to give up on it.
+    const int staticEval = inCheck ? NO_EVAL : evaluate(board, options.eval);
+    evalAt[ply] = staticEval;
+    const bool improving = !inCheck && ply >= 2 && evalAt[ply - 2] != NO_EVAL && staticEval > evalAt[ply - 2];
+
+    // Reverse futility pruning. Little depth left, and we're so far above beta
+    // that the opponent would need to win material back in the few moves
+    // left: assume they can't, and give up on this position for them. The
+    // margin grows with the depth (more moves, more chances), and is smaller
+    // when we're improving. Not in pawn endings: there a pawn that runs to
+    // promote can turn things around in a few moves, which the evaluation
+    // can't see.
+    if (options.reverseFutility && !pvNode && !inCheck && ply > 0 && depth <= 8 && !is_mate_score(beta)
+        && board.has_non_pawn_material(board.side_to_move())
+        && staticEval - 80 * (depth - (improving ? 1 : 0)) >= beta) {
+        ++stats.reverseFutilityCutoffs;
+        return staticEval;
+    }
+
+    // Internal iterative reduction. No best move in the table: the move
+    // ordering is only guessing, so a full search here is expensive and its
+    // result doubtful. Search one ply less; the next depth will have a move.
+    if (options.iir && ply > 0 && depth >= 4 && ttMove.is_null()) {
+        --depth;
+        ++stats.iirReductions;
+    }
+
     // Null-move pruning. Suppose we pass, letting the opponent move twice in
     // a row, and a quick, shallower search says we're *still* at least at
     // beta. Then with a real move we'd surely do even better, so the opponent
@@ -342,7 +382,7 @@ int Searcher::negamax(int depth, int ply, int alpha, int beta, PvLine& pv) {
     if (options.nullMove && !pvNode && !inCheck && depth >= 3 && ply > 0
         && !board.last_move().is_null()
         && board.has_non_pawn_material(board.side_to_move())
-        && evaluate(board, options.eval) >= beta) {
+        && staticEval >= beta) {
         const int reduction = 3 + depth / 4;  // search after the pass this many plies less deep
         PvLine unused;
         board.make_null_move();
@@ -390,8 +430,37 @@ int Searcher::negamax(int depth, int ply, int alpha, int beta, PvLine& pv) {
         const Move m = moves.moves[i];
         const bool quiet = !m.is_capture() && !m.is_promotion();
 
+        // Moves not worth searching at all. Only once a move that doesn't
+        // lose has been found (so we never skip our way into a false mate),
+        // and never when escaping check.
+        const bool mayPrune = ply > 0 && !inCheck && best > -MATE_BOUND;
+        // A capture that loses material, with little depth left to win it back.
+        if (mayPrune && options.see && m.is_capture() && depth <= 6 && !see_at_least(board, m, -100 * depth)) {
+            ++stats.seePruned;
+            continue;
+        }
         board.make_move(m);
         const bool givesCheck = board.in_check();
+        // Late move pruning: with good ordering, the quiet moves at the end
+        // of a long list hardly ever matter when only a few plies are left:
+        //   depth 1: 4 quiet moves     depth 2: 7     depth 3: 12
+        // twice as many when we're improving. Checks are kept (here and below):
+        // a mate is often a quiet move that checks. (Stricter limits, or using
+        // it up to depth 8, lost in matches.)
+        const int lateMoveLimit = (3 + depth * depth) * (improving ? 2 : 1);
+        if (mayPrune && options.lateMovePruning && quiet && !givesCheck && depth <= 3 && quietCount >= lateMoveLimit) {
+            board.undo_move();
+            ++stats.lateMovesPruned;
+            continue;
+        }
+        // Futility pruning: we're so far below alpha that a quiet move (which
+        // wins no material) won't bring us back in the few moves left.
+        if (mayPrune && options.futility && quiet && !givesCheck && depth <= 6
+            && staticEval + 100 + 100 * depth <= alpha) {
+            board.undo_move();
+            ++stats.futilityPruned;
+            continue;
+        }
         int score;
         if (i == 0) {
             // The first move (the best guess) is searched normally.
@@ -530,6 +599,12 @@ int Searcher::quiescence(int ply, int alpha, int beta) {
 
     for (int i = 0; i < moves.size(); ++i) {
         pick_next(moves, scores, i);
+        // A capture that loses material can't be what saves the position:
+        // standing pat is better. (In check every way out counts.)
+        if (!inCheck && options.see && !moves.moves[i].is_promotion() && !see_at_least(board, moves.moves[i], 0)) {
+            ++stats.seePruned;
+            continue;
+        }
         board.make_move(moves.moves[i]);
         const int score = -quiescence(ply + 1, -beta, -alpha);
         board.undo_move();
@@ -562,10 +637,12 @@ int Searcher::move_order_score(Move m, int ply, Move ttMove) const {
 
     // 2. Captures: "most valuable victim, least valuable attacker" (MVV-LVA).
     //    Taking a queen with a pawn first, taking a pawn with a queen last.
+    //    A capture that loses material (by SEE) goes after the quiet moves.
     if (m.is_capture()) {
         const PieceType victim = (m.flag() == EP_CAPTURE) ? PAWN : type_of(board.piece_on(m.to()));
         const PieceType attacker = type_of(board.piece_on(m.from()));
-        return 100'000 + 10 * victim - attacker;
+        const bool losing = options.see && !m.is_promotion() && !see_at_least(board, m, 0);
+        return (losing ? -100'000 : 100'000) + 10 * victim - attacker;
     }
 
     // 3. Promotions, queen first.
@@ -651,6 +728,52 @@ Move search(Board board, const SearchLimits& limits, const SearchOptions& option
     // on the stack, so it lives on the heap.
     auto searcher = std::make_unique<Searcher>(board, limits, options, tt, stop);
     return searcher->run(onIteration);
+}
+
+// The exchange, played out with bitboards instead of moves. `balance` is how
+// far ahead the side making the move is, minus the threshold, assuming the
+// piece now on the square gets taken. Each round, the side whose turn it is
+// takes with its cheapest piece, and the side ahead can stop at any time.
+bool see_at_least(const Board& board, Move m, int threshold) {
+    if (m.is_promotion() || m.flag() == KING_CASTLE || m.flag() == QUEEN_CASTLE)
+        return 0 >= threshold;
+
+    const Square from = m.from(), to = m.to();
+    const PieceType victim = m.flag() == EP_CAPTURE ? PAWN
+                           : m.is_capture()         ? type_of(board.piece_on(to))
+                                                    : PieceType(-1);
+    int balance = (victim == PieceType(-1) ? 0 : SEE_VALUE[victim]) - threshold;
+    if (balance < 0)
+        return false;  // even if nobody takes back, it's not enough
+    balance = SEE_VALUE[type_of(board.piece_on(from))] - balance;
+    if (balance <= 0)
+        return true;   // even if our piece is taken for nothing, it's enough
+
+    Bitboard occupied = board.occupied() ^ (Bitboard(1) << from) ^ (Bitboard(1) << to);
+    if (m.flag() == EP_CAPTURE)
+        occupied ^= Bitboard(1) << (to ^ 8);  // the pawn taken en passant is beside, not on the square
+    Color side = color_of(board.piece_on(from));
+    bool weWin = true;  // who comes out ahead if the side to move now stops
+    while (true) {
+        side = opposite(side);
+        // Recomputed each round: a piece that captured may have uncovered a
+        // bishop, rook or queen behind it.
+        const Bitboard attackers = board.attackers_to(to, occupied) & occupied;
+        const Bitboard ours = attackers & board.pieces(side);
+        if (!ours)
+            break;
+        weWin = !weWin;
+        PieceType cheapest = PAWN;
+        while (!(ours & board.pieces(side, cheapest)))
+            cheapest = PieceType(cheapest + 1);
+        if (cheapest == KING)  // the king may only take if nothing can take it back
+            return (attackers & board.pieces(opposite(side))) ? !weWin : weWin;
+        balance = SEE_VALUE[cheapest] - balance;
+        if (balance < (weWin ? 1 : 0))
+            break;
+        occupied ^= Bitboard(1) << lsb(ours & board.pieces(side, cheapest));
+    }
+    return weWin;
 }
 
 std::vector<Move> line_from_tt(Board board, const TranspositionTable& tt, int maxLength) {

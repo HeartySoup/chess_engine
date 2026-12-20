@@ -24,7 +24,9 @@ static int failures = 0;
 
 // The search with every technique on, and with only the ones that never change the answer.
 static const SearchOptions ALL_ON;
-static const SearchOptions EXACT = { .history = true, .pvs = true, .aspiration = true, .nullMove = false, .lmr = false };
+static const SearchOptions EVERYTHING = [] { SearchOptions o; o.futility = true; return o; }();  // the ones off by default too
+static const SearchOptions EXACT = { .history = true, .pvs = true, .aspiration = true, .nullMove = false, .lmr = false,
+                                     .reverseFutility = false, .futility = false, .lateMovePruning = false, .see = false, .iir = false };
 
 // ---- Plain minimax: the engine's rules, but no pruning, no ordering, no table ----
 static long long refNodes = 0;
@@ -323,17 +325,23 @@ int main(int argc, char* argv[]) {
     // ---- 7. The new techniques ----
     // Each one does something, and only when it's switched on.
     { TranspositionTable t; Board b; b.set_fen(PERFT_SUITE[6].fen); SearchLimits l; l.depth = 9;
-      const Result r = run(b, l, ALL_ON, t);
+      const Result r = run(b, l, EVERYTHING, t);
       const SearchStats& s = r.last.stats;
-      std::printf("all on, depth 9: %llu positions; null-move cutoffs %llu, reduced %llu (re-searched %llu), aspiration fails %llu, "
+      std::printf("everything on, depth 9: %llu positions; null-move cutoffs %llu, reduced %llu (re-searched %llu), aspiration fails %llu, "
                   "first-move cutoffs %.0f%%\n", (unsigned long long)r.last.nodes, (unsigned long long)s.nullMoveCutoffs,
                   (unsigned long long)s.reducedMoves, (unsigned long long)s.reSearches, (unsigned long long)s.aspirationFails,
                   100.0 * double(s.firstMoveCutoffs) / double(std::max<std::uint64_t>(1, s.cutoffs)));
       CHECK(s.nullMoveCutoffs > 0); CHECK(s.reducedMoves > 0); CHECK(s.reSearches > 0); CHECK(s.reSearches < s.reducedMoves);
+      std::printf("   reverse futility %llu, futility %llu, late move pruning %llu, SEE %llu, IIR %llu\n",
+                  (unsigned long long)s.reverseFutilityCutoffs, (unsigned long long)s.futilityPruned, (unsigned long long)s.lateMovesPruned,
+                  (unsigned long long)s.seePruned, (unsigned long long)s.iirReductions);
+      CHECK(s.reverseFutilityCutoffs > 0); CHECK(s.futilityPruned > 0); CHECK(s.lateMovesPruned > 0); CHECK(s.seePruned > 0); CHECK(s.iirReductions > 0);
       CHECK(s.firstMoveCutoffs * 10 > s.cutoffs * 8);   // over 80% of cutoffs from the first move tried
       t.clear();
       const Result off = run(b, l, EXACT, t);
       CHECK(off.last.stats.nullMoveCutoffs == 0); CHECK(off.last.stats.reducedMoves == 0);
+      CHECK(off.last.stats.reverseFutilityCutoffs + off.last.stats.futilityPruned + off.last.stats.lateMovesPruned
+            + off.last.stats.seePruned + off.last.stats.iirReductions == 0);
       std::printf("exact search, depth 9: %llu positions\n", (unsigned long long)off.last.nodes);
       CHECK(r.last.nodes * 3 < off.last.nodes); }
     // History and PVS change the work done but never the answer: without the table (which can
@@ -341,7 +349,7 @@ int main(int argc, char* argv[]) {
     // history, and with PVS must all find exactly the same score. (Whether history *saves* work
     // in one position is a matter of luck: what it's worth shows in matches, not here.)
     { Board b; b.set_fen(PERFT_SUITE[1].fen); SearchLimits l; l.depth = 5;
-      SearchOptions none{ false, false, false, false, false };
+      SearchOptions none{ false, false, false, false, false, false, false, false, false, false };
       const Result base = run(b, l, none);
       SearchOptions h = none; h.history = true; const Result withHistory = run(b, l, h);
       SearchOptions p = none; p.pvs = true; const Result withPvs = run(b, l, p);
@@ -350,6 +358,24 @@ int main(int argc, char* argv[]) {
                   (unsigned long long)withPvs.last.nodes);
       CHECK(withHistory.last.score == base.last.score); CHECK(withHistory.last.nodes != base.last.nodes);
       CHECK(withPvs.last.score == base.last.score); CHECK(withPvs.last.nodes != base.last.nodes); }
+
+    // ---- 7b. Static exchange evaluation ----
+    { const auto see = [](const char* fen, const char* move, int threshold) {
+          Board b; b.set_fen(fen); MoveList moves; generate_legal_moves(b, moves);
+          for (Move m : moves) if (m.to_uci() == move) return see_at_least(b, m, threshold);
+          std::printf("FAIL no move %s in %s\n", move, fen); ++failures; return false; };
+      const char* pawnTakesKnight = "4k3/8/4p3/3n4/4P3/8/8/4K3 w - - 0 1";   // exd5 exd5: 300 - 100
+      CHECK(see(pawnTakesKnight, "e4d5", 200)); CHECK(!see(pawnTakesKnight, "e4d5", 201));
+      const char* queenTakesPawn = "4k3/8/2p5/3p4/8/8/8/3QK3 w - - 0 1";    // Qxd5 cxd5: 100 - 900
+      CHECK(!see(queenTakesPawn, "d1d5", 0)); CHECK(see(queenTakesPawn, "d1d5", -800)); CHECK(!see(queenTakesPawn, "d1d5", -799));
+      const char* rooksInARow = "3rk3/8/8/3p4/8/8/3R4/3RK3 w - - 0 1";      // the rook behind joins in
+      CHECK(see(rooksInARow, "d2d5", 100)); CHECK(!see(rooksInARow, "d2d5", 101));
+      const char* enPassant = "4k3/8/8/3pP3/8/8/8/4K3 w - d6 0 1";
+      CHECK(see(enPassant, "e5d6", 100)); CHECK(!see(enPassant, "e5d6", 101));
+      const char* kingDefends = "8/8/4k3/3p4/8/8/8/3RK3 w - - 0 1";        // Rxd5 Kxd5
+      CHECK(!see(kingDefends, "d1d5", 0)); CHECK(see(kingDefends, "d1d5", -400));
+      const char* kingCantTake = "8/8/4k3/3p4/8/8/3Q4/3RK3 w - - 0 1";      // the king can't take back: the queen guards
+      CHECK(see(kingCantTake, "d2d5", 100)); CHECK(see("4k3/8/8/8/8/8/8/R3K3 w Q - 0 1", "e1c1", 0)); }
 
     // ---- 8. Limits ----
     { TranspositionTable t; Board b; SearchLimits l; l.moveTime = 500; const auto t0 = std::chrono::steady_clock::now();
