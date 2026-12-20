@@ -43,6 +43,7 @@ struct ReviewedPosition {
     std::string move;                    // ... and as text: "12... Qh4"
     bool whiteMoved = false;             // it was White's move
     std::optional<PositionScore> score;  // nothing until the engine has looked at it
+    bool lookedCloser = false;           // take_doubtful has given it out
 };
 
 // The main line of a game, with the score of every position in it as far as
@@ -61,7 +62,13 @@ public:
 
     // What to think of move i. FINE if it's the engine's own choice, or as long
     // as one of its two scores is missing.
-    Judgment judgment(int i) const;
+    Judgment judgment(int i) const { return judge(points_lost(i)); }
+    // The positions that deserve a longer look, because a move there seems to
+    // lose something: the one before the move and the one after it. Each is
+    // given out only once. Ask again after every new score: it can raise
+    // doubts about the next move too.
+    std::vector<int> take_doubtful();
+
     // How often this side got this judgment.
     int count(bool white, Judgment judgment) const;
 
@@ -70,6 +77,10 @@ public:
     void keep_common(const Game& game);
 
 private:
+    // By how many points the player can expect less after move i. 0 if it's the
+    // engine's own choice, or as long as one of the two scores is missing.
+    double points_lost(int i) const;
+
     std::vector<ReviewedPosition> positions;
 };
 

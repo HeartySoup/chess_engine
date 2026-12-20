@@ -55,7 +55,10 @@ class Engine : public QObject {
     Q_OBJECT
 
 public:
-    explicit Engine(const QString& programPath, QObject* parent = nullptr);
+    // hashMb: how much memory it gets to remember positions, in MB. The
+    // engine's own default is meant for quick games; an analysis can run for
+    // minutes.
+    explicit Engine(const QString& programPath, QObject* parent = nullptr, int hashMb = 128);
     ~Engine() override;  // ends the program too
 
     // Think about this position from now on, instead of any earlier one.
@@ -84,6 +87,7 @@ private:
     void program_ended(const QString& reason);
 
     QString path;
+    int hash;
     QProcess process;
 
     bool ready = false;      // it has answered "readyok"

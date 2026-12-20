@@ -6,11 +6,8 @@
 
 #include "notation.h"
 
-// Memory for the engine's table of positions, in MB. The engine's own default
-// (16) is meant for quick games; an analysis can run for minutes.
-static constexpr int HASH_MB = 128;
-
-Engine::Engine(const QString& programPath, QObject* parent) : QObject(parent), path(programPath), process(this) {
+Engine::Engine(const QString& programPath, QObject* parent, int hashMb)
+    : QObject(parent), path(programPath), hash(hashMb), process(this) {
     process.setStandardErrorFile(QProcess::nullDevice());  // we only read its normal output
 
     connect(&process, &QProcess::started, this, [this] { send("uci"); });
@@ -101,7 +98,7 @@ void Engine::handle_line(const QString& text) {
     if (words.isEmpty()) return;
 
     if (words[0] == "uciok") {
-        send(QString("setoption name Hash value %1").arg(HASH_MB));
+        send(QString("setoption name Hash value %1").arg(hash));
         send("isready");
     } else if (words[0] == "readyok") {
         ready = true;

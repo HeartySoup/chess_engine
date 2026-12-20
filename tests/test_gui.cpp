@@ -488,7 +488,7 @@ int main(int argc, char* argv[]) {
         QCoreApplication::sendEvent(graph, &event);
     };
     const auto review_done = [&] { return wait_until([&] { return !reviewer->running(); }, 120000); };
-    reviewer->set_time(60);
+    reviewer->set_times(60, 60);
     ui.button("Starting position")->click();
     CHECK(!reviewButton()->isEnabled()); CHECK(!graph->isVisible());
     const char* shortGame = "1. e4 e5 2. Qh5 Ke7 3. Qxe5#";
@@ -496,9 +496,17 @@ int main(int argc, char* argv[]) {
     ui.click_move(2);
     CHECK(ui.wait_for_depth(6));
     const int depthBefore = ui.best().depth; ui.answers = 0;
+    std::vector<int> looks;
+    const auto counting = QObject::connect(reviewer, &Reviewer::position_done, [&](int position, const Analysis&) { looks.push_back(position); });
     reviewButton()->click();
-    CHECK(reviewer->running()); CHECK(graph->isVisible()); CHECK(reviewButton()->text() == "Stop the review (1 of 6)");  // the mate is known at once
+    CHECK(reviewer->running()); CHECK(graph->isVisible()); CHECK(reviewButton()->text() == "Stop the review (0 of 5)");  // the mate needs no engine
     CHECK(review_done()); CHECK(reviewButton()->text() == "Review game");
+    // Every position once, and the ones around the blunder a second time.
+    QObject::disconnect(counting);
+    const auto times = [&](int position) { return std::count(looks.begin(), looks.end(), position); };
+    for (int i = 0; i < 5; ++i) CHECK(times(i) == 1 || times(i) == 2);
+    CHECK(times(3) == 2 && times(4) == 2); CHECK(times(5) == 0);  // the mate needs no look
+    CHECK(reviewer->looking_closer() && reviewer->done() == reviewer->of() && int(looks.size()) == 5 + reviewer->of());
     run_for(50);
     CHECK(ui.best().depth >= depthBefore);                         // the engine on the board just went on
     CHECK(ui.move_text().find("Ke7??\n2... ") != std::string::npos);  // with something better
@@ -521,11 +529,11 @@ int main(int argc, char* argv[]) {
     // Changing things while it runs.
     const char* longer = "1. e4 e5 2. Nf3 Nc6 3. Bc4 Nd4 4. Nxe5 Qg5 5. Nxf7 Qxg2 6. Rf1 Qxe4+ 7. Be2 Nf3# 0-1";
     CHECK(ui.window.open_text(longer)); reviewButton()->click();
-    CHECK(wait_until([&] { return reviewButton()->text().contains("(4 of"); }));
+    CHECK(wait_until([&] { return reviewer->done() >= 4; }));
     ui.click_move(2); ui.drag("d2", "d4"); CHECK(reviewer->running());        // a variation: it goes on
     ui.action("Make this the main line")->trigger(); CHECK(!reviewer->running()); CHECK(!graph->isVisible());
     CHECK(ui.window.open_text(longer)); reviewButton()->click();
-    CHECK(wait_until([&] { return reviewButton()->text().contains("(3 of"); })); ui.picture("review_running");
+    CHECK(wait_until([&] { return reviewer->done() >= 3; })); ui.picture("review_running");
     reviewButton()->click(); CHECK(!reviewer->running()); CHECK(graph->isVisible()); CHECK(reviewButton()->text() == "Review game");
     const QString stopped = ui.moves->toPlainText(); run_for(200); CHECK(ui.moves->toPlainText() == stopped); CHECK(!stopped.contains('?'));
     reviewButton()->click(); CHECK(ui.window.open_text(shortGame)); CHECK(!reviewer->running()); run_for(200); CHECK(!graph->isVisible());
@@ -535,7 +543,7 @@ int main(int argc, char* argv[]) {
     { const std::string saved = read(); CHECK(saved.find("Qxg2") != std::string::npos); CHECK(saved.find(" $4 (") != std::string::npos || saved.find(" $2 (") != std::string::npos); }
     ui.action("To the end")->trigger(); ui.picture("review");
     // Without an engine there's no review, and the rest works.
-    reviewButton()->click(); wait_until([&] { return reviewButton()->text().contains("(3 of"); });
+    reviewButton()->click(); wait_until([&] { return reviewer->done() >= 3; });
     reviewer->findChild<QProcess*>()->kill();
     CHECK(wait_until([&] { return !reviewer->running(); })); CHECK(ui.status() == "No review. The engine stopped unexpectedly"); CHECK(!graph->isVisible());
     reviewButton()->click(); CHECK(review_done()); CHECK(graph->isVisible());  // a new engine

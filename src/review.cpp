@@ -38,14 +38,32 @@ int Review::index_of(int node) const {
     return it == positions.end() ? -1 : int(it - positions.begin());
 }
 
-Judgment Review::judgment(int i) const {
-    if (i < 1 || !positions[i - 1].score || !positions[i].score) return Judgment::FINE;
+double Review::points_lost(int i) const {
+    if (i < 1 || !positions[i - 1].score || !positions[i].score) return 0;
     // The engine would have played it too. If it looks worse now, that's only
     // because the engine sees one move further than before.
     const std::vector<Move>& best = positions[i - 1].score->best;
-    if (!best.empty() && best[0] == positions[i].played) return Judgment::FINE;
+    if (!best.empty() && best[0] == positions[i].played) return 0;
     const double before = positions[i - 1].score->points, after = positions[i].score->points;
-    return judge(positions[i].whiteMoved ? before - after : after - before);
+    return positions[i].whiteMoved ? before - after : after - before;
+}
+
+std::vector<int> Review::take_doubtful() {
+    // Less than an inaccuracy: a quick look is a little off now and then.
+    constexpr double DOUBT = 0.03;
+    std::vector<int> doubtful;
+    const auto take = [&](int i) {
+        ReviewedPosition& position = positions[i];
+        if (position.lookedCloser || position.score->best.empty()) return;  // the game is over there: no doubt
+        position.lookedCloser = true;
+        doubtful.push_back(i);
+    };
+    for (int i = 1; i < size(); ++i) {
+        if (points_lost(i) < DOUBT) continue;
+        take(i - 1);
+        take(i);
+    }
+    return doubtful;
 }
 
 int Review::count(bool white, Judgment wanted) const {

@@ -777,6 +777,7 @@ void MainWindow::position_reviewed(int index, const Analysis& analysis) {
         review.set_score(index, { expected_points(best), score_text(best).toStdString(), best.moves,
                                   line_to_san(position, { best.moves[0] }) });
     }
+    reviewer->look_closer(review.take_doubtful());
     show_review();
 }
 
@@ -805,14 +806,12 @@ void MainWindow::clear_review() {
 }
 
 void MainWindow::show_review() {
-    int known = 0;
     std::vector<ReviewGraph::Point> points(review.size());
     for (int i = 0; i < review.size(); ++i) {
         points[i].tip = verdict(review, i);
         points[i].judgment = review.judgment(i);
         if (!review.at(i).score) continue;
         points[i].points = review.at(i).score->points;
-        ++known;
     }
     reviewGraph->set_points(std::move(points));
 
@@ -830,7 +829,8 @@ void MainWindow::show_review() {
     reviewGraph->setVisible(there);
     countsLabel->setVisible(there);
     verdictLabel->setVisible(there);
-    reviewButton->setText(reviewer->running() ? QString("Stop the review (%1 of %2)").arg(known).arg(review.size()) : "Review game");
+    reviewButton->setText(reviewer->running() ? QString("Stop the review (%1%2 of %3)")
+                                .arg(reviewer->looking_closer() ? "closer look: " : "").arg(reviewer->done()).arg(reviewer->of()) : "Review game");
     reviewButton->setShortcut(QKeySequence("R"));  // a new text takes the key away
     show_verdict();
 }

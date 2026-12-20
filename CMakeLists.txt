@@ -11,9 +11,23 @@ else()
     add_compile_options(-Wall -Wextra)
 endif()
 
+# A Debug build checks for bugs at every step, which makes the engine about 8
+# times slower. For the programs that do a lot of thinking that's a waste, so
+# these are always built for speed, whatever you choose in Visual Studio. To
+# step through the engine in the debugger, set FAST_ENGINE to OFF.
+option(FAST_ENGINE "Build the engine for speed in Debug builds too" ON)
+if(MSVC)
+    # Take Debug's own settings out, and then give each target what it needs.
+    string(REGEX REPLACE "[/-](MDd|Od|Ob0|RTC1)" "" CMAKE_CXX_FLAGS_DEBUG "${CMAKE_CXX_FLAGS_DEBUG}")
+    add_compile_options("$<$<CONFIG:Debug>:$<IF:$<BOOL:$<TARGET_PROPERTY:FAST>>,/O2;/Ob2;/DNDEBUG,/Od;/Ob0;/RTC1>>")
+endif()
+function(make_fast)
+    set_target_properties(${ARGN} PROPERTIES FAST ON MSVC_RUNTIME_LIBRARY MultiThreadedDLL)
+endfunction()
+
 # The engine's code, compiled once into a library that the engine program,
 # the tests and the match tool all share.
-add_library(chess_core STATIC
+set(CORE_FILES
     src/board.cpp
     src/bitboard.cpp
     src/movegen.cpp
@@ -29,11 +43,31 @@ add_library(chess_core STATIC
     src/openings.cpp
     src/levels.cpp
 )
+add_library(chess_core STATIC ${CORE_FILES})
 target_include_directories(chess_core PUBLIC src)
 
+# The same code built for speed, for the fast programs: in a Debug build it has
+# to be compiled a second time, because fast and slow code can't be mixed in
+# one program. Otherwise it's just another name for the library above.
+if(MSVC AND FAST_ENGINE AND CMAKE_BUILD_TYPE STREQUAL "Debug")
+    set(BUILD_FAST_CORE ON)
+    add_library(fast_core STATIC ${CORE_FILES})
+    target_include_directories(fast_core PUBLIC src)
+    make_fast(fast_core)
+else()
+    add_library(fast_core ALIAS chess_core)
+endif()
+# A program on top of it.
+function(add_fast_program name)
+    add_executable(${name} ${ARGN})
+    target_link_libraries(${name} PRIVATE fast_core)
+    if(BUILD_FAST_CORE)
+        make_fast(${name})
+    endif()
+endfunction()
+
 # The engine: reads UCI and debug commands from the console.
-add_executable(engine src/main.cpp)
-target_link_libraries(engine PRIVATE chess_core)
+add_fast_program(engine src/main.cpp)
 
 # Tests. Run them after changing anything (each prints "all checks passed"),
 # one by one or all together with ctest.
@@ -58,23 +92,19 @@ target_link_libraries(test_play PRIVATE chess_core)
 add_test(NAME play COMMAND test_play)
 
 # Writes the opening book the match tool plays from (tools/openings.txt).
-add_executable(make_book tools/make_book.cpp)
-target_link_libraries(make_book PRIVATE chess_core)
+add_fast_program(make_book tools/make_book.cpp)
 
 # Tuning the evaluation: datagen plays the engine against itself and saves
 # positions with each game's result; tune fits the evaluation's numbers to
 # them and writes a new eval_values.h.
-add_executable(datagen tools/datagen.cpp)
-target_link_libraries(datagen PRIVATE chess_core)
-add_executable(tune tools/tune.cpp)
-target_link_libraries(tune PRIVATE chess_core)
+add_fast_program(datagen tools/datagen.cpp)
+add_fast_program(tune tools/tune.cpp)
 
 # Plays two engines against each other, to measure whether a change helps.
 # Windows only: it starts the engines as separate programs. It reads its
 # openings from openings.txt next to it, copied here from tools/.
 if(WIN32)
-    add_executable(match tools/match.cpp)
-    target_link_libraries(match PRIVATE chess_core)
+    add_fast_program(match tools/match.cpp)
     if(EXISTS ${CMAKE_SOURCE_DIR}/tools/openings.txt)
         configure_file(tools/openings.txt ${CMAKE_BINARY_DIR}/openings.txt COPYONLY)
     endif()

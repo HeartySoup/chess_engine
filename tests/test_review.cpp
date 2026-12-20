@@ -70,6 +70,20 @@ int main() {
     CHECK(review.count(true, Judgment::MISTAKE) == 1); CHECK(review.count(false, Judgment::MISTAKE) == 0);
     CHECK(review.count(false, Judgment::BLUNDER) == 1); CHECK(review.count(false, Judgment::INACCURACY) == 1);
 
+    // ---- Where to look closer: around the moves that lose something ----
+    {
+        Review rounds = review;
+        CHECK(rounds.take_doubtful() == (std::vector<int>{ 1, 2, 3, 4 }));  // moves 2, 3 and 4; move 1 was the best one
+        CHECK(rounds.take_doubtful().empty());                               // each only once
+        score(rounds, game, 0, 0.52, "d4");                                  // now move 1 wasn't the best any more
+        CHECK(rounds.take_doubtful() == std::vector<int>{ 0 });
+        Review lost(game);
+        for (int i = 0; i < 5; ++i) score(lost, game, i, 0.5, i == 4 ? "a3" : "");
+        score(lost, game, 5, 0);                                              // the game is over there
+        CHECK(lost.take_doubtful() == std::vector<int>{ 4 });
+        CHECK(Review(game).take_doubtful().empty());
+    }
+
     // ---- Into the game: symbols, and better lines of at most 6 moves ----
     const std::string plain = moves_of(game);
     auto marks = annotate(game, review);
