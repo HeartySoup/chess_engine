@@ -5,16 +5,24 @@
 //
 //   test_gui [folder]     with a folder, it also saves pictures of the window there
 
+#include <QAction>
 #include <QApplication>
+#include <QContextMenuEvent>
 #include <QElapsedTimer>
 #include <QEventLoop>
+#include <QFile>
 #include <QLabel>
 #include <QLineEdit>
+#include <QListWidget>
+#include <QMenu>
+#include <QMessageBox>
 #include <QMouseEvent>
 #include <QProcess>
 #include <QPushButton>
 #include <QSpinBox>
 #include <QStatusBar>
+#include <QTemporaryDir>
+#include <QTimer>
 
 #include <algorithm>
 #include <cstdio>
@@ -28,6 +36,7 @@
 #include "engine.h"
 #include "eval_bar.h"
 #include "main_window.h"
+#include "moves_widget.h"
 
 static int failures = 0;
 #define CHECK(x) \
@@ -48,6 +57,22 @@ static bool wait_until(Condition done, int timeoutMs = 20000) {
     }
     return true;
 }
+// Keeps menus and questions off your screen too, just before they would appear.
+struct Hider : QObject {
+    bool eventFilter(QObject* object, QEvent* event) override {
+        auto* widget = event->type() == QEvent::Polish ? qobject_cast<QWidget*>(object) : nullptr;
+        if (widget && widget->isWindow()) widget->setAttribute(Qt::WA_DontShowOnScreen);
+        return false;
+    }
+};
+// Presses this button in the question that the next line of the test makes the window ask.
+static int questions = 0;
+static void answer_next(QMessageBox::StandardButton button) {
+    QTimer::singleShot(0, [button] {
+        if (auto* box = qobject_cast<QMessageBox*>(QApplication::activeModalWidget())) { ++questions; box->button(button)->click(); }
+    });
+}
+
 static void run_for(int ms) { wait_until([] { return false; }, ms); }
 
 // The window, and hands to use it with.
@@ -56,6 +81,8 @@ struct Ui {
     Engine* engine = window.findChild<Engine*>();
     EvalBar* bar = window.findChild<EvalBar*>();
     BoardWidget* board = window.findChild<BoardWidget*>();
+    MovesWidget* moves = window.findChild<MovesWidget*>();
+    QListWidget* games = window.findChild<QListWidget*>();
     QLineEdit* fenBox = window.findChild<QLineEdit*>();
     bool flipped = false;
     QString folder;
@@ -117,6 +144,21 @@ struct Ui {
         std::printf("FAIL no button \"%s\"\n", text);
         std::exit(1);
     }
+    QAction* action(const char* text) {
+        for (QAction* a : window.findChildren<QAction*>())
+            if (a->text().remove('&') == text) return a;
+        std::printf("FAIL no action \"%s\"\n", text);
+        std::exit(1);
+    }
+    void back(int times = 1) { while (times-- > 0) action("Back")->trigger(); }
+    void forward(int times = 1) { while (times-- > 0) action("Forward")->trigger(); }
+    // The move list as plain text, one line per paragraph.
+    std::string move_text() const { return moves->toPlainText().replace(QChar::Nbsp, ' ').toStdString(); }
+    void click_move(int node, Qt::MouseButton button = Qt::LeftButton) {
+        const QPointF at = moves->move_rect(node).center();
+        QMouseEvent press(QEvent::MouseButtonPress, at, moves->viewport()->mapToGlobal(at), button, button, Qt::NoModifier);
+        QCoreApplication::sendEvent(moves->viewport(), &press);
+    }
     void load(const char* fen) { fenBox->setText(fen); button("Show")->click(); }
     std::string fen() const { return fenBox->text().toStdString(); }
     std::string status() const { return window.statusBar()->currentMessage().toStdString(); }
@@ -147,6 +189,8 @@ struct Ui {
 int main(int argc, char* argv[]) {
     init_attack_tables();
     QApplication app(argc, argv);
+    Hider hider;
+    app.installEventFilter(&hider);
     const QString engineProgram = QCoreApplication::applicationDirPath() + "/engine";
     auto owner = std::make_unique<Ui>(engineProgram);
     Ui& ui = *owner;
@@ -181,18 +225,16 @@ int main(int argc, char* argv[]) {
     ui.press(e4); ui.move(e4 + QPointF(1, 1)); ui.release(e4 + QPointF(1, 1)); ui.click("d5");
     CHECK_FEN("rnbqkbnr/ppp1pppp/8/3P4/8/8/PPPP1PPP/RNBQKBNR b KQkq - 0 2");
 
-    // ---- 3. Undo and redo ----
-    ui.button("Undo")->click(); CHECK_FEN(afterD5);
-    ui.button("Undo")->click();
-    ui.button("Undo")->click(); CHECK_FEN(START_FEN);
-    CHECK(!ui.button("Undo")->isEnabled());
-    ui.button("Redo")->click();
-    ui.button("Redo")->click(); CHECK_FEN(afterD5);
-    CHECK(ui.button("Redo")->isEnabled());
-    ui.click("b1"); ui.click("c3");  // another move: the old one is gone
-    CHECK(!ui.button("Redo")->isEnabled());
+    // ---- 3. Back and forward ----
+    ui.back(); CHECK_FEN(afterD5);
+    ui.back(2); CHECK_FEN(START_FEN);
+    CHECK(!ui.action("Back")->isEnabled());
+    ui.forward(2); CHECK_FEN(afterD5);
+    CHECK(ui.action("Forward")->isEnabled());
+    ui.click("b1"); ui.click("c3");  // another move: a variation
+    CHECK(!ui.action("Forward")->isEnabled());
     ui.button("Starting position")->click(); CHECK_FEN(START_FEN);
-    CHECK(!ui.button("Undo")->isEnabled());
+    CHECK(!ui.action("Back")->isEnabled());
 
     // ---- 4. Selecting another piece instead ----
     ui.click("b1"); ui.click("g1"); ui.click("f3");
@@ -308,7 +350,7 @@ int main(int argc, char* argv[]) {
     CHECK(ui.status() == "Checkmate, White wins"); CHECK(ui.bar->text() == "1-0");
     run_for(100); int before = ui.answers; run_for(300);
     CHECK(ui.answers == before); CHECK(ui.bar->text() == "1-0");
-    ui.button("Undo")->click(); CHECK(ui.wait_for_depth(3));
+    ui.back(); CHECK(ui.wait_for_depth(3));
     ui.button("Starting position")->click(); CHECK(ui.wait_for_depth(5));
     ui.button("Engine")->click();
     before = ui.answers; ui.drag("e2", "e4"); run_for(300); ui.picture("engine_off");
@@ -328,6 +370,91 @@ int main(int argc, char* argv[]) {
         broken.button("Engine")->click();
         CHECK(wait_until([&] { return !broken.button("Engine")->isChecked(); }));
     }
+
+    // ---- 13. The move list ----
+    ui.window.resize(1100, 860);
+    ui.button("Starting position")->click(); CHECK(ui.move_text() == "");
+    ui.drag("e2", "e4"); ui.drag("e7", "e5"); ui.drag("g1", "f3"); ui.drag("b8", "c6");  // moves 1 to 4
+    CHECK(ui.move_text() == "1. e4 e5 2. Nf3 Nc6");
+    ui.back(2); ui.drag("f2", "f4"); ui.drag("e5", "f4");                                // 5 and 6
+    CHECK(ui.move_text() == "1. e4 e5 2. Nf3\n2. f4 exf4\n2... Nc6");
+    ui.back(2); ui.forward(); CHECK(ui.fen().starts_with("rnbqkbnr/pppp1ppp/8/4p3/4PP2"));  // back into the same variation
+    ui.back(2); ui.drag("c7", "c5"); ui.back(); ui.drag("e7", "e5"); ui.drag("g1", "f3");   // 7; and two that are there already
+    CHECK(ui.move_text() == "1. e4 e5\n1... c5\n2. Nf3\n2. f4 exf4\n2... Nc6");
+    ui.click_move(7); CHECK_FEN("rnbqkbnr/pp1ppppp/8/2p5/4P3/8/PPPP1PPP/RNBQKBNR w KQkq c6 0 2");
+    ui.click_move(6); CHECK(!ui.action("Forward")->isEnabled()); ui.picture("moves");
+    ui.click_move(4); CHECK_FEN("r1bqkbnr/pppp1ppp/2n5/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R w KQkq - 2 3");
+    CHECK(!ui.action("Make this the main line")->isEnabled());
+    CHECK(ui.wait_for_depth(4)); CHECK(ui.shows("3. "));
+    // Clicks beside the text do nothing.
+    { QMouseEvent press(QEvent::MouseButtonPress, QPointF(5, ui.moves->viewport()->height() - 5), QPointF(), Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+      const std::string fenBefore = ui.fen(); QCoreApplication::sendEvent(ui.moves->viewport(), &press); CHECK(ui.fen() == fenBefore); }
+    ui.action("To the start")->trigger(); CHECK_FEN(START_FEN);
+    ui.action("To the end")->trigger(); CHECK(ui.fen().starts_with("r1bqkbnr/pppp1ppp/2n5"));
+    // The right mouse button goes to the move and opens the menu there.
+    { const QPoint at = ui.moves->move_rect(5).center(); QContextMenuEvent event(QContextMenuEvent::Mouse, at, ui.moves->viewport()->mapToGlobal(at));
+      QCoreApplication::sendEvent(ui.moves->viewport(), &event);
+      int menus = 0;
+      for (QMenu* menu : ui.window.findChildren<QMenu*>()) if (menu->isVisible()) { ++menus; CHECK(menu->title() == "&Moves"); menu->close(); }
+      CHECK(menus == 1); }
+    CHECK(ui.fen().starts_with("rnbqkbnr/pppp1ppp/8/4p3/4PP2"));
+    ui.action("Make this the main line")->trigger();
+    CHECK(ui.move_text() == "1. e4 e5\n1... c5\n2. f4\n2. Nf3 Nc6\n2... exf4");
+    ui.click_move(2); ui.action("Delete from here on")->trigger();
+    CHECK(ui.move_text() == "1. e4 c5"); CHECK_FEN("rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq e3 0 1");
+    ui.button("Show")->click(); CHECK(ui.move_text() == "1. e4 c5");  // the same position: keeps the game
+
+    // ---- 14. Files ----
+    QTemporaryDir folder;
+    const QString path = folder.filePath("games.pgn");
+    const auto write = [&](const QByteArray& bytes) { QFile f(path); CHECK(f.open(QIODevice::WriteOnly)); f.write(bytes); };
+    const auto read = [&] { QFile f(path); CHECK(f.open(QIODevice::ReadOnly)); return f.readAll().toStdString(); };
+    const std::string one = "[White \"M\xC3\xBCller\"]\n[Black \"B\"]\n[Result \"1-0\"]\n\n1.e4   {kept  as it is} e5 1-0\n";
+    const std::string three = "[Event \"Broken\"]\n\n1. d4 d5 2. Kd3 e6 *\n";
+    write(QByteArray::fromStdString("\xEF\xBB\xBF" + one + "\n[White \"C\"]\n[Black \"D\"]\n[Date \"1999.01.02\"]\n\n1. c4 {[%clk 0:01] Nice (e.g. 1... e5) } c5 2. g3! (2. b3 b6 (2... e5 $14)) 2... g6 1/2-1/2\n\n" + three).replace("\n", "\r\n"));
+    CHECK(ui.window.open_file(path));
+    CHECK(ui.games->isVisible() && ui.games->count() == 3); CHECK_FEN(START_FEN); CHECK(!ui.window.isWindowModified());
+    CHECK(ui.games->item(0)->text() == u"1. M\u00FCller \u2013 B, 1-0"); CHECK(ui.window.windowTitle() == "games.pgn[*] - Chess analysis");
+    ui.games->setCurrentRow(1);
+    CHECK(ui.shows("(1999)")); ui.action("To the end")->trigger(); ui.picture("file");
+    CHECK(ui.moves->toPlainText().replace(QChar::Nbsp, ' ') == u"1. c4 Nice (e.g. 1... e5) 1... c5 2. g3!\n2. b3 b6 (2... e5 \u2A72)\n2... g6");
+    ui.drag("f1", "g2"); CHECK(ui.window.isWindowModified());
+    ui.games->setCurrentRow(0); ui.games->setCurrentRow(1);
+    CHECK(ui.move_text().ends_with("2... g6 3. Bg2")); CHECK(ui.window.isWindowModified());  // the change is still there
+    // Questions about unsaved changes.
+    answer_next(QMessageBox::Cancel); ui.button("Starting position")->click(); CHECK(questions == 1); CHECK(ui.move_text().ends_with("3. Bg2"));
+    answer_next(QMessageBox::Cancel); CHECK(!ui.window.close()); CHECK(questions == 2); CHECK(ui.window.isVisible());
+    answer_next(QMessageBox::Save); ui.button("Starting position")->click(); CHECK(questions == 3);
+    CHECK(ui.move_text() == ""); CHECK(!ui.games->isVisible()); CHECK(ui.window.windowTitle() == "Chess analysis");
+    { const std::string saved = read();   // only the game that was changed is written anew
+      CHECK(saved.starts_with(one + "\n[Event \"?\"]")); CHECK(saved.ends_with("\n" + three));
+      CHECK(saved.find("1. c4 {[%clk 0:01] Nice (e.g. 1... e5)} 1... c5 2. g3 $1 (2. b3 b6 (2... e5\n$14)) 2... g6 3. Bg2 1/2-1/2\n") != std::string::npos); }
+    CHECK(ui.window.open_file(path)); CHECK(ui.games->count() == 3);
+    ui.games->setCurrentRow(2); CHECK(ui.status().starts_with("Not everything could be read: move 2: 'Kd3'")); CHECK(ui.move_text() == "1. d4 d5");
+    ui.drag("e2", "e3"); CHECK(ui.window.isWindowModified());
+    answer_next(QMessageBox::Discard); ui.button("Starting position")->click(); CHECK(questions == 4); CHECK(ui.move_text() == "");
+    CHECK(read().ends_with(three));
+    // Files that aren't what they should be leave everything alone.
+    ui.drag("e2", "e4");
+    write("Dear diary, today nothing happened."); CHECK(!ui.window.open_file(path)); CHECK(ui.status() == "There are no games in this file");
+    write(""); CHECK(!ui.window.open_file(path)); CHECK(!ui.window.open_file(folder.filePath("missing.pgn"))); CHECK(ui.move_text() == "1. e4");
+    write("[White \"Andr\xE9\"]\n\n1. e4 *\n"); CHECK(ui.window.open_file(path)); CHECK(ui.shows("Andr\xC3\xA9"));  // Latin-1
+    CHECK(!ui.games->isVisible());
+    CHECK(ui.window.open_text("1. e4 c5")); CHECK(ui.move_text() == "1. e4 c5");
+    ui.drag("d2", "d4"); CHECK(!ui.window.isWindowModified());  // no file: nothing to ask about
+    CHECK(ui.window.save_file(path)); CHECK(read().ends_with("\n\n1. e4 (1. d4) 1... c5 *\n"));
+    // A big file, and a long game with its list scrolled to the move.
+    { std::string big; for (int i = 0; i < 5000; ++i) big += "[White \"W" + std::to_string(i) + "\"]\n[Black \"B\"]\n\n1. e4 e5 2. Nf3 Nc6 3. Bb5 a6 *\n\n";
+      QElapsedTimer timer; timer.start(); CHECK(ui.window.open_text(QString::fromStdString(big))); CHECK(ui.games->count() == 5000);
+      std::printf("5000 games opened in %lld ms\n", (long long)timer.elapsed()); }
+    { std::string text; for (int i = 0; i < 120; ++i) text += " Nf3 Nf6 Ng1 (Nd4 e5 (d5)) Ng8";
+      CHECK(ui.window.open_text(QString::fromStdString(text))); ui.action("To the end")->trigger();
+      QCoreApplication::processEvents();
+      int last = 0; for (int n = 1; n < 2000; ++n) if (!ui.moves->move_rect(n).isEmpty()) last = n;
+      QElapsedTimer timer; timer.start(); ui.back(480); const long long ms = timer.elapsed(); CHECK_FEN(START_FEN);
+      std::printf("480 steps back in %lld ms\n", ms); CHECK(ms < 5000);
+      ui.action("To the end")->trigger(); ui.picture("long");
+      CHECK(ui.moves->viewport()->rect().contains(ui.moves->move_rect(last - 3 > 0 ? last : 1).center()) || last == 0); }
 
     // Closing the window in the middle of a search: the engine goes along at
     // once, not after the 2 seconds it's allowed.

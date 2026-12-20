@@ -2,16 +2,22 @@
 
 #include <QMainWindow>
 
+#include <string>
 #include <vector>
 
 #include "board.h"
+#include "game.h"
 #include "move.h"
 
 class BoardWidget;
+class MovesWidget;
 class Engine;
 class EvalBar;
+class QAction;
 class QLabel;
 class QLineEdit;
+class QListWidget;
+class QMenu;
 class QPushButton;
 class QSpinBox;
 struct Analysis;
@@ -20,9 +26,12 @@ struct Analysis;
 // The program's window: the board with the evaluation bar next to it, and
 // under it what the engine thinks, buttons to step through the moves, and a
 // box with the position as FEN, which you can edit to show another position.
+// On the right are the moves of the game, and if a file with several games is
+// open, a list of those.
 //
-// The window owns the position (`board`). The widgets only show it. Every
-// change goes through show_position, so they can't get out of step.
+// The window owns the game (`game`) and knows which move you are looking at
+// (`current`). The widgets only show them. Every change goes through go_to,
+// so they can't get out of step.
 // ---------------------------------------------------------------------------
 class MainWindow : public QMainWindow {
     Q_OBJECT
@@ -31,17 +40,57 @@ public:
     // engineProgram: the engine to run, any program that speaks UCI.
     explicit MainWindow(const QString& engineProgram);
 
+    // Opens a PGN file, or the games in this text. If there aren't any, they
+    // return false and everything stays as it was.
+    bool open_file(const QString& path);
+    bool open_text(const QString& text, const QString& path = QString());
+    // Writes all games that are open to this file.
+    bool save_file(const QString& path);
+
+protected:
+    // The user wants to close the window. This can still refuse.
+    void closeEvent(QCloseEvent* event) override;
+
 private:
+    void make_actions();
+
+    // --- The game on the board ---
     // Switches to the position typed in the FEN box, if it is a valid one.
     void load_fen();
     void load_start_position();
-    // Plays a move the user made on the board.
+    // Starts an empty game from this position.
+    void new_game(const Board& start);
+    // Plays a move the user made on the board: goes to it if the game has it
+    // already, or else adds it, as a variation if there are other moves.
     void play(Move move);
-    // Takes back the last move, and plays it again.
-    void undo();
-    void redo();
-    // Makes everything in the window match `board`.
-    void show_position();
+    // Steps along the line you are looking at.
+    void back();
+    void forward();
+    void delete_move();
+    void make_main_line();
+    // Shows the position after this move. Everything in the window matches it
+    // from then on.
+    void go_to(int node);
+    // Some moves were added, deleted, or put in another order.
+    void game_changed();
+    // Shows `game` from its beginning, after it was replaced by another.
+    void show_game();
+
+    // --- Files ---
+    void open();
+    bool save();
+    bool save_as();
+    void paste_game();
+    // Asks whether to save, if a file has changes that would be lost. False if
+    // the user would rather stay.
+    bool may_leave();
+    void choose_game(int index);
+    // Reads this game of the file and shows it.
+    void load_game(int index);
+    // Writes the changes to the game on the board into `games`.
+    void store_game();
+    void show_games();  // fills the list of games
+    void show_file_name();
 
     // Tells the engine what to do now: think about `board`, or rest because
     // it's switched off or the game is over.
@@ -55,8 +104,19 @@ private:
     // The engine isn't there. Everything else keeps working.
     void engine_failed(const QString& reason);
 
-    Board board;  // starts in the standard starting position, and remembers the moves played
-    std::vector<Move> undone;  // moves taken back, newest last: redo plays them again
+    Game game;
+    int current = Game::ROOT;                // the move you are looking at: a node of the game
+    std::vector<int> line = { Game::ROOT };  // the line it is in, from the first move to the last
+    Board board;                             // the position after it, which remembers the moves played
+
+    // The file that's open: all its games as text. Only the one on the board
+    // is ever read in full. Without a file there is just one, the board's.
+    QString filePath;
+    std::vector<std::string> games = { "" };
+    int gameIndex = 0;
+    bool gameEdited = false;   // the game on the board isn't in `games` yet
+    bool gameDamaged = false;  // a part of it couldn't be read, so writing it would lose that part
+    bool losesText = false;    // ... and that has happened: don't write over the file without asking
 
     // Qt deletes these together with the window: they are its children.
     Engine* engine;
@@ -69,7 +129,13 @@ private:
     static constexpr int MAX_LINES = 5;
     QLabel* scoreLabels[MAX_LINES];
     QLabel* moveLabels[MAX_LINES];
-    QPushButton* undoButton;
-    QPushButton* redoButton;
     QLineEdit* fenBox;
+    QLabel* titleLabel;         // who played, and the result
+    QListWidget* gameList;      // only there if the file has several games
+    MovesWidget* movesWidget;
+
+    // Things you can do. An action has a name, its keys, and whether it's
+    // possible now; menus and buttons both show the same ones.
+    QAction *backAction, *forwardAction, *startAction, *endAction, *mainLineAction, *deleteAction;
+    QMenu* movesMenu;
 };
