@@ -65,3 +65,38 @@ if(WIN32)
         configure_file(tools/openings.txt ${CMAKE_BINARY_DIR}/openings.txt COPYONLY)
     endif()
 endif()
+
+# The app: a window on top of chess_core, made with Qt (https://www.qt.io).
+# Without Qt, everything else still builds and this part is skipped.
+option(BUILD_GUI "Build the app, if Qt is installed" ON)
+if(BUILD_GUI)
+    # Also look where Qt is normally installed on Windows. To use one that is
+    # somewhere else, set CMAKE_PREFIX_PATH to its folder.
+    if(MSVC)
+        file(GLOB QT_FOLDERS "C:/Qt/6.*/msvc*_64")
+        list(APPEND CMAKE_PREFIX_PATH ${QT_FOLDERS})
+    endif()
+    find_package(Qt6 QUIET COMPONENTS Widgets)
+    if(Qt6_FOUND)
+        add_executable(chess_gui
+            gui/main.cpp
+            gui/main_window.cpp gui/main_window.h
+            gui/board_widget.cpp gui/board_widget.h
+        )
+        target_link_libraries(chess_gui PRIVATE chess_core Qt6::Widgets)
+        # AUTOMOC: Qt's "moc" program writes the extra code behind Q_OBJECT.
+        # WIN32_EXECUTABLE: a window program, so no console opens with it.
+        set_target_properties(chess_gui PROPERTIES AUTOMOC ON WIN32_EXECUTABLE ON)
+        # No short names for Qt's keywords (slots, emit, ...): the engine uses
+        # some of those words itself.
+        target_compile_definitions(chess_gui PRIVATE QT_NO_KEYWORDS)
+        # The app needs Qt's DLLs next to it; Qt's own tool copies them there.
+        if(WIN32)
+            add_custom_command(TARGET chess_gui POST_BUILD
+                COMMAND Qt6::windeployqt --verbose 0 --no-translations --no-compiler-runtime
+                        --no-opengl-sw --no-system-d3d-compiler --no-system-dxc-compiler $<TARGET_FILE:chess_gui>)
+        endif()
+    else()
+        message(STATUS "Qt not found: skipping the app (chess_gui)")
+    endif()
+endif()
