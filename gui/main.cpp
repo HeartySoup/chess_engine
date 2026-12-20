@@ -8,7 +8,9 @@ int main(int argc, char* argv[]) {
     init_attack_tables();  // must run before anything uses the attack tables
 
     QApplication app(argc, argv);
-    MainWindow window;
+    // The engine is a separate program, in the same folder as this one. (Qt
+    // adds the ".exe" on Windows by itself.)
+    MainWindow window(QCoreApplication::applicationDirPath() + "/engine");
     window.show();
 
     // The event loop: waits for something to happen (a click, a key, a

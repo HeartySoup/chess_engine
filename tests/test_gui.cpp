@@ -1,23 +1,31 @@
 // Tests for the app (gui/): clicks and drags pieces in the real window and
 // checks the position that comes out. The window is never shown, and your own
 // mouse isn't touched: the test hands the mouse events to the board itself.
+// It runs the real engine too, so engine.exe must be next to this program.
 //
 //   test_gui [folder]     with a folder, it also saves pictures of the window there
 
 #include <QApplication>
+#include <QElapsedTimer>
+#include <QEventLoop>
+#include <QLabel>
 #include <QLineEdit>
 #include <QMouseEvent>
+#include <QProcess>
 #include <QPushButton>
 #include <QStatusBar>
 
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
+#include <memory>
 #include <string>
 #include <utility>
 
 #include "bitboard.h"
 #include "board_widget.h"
+#include "engine.h"
+#include "eval_bar.h"
 #include "main_window.h"
 
 static int failures = 0;
@@ -27,15 +35,42 @@ static int failures = 0;
     do { if (ui.fen() != (expected)) { \
         std::printf("FAIL line %d: the position is %s\n", __LINE__, ui.fen().c_str()); ++failures; } } while (0)
 
+// Lets the window and the engine work until done() is true. False if that
+// takes longer than timeoutMs.
+template <typename Condition>
+static bool wait_until(Condition done, int timeoutMs = 20000) {
+    QElapsedTimer timer;
+    timer.start();
+    while (!done()) {
+        if (timer.elapsed() > timeoutMs) return false;
+        QCoreApplication::processEvents(QEventLoop::AllEvents, 10);
+    }
+    return true;
+}
+static void run_for(int ms) { wait_until([] { return false; }, ms); }
+
 // The window, and hands to use it with.
 struct Ui {
     MainWindow window;
+    Engine* engine = window.findChild<Engine*>();
+    EvalBar* bar = window.findChild<EvalBar*>();
     BoardWidget* board = window.findChild<BoardWidget*>();
     QLineEdit* fenBox = window.findChild<QLineEdit*>();
     bool flipped = false;
     QString folder;
 
-    Ui() {
+    int answers = 0;         // how many times the engine reported something
+    bool staleAnswer = false;  // one was about another position than the one shown
+    Analysis last;
+
+    explicit Ui(const QString& engineProgram) : window(engineProgram) {
+        QObject::connect(engine, &Engine::analysis_ready, &window, [this](const Analysis& a) {
+            ++answers;
+            last = a;
+            // In the test below the side to move always has a mate in 1.
+            if (a.mate && std::abs(a.score) == 1 && (a.score > 0) != (fen().find(" w ") != std::string::npos))
+                staleAnswer = true;
+        });
         window.setAttribute(Qt::WA_DontShowOnScreen);  // everything but the last step of showing it
         window.show();
     }
@@ -76,6 +111,17 @@ struct Ui {
     void load(const char* fen) { fenBox->setText(fen); button("Show")->click(); }
     std::string fen() const { return fenBox->text().toStdString(); }
     std::string status() const { return window.statusBar()->currentMessage().toStdString(); }
+    // Is this text somewhere in the window's labels?
+    bool shows(const char* text) const {
+        for (const QLabel* label : window.findChildren<QLabel*>())
+            if (label->text().contains(text)) return true;
+        return false;
+    }
+    // Waits for an answer about the position as it is now.
+    bool wait_for_depth(int depth) {
+        last = {};
+        return wait_until([&] { return last.depth >= depth; });
+    }
     void picture(const char* name) {
         if (!folder.isEmpty()) window.grab().save(folder + "/" + name + ".png");
     }
@@ -84,7 +130,9 @@ struct Ui {
 int main(int argc, char* argv[]) {
     init_attack_tables();
     QApplication app(argc, argv);
-    Ui ui;
+    const QString engineProgram = QCoreApplication::applicationDirPath() + "/engine";
+    auto owner = std::make_unique<Ui>(engineProgram);
+    Ui& ui = *owner;
     if (argc > 1) ui.folder = argv[1];
 
     // ---- 1. Two ways to move ----
@@ -188,6 +236,75 @@ int main(int argc, char* argv[]) {
         ui.drag("a2", "a4"); ui.drag("h7", "h5");
         CHECK_FEN("rnbqkbnr/ppppppp1/8/7p/P7/8/1PPPPPPP/RNBQKBNR w KQkq h6 0 2");
     }
+
+    // ---- 10. The engine: it answers, and about the right position ----
+    ui.window.resize(720, 860);
+    ui.button("Starting position")->click();
+    CHECK(ui.wait_for_depth(8)); ui.picture("engine");
+    CHECK(!ui.last.mate && std::abs(ui.last.score) < 100);
+    CHECK(ui.bar->white_share() > 0.3 && ui.bar->white_share() < 0.7);
+    CHECK(ui.shows("Depth ") && ui.shows("   1. "));
+    ui.drag("e2", "e4"); ui.drag("e7", "e5"); ui.drag("g1", "f3");
+    CHECK(ui.wait_for_depth(8)); ui.picture("engine_black");
+    CHECK(ui.shows("   2... "));  // it knows the moves so far
+    ui.button("Flip board")->click(); ui.picture("engine_flipped"); ui.button("Flip board")->click();
+
+    // Scores are from White's view, whoever is to move.
+    ui.load("4k3/8/8/8/8/8/8/Q3K3 b - - 0 1");
+    CHECK(ui.wait_for_depth(5)); CHECK(ui.last.score > 0); CHECK(ui.bar->white_share() > 0.9);
+    const char* whiteMates = "6k1/5ppp/8/8/8/8/8/R3K3 w - - 0 1";
+    const char* blackMates = "r3k3/8/8/8/8/8/5PPP/6K1 b - - 0 1";
+    ui.load(whiteMates);
+    CHECK(ui.wait_for_depth(3)); ui.picture("engine_mate");
+    CHECK(ui.shows("#1   1. Ra8#")); CHECK(ui.bar->white_share() == 1 && ui.bar->text() == "#1");
+    ui.load(blackMates);
+    CHECK(ui.wait_for_depth(3));
+    CHECK(ui.shows("#-1   1... Ra1#")); CHECK(ui.bar->white_share() == 0 && ui.bar->text() == "#1");
+
+    // Change the position faster than the engine can follow: no answer may
+    // be about an old one, and the last position must still get its answer.
+    ui.staleAnswer = false;
+    for (int i = 0; i < 300; ++i) {
+        ui.load(i % 2 ? blackMates : whiteMates);
+        if (i % 3 == 0) run_for(i % 7);
+    }
+    CHECK(ui.wait_for_depth(3)); CHECK(ui.last.mate && ui.last.score == -1);
+    CHECK(!ui.staleAnswer);
+
+    // ---- 11. When it must rest ----
+    ui.load(whiteMates);
+    ui.drag("a1", "a8");
+    CHECK(ui.status() == "Checkmate, White wins"); CHECK(ui.bar->text() == "1-0");
+    run_for(100); int before = ui.answers; run_for(300);
+    CHECK(ui.answers == before); CHECK(ui.bar->text() == "1-0");
+    ui.button("Undo")->click(); CHECK(ui.wait_for_depth(3));
+    ui.button("Starting position")->click(); CHECK(ui.wait_for_depth(5));
+    ui.button("Engine")->click();
+    before = ui.answers; ui.drag("e2", "e4"); run_for(300); ui.picture("engine_off");
+    CHECK(ui.answers == before); CHECK(!ui.shows("Depth ")); CHECK(ui.bar->text().isEmpty());
+    ui.button("Engine")->click(); CHECK(ui.wait_for_depth(5));
+
+    // ---- 12. When it goes wrong ----
+    ui.engine->findChild<QProcess*>()->kill();
+    CHECK(wait_until([&] { return ui.shows("stopped unexpectedly"); }));
+    CHECK(!ui.button("Engine")->isChecked());
+    ui.button("Engine")->click(); CHECK(ui.wait_for_depth(5));  // a new one
+    {
+        Ui broken(QCoreApplication::applicationDirPath() + "/no_such_engine");
+        CHECK(wait_until([&] { return broken.shows("couldn't be started"); }));
+        broken.drag("e2", "e4");
+        CHECK(broken.status() == "Black to move");  // the rest of the window still works
+        broken.button("Engine")->click();
+        CHECK(wait_until([&] { return !broken.button("Engine")->isChecked(); }));
+    }
+
+    // Closing the window in the middle of a search: the engine goes along at
+    // once, not after the 2 seconds it's allowed.
+    CHECK(ui.wait_for_depth(5));
+    QElapsedTimer closing;
+    closing.start();
+    owner.reset();
+    CHECK(closing.elapsed() < 1000);
 
     std::printf(failures ? "%d FAILURES\n" : "all checks passed\n", failures);
     return failures != 0;

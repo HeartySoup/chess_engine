@@ -2,8 +2,10 @@
 
 #include <QApplication>
 #include <QFont>
+#include <QLineF>
 #include <QMouseEvent>
 #include <QPainter>
+#include <QPolygonF>
 #include <QTransform>
 
 #include <algorithm>
@@ -23,6 +25,7 @@ const QColor SELECTED(70, 140, 60, 140);
 const QColor CHECK(220, 30, 30, 150);
 const QColor TARGET(30, 60, 20, 90);
 const QColor DIMMED(0, 0, 0, 120);
+const QColor ARROW(30, 100, 200, 185);
 
 // a1 (file 0, rank 0) is dark, and the colors alternate from there.
 bool is_dark(Square s) { return (file_of(s) + rank_of(s)) % 2 == 0; }
@@ -78,7 +81,14 @@ void BoardWidget::set_position(const Board& position) {
     board = position;
     legalMoves = {};
     generate_legal_moves(board, legalMoves);
+    arrow = {};
     deselect();  // a half-made move belongs to the old position
+}
+
+void BoardWidget::set_arrow(Move move) {
+    if (move == arrow) return;  // nothing to draw again
+    arrow = move;
+    update();
 }
 
 void BoardWidget::flip() {
@@ -241,6 +251,7 @@ void BoardWidget::paintEvent(QPaintEvent*) {
         draw_piece(painter, piece, square_rect(Square(s)));
     }
     painter.setOpacity(1.0);
+    if (!arrow.is_null()) draw_arrow(painter);
 
     if (dragging) {  // last, so it passes over the other pieces
         QRectF square = square_rect(selected);
@@ -313,6 +324,27 @@ void BoardWidget::draw_targets(QPainter& painter) const {
             painter.drawEllipse(square.center(), size * 0.16, size * 0.16);
         }
     }
+}
+
+// From the middle of one square to the middle of another. It's one shape, not
+// a line and a triangle: where two see-through shapes overlap, it gets darker.
+void BoardWidget::draw_arrow(QPainter& painter) const {
+    const QPointF from = square_rect(arrow.from()).center(), to = square_rect(arrow.to()).center();
+    const double size = board_rect().width() / 8;
+    const QLineF line(from, to);
+    const double length = line.length(), neck = length - size * 0.38;  // where the head begins
+    const double start = size * 0.1, half = size * 0.08, headHalf = size * 0.2;
+
+    // Draw it as if it pointed to the right from (0, 0), and let the painter
+    // turn it. (Qt counts a line's angle the other way around.)
+    painter.save();
+    painter.translate(from);
+    painter.rotate(-line.angle());
+    painter.setPen(Qt::NoPen);
+    painter.setBrush(ARROW);
+    painter.drawPolygon(QPolygonF({ { start, -half }, { neck, -half }, { neck, -headHalf }, { length, 0 },
+                                    { neck, headHalf }, { neck, half }, { start, half } }));
+    painter.restore();
 }
 
 // Darkens the board and shows the four pieces a pawn can become.

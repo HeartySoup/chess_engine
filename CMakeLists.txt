@@ -83,6 +83,8 @@ if(BUILD_GUI)
         add_library(chess_ui STATIC
             gui/main_window.cpp gui/main_window.h
             gui/board_widget.cpp gui/board_widget.h
+            gui/eval_bar.cpp gui/eval_bar.h
+            gui/engine.cpp gui/engine.h
         )
         target_include_directories(chess_ui PUBLIC gui)
         target_link_libraries(chess_ui PUBLIC chess_core Qt6::Widgets)
@@ -95,6 +97,9 @@ if(BUILD_GUI)
         # WIN32: a window program, so no console opens with it.
         add_executable(chess_gui WIN32 gui/main.cpp)
         target_link_libraries(chess_gui PRIVATE chess_ui)
+        # The app runs the engine as a separate program, from its own folder,
+        # so building the app builds the engine too.
+        add_dependencies(chess_gui engine)
         # The app needs Qt's DLLs next to it; Qt's own tool copies them there.
         if(WIN32)
             add_custom_command(TARGET chess_gui POST_BUILD
