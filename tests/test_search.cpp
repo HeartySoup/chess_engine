@@ -20,6 +20,12 @@
 #include "search.h"
 
 static int failures = 0;
+
+// The table's entry for a key, or nullptr. (probe copies it out; one copy at a time is enough here.)
+static const TTEntry* look(const TranspositionTable& t, Key key) {
+    static TTEntry found;
+    return t.probe(key, found) ? &found : nullptr;
+}
 #define CHECK(cond) do { if (!(cond)) { std::printf("FAIL line %d: %s\n", __LINE__, #cond); ++failures; } } while (0)
 
 // The search with every technique on, and with only the ones that never change the answer.
@@ -215,28 +221,28 @@ int main(int argc, char* argv[]) {
     // ---- 2. The transposition table on its own ----
     { TranspositionTable t(1);  // 1 MB = 65536 slots of 16 bytes
       CHECK(t.slots() == 65536); CHECK(t.megabytes() == 1);
-      CHECK(t.probe(0) == nullptr);                 // an empty slot doesn't match key 0
+      CHECK(look(t, 0) == nullptr);                 // an empty slot doesn't match key 0
       t.new_search();
       const Move m(E2, E4, DOUBLE_PAWN_PUSH);
       const Key k = 12345, other = 12345 + 65536;    // the same slot
       t.store(k, 5, 77, Bound::EXACT, m);
-      const TTEntry* e = t.probe(k);
+      const TTEntry* e = look(t, k);
       CHECK(e && e->score == 77 && e->depth == 5 && e->bound == Bound::EXACT && e->move == m);
-      CHECK(t.probe(other) == nullptr);              // same slot, different position
+      CHECK(look(t, other) == nullptr);              // same slot, different position
       t.store(other, 3, 10, Bound::LOWER, Move());   // shallower, same search: the deeper result stays
-      CHECK(t.probe(k) != nullptr); CHECK(t.probe(other) == nullptr);
+      CHECK(look(t, k) != nullptr); CHECK(look(t, other) == nullptr);
       t.store(other, 6, 10, Bound::LOWER, Move());   // deeper: replaces it
-      CHECK(t.probe(k) == nullptr); CHECK(t.probe(other) != nullptr);
+      CHECK(look(t, k) == nullptr); CHECK(look(t, other) != nullptr);
       t.new_search();
       t.store(k, 1, -5, Bound::UPPER, Move());       // a new search: even a shallow result replaces an old one
-      e = t.probe(k); CHECK(e && e->depth == 1 && e->score == -5);
+      e = look(t, k); CHECK(e && e->depth == 1 && e->score == -5);
       t.store(k, 2, 30, Bound::EXACT, m);
       t.new_search(); t.store(k, 3, -40, Bound::UPPER, Move());   // fails low: keeps the move it had
-      e = t.probe(k); CHECK(e && e->move == m && e->bound == Bound::UPPER && e->score == -40);
-      t.store(~Key(0), 4, -30997, Bound::EXACT, m); e = t.probe(~Key(0)); CHECK(e && e->score == -30997);   // the last slot
+      e = look(t, k); CHECK(e && e->move == m && e->bound == Bound::UPPER && e->score == -40);
+      t.store(~Key(0), 4, -30997, Bound::EXACT, m); e = look(t, ~Key(0)); CHECK(e && e->score == -30997);   // the last slot
       CHECK(t.hashfull() >= 0 && t.hashfull() <= 1000);
-      t.clear(); CHECK(t.probe(k) == nullptr);
-      TranspositionTable off(0); off.store(1, 1, 1, Bound::EXACT, m); CHECK(off.probe(1) == nullptr); CHECK(off.hashfull() == 0);
+      t.clear(); CHECK(look(t, k) == nullptr);
+      TranspositionTable off(0); off.store(1, 1, 1, Bound::EXACT, m); CHECK(look(off, 1) == nullptr); CHECK(off.hashfull() == 0);
       t.resize(2); CHECK(t.slots() == 131072); }
 
     // ---- 3. Mates: with and without the table, exact and with everything on ----
@@ -349,7 +355,7 @@ int main(int argc, char* argv[]) {
     // history, and with PVS must all find exactly the same score. (Whether history *saves* work
     // in one position is a matter of luck: what it's worth shows in matches, not here.)
     { Board b; b.set_fen(PERFT_SUITE[1].fen); SearchLimits l; l.depth = 5;
-      SearchOptions none{ false, false, false, false, false, false, false, false, false, false };
+      SearchOptions none{ false, false, false, false, false, false, false, false, false, false, false };
       const Result base = run(b, l, none);
       SearchOptions h = none; h.history = true; const Result withHistory = run(b, l, h);
       SearchOptions p = none; p.pvs = true; const Result withPvs = run(b, l, p);
@@ -390,6 +396,36 @@ int main(int argc, char* argv[]) {
       const long long lag = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count();
       std::printf("infinite search answered %lld ms after stop\n", lag); CHECK(lag < 50); CHECK(legal_here(b, best)); }
 
+    // ---- 8b. Several threads ----
+    // They must give sensible answers that follow the same rules, stop in time, and count
+    // everybody's positions. (Which move they pick can vary from run to run.)
+    { SearchOptions four = ALL_ON; four.threads = 4;
+      TranspositionTable t; Board b; b.set_fen(PERFT_SUITE[1].fen); SearchLimits l; l.depth = 10;
+      const Result one = run(b, l, ALL_ON, t); t.clear();
+      const Result r = run(b, l, four, t);
+      std::printf("4 threads, kiwipete depth 10: %llu positions (1 thread: %llu), score %+d (1 thread: %+d)\n",
+                  (unsigned long long)r.last.nodes, (unsigned long long)one.last.nodes, r.last.score, one.last.score);
+      CHECK(r.last.depth == 10); CHECK(legal_here(b, r.best)); CHECK(std::abs(r.last.score - one.last.score) < 150);
+      CHECK(r.last.nodes > one.last.nodes / 2);   // the helpers' positions are counted too
+      const Result mate = run_fen("7k/8/8/8/8/8/1R6/R5K1 w - - 0 1", 8, four, t); CHECK(mate.last.score == MATE_SCORE - 3);
+      const Result mated = run_fen("7k/6Q1/6K1/8/8/8/8/8 b - - 0 1", 4, four, t); CHECK(mated.best.is_null());
+      SearchLimits timed; timed.moveTime = 300; const auto t0 = std::chrono::steady_clock::now();
+      const Result fast = run(Board(), timed, four, t);
+      const long long ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count();
+      t.clear(); const Result slow = run(Board(), timed, ALL_ON, t);
+      std::printf("4 threads, movetime 300 took %lld ms, reached depth %d, %llu positions (1 thread: depth %d, %llu)\n", ms, fast.last.depth,
+                  (unsigned long long)fast.last.nodes, slow.last.depth, (unsigned long long)slow.last.nodes);
+      CHECK(ms >= 200 && ms <= 400);
+      if (std::thread::hardware_concurrency() >= 4) CHECK(fast.last.nodes > slow.last.nodes * 3 / 2);  // 4 threads, so far more positions
+      SearchLimits forever; forever.infinite = true; std::atomic<bool> stop{false}; Move best; Board start;
+      std::thread th([&] { best = search(start, forever, four, t, stop, [](const SearchReport&) {}); });
+      std::this_thread::sleep_for(std::chrono::milliseconds(300));
+      const auto t1 = std::chrono::steady_clock::now(); stop = true; th.join();
+      const long long lag = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t1).count();
+      CHECK(lag < 50); CHECK(legal_here(start, best));
+      SearchOptions twoLines = four; twoLines.multiPv = 2;
+      const Result lines = run(b, l, twoLines, t); CHECK(lines.last.others.size() == 1); CHECK(lines.last.others[0].pv[0] != lines.best); }
+
     // ---- 9. Several lines, with everything on ----
     { TranspositionTable t; Board b; SearchLimits l; l.depth = 9; SearchOptions o; o.multiPv = 4;
       std::atomic<bool> stop{false}; int reports = 0;
@@ -403,7 +439,7 @@ int main(int argc, char* argv[]) {
     { TranspositionTable t; Board b; b.set_fen("4k3/8/8/3q4/8/8/8/3QK3 w - - 0 1"); SearchLimits l; l.depth = 6;
       SearchOptions o; o.multiPv = 3; std::atomic<bool> stop{false};
       const Move best = search(b, l, o, t, stop, [&](const SearchReport& r) {
-          const TTEntry* e = t.probe(b.key());
+          const TTEntry* e = look(t, b.key());
           CHECK(e && e->move == r.pv[0] && e->score == r.score && e->depth == r.depth && e->bound == Bound::EXACT); });
       CHECK(best.to_uci() == "d1d5"); }
     // It stops early only when every line is a certain mate, and has as many lines as there are moves.

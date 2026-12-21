@@ -517,11 +517,12 @@ static void handle_analyze(const Board& board, std::istringstream& args, const S
 // Which techniques are on, as one line: "history pvs aspiration null-move lmr".
 static std::string options_text(const SearchOptions& o) {
     std::string s;
-    for (auto [on, name] : { std::pair{o.history, "history"}, {o.pvs, "pvs"}, {o.aspiration, "aspiration"},
+    for (auto [on, name] : { std::pair{o.history, "history"}, {o.continuationHistory && o.history, "continuation"}, {o.pvs, "pvs"}, {o.aspiration, "aspiration"},
                              {o.nullMove, "null-move"}, {o.lmr, "lmr"}, {o.reverseFutility, "reverse-futility"},
                              {o.futility, "futility"}, {o.lateMovePruning, "lmp"}, {o.see, "see"}, {o.iir, "iir"} })
         if (on) s += std::string(s.empty() ? "" : " ") + name;
     if (s.empty()) s = "none (plain alpha-beta)";
+    if (o.threads > 1) s += std::format(", {} threads", o.threads);
     return o.multiPv > 1 ? s + std::format(", {} lines", o.multiPv) : s;
 }
 
@@ -640,7 +641,8 @@ static void handle_tt(const Board& board, const TranspositionTable& tt) {
     }
     std::cout << std::format("Transposition table: {} MB, {} slots, {:.1f}% of them in use\n\n",
                              tt.megabytes(), tt.slots(), tt.hashfull() / 10.0);
-    const TTEntry* entry = tt.probe(board.key());
+    TTEntry found;
+    const TTEntry* entry = tt.probe(board.key(), found) ? &found : nullptr;
     if (!entry) {
         std::cout << std::format("Nothing stored for this position (key {:016X}). Try analyze first.\n", board.key()) << std::flush;
         return;
@@ -664,7 +666,7 @@ static void handle_tt(const Board& board, const TranspositionTable& tt) {
 // the evaluation terms (EvalOptions in evaluate.h), by their UCI option
 // names. Names arrive in lowercase. nullptr = not one of them.
 static const char* SWITCH_NAMES[] = {
-    "HistoryHeuristic", "PVS", "AspirationWindows", "NullMovePruning", "LateMoveReductions",
+    "HistoryHeuristic", "ContinuationHistory", "PVS", "AspirationWindows", "NullMovePruning", "LateMoveReductions",
     "ReverseFutility", "FutilityPruning", "LateMovePruning", "SEEPruning", "IIR",
     "BishopPair", "PassedPawns", "PawnStructure", "Mobility", "RookFiles", "KingSafety", "EndgameScaling",
 };
@@ -675,6 +677,7 @@ static constexpr int MAX_MULTI_PV = 218;
 
 static bool* search_switch(SearchOptions& o, const std::string& name) {
     if (name == "historyheuristic")   return &o.history;
+    if (name == "continuationhistory") return &o.continuationHistory;
     if (name == "pvs")                return &o.pvs;
     if (name == "aspirationwindows")  return &o.aspiration;
     if (name == "nullmovepruning")    return &o.nullMove;
@@ -717,6 +720,14 @@ static void handle_setoption(std::istringstream& args, TranspositionTable& tt, S
         tt.resize(std::size_t(mb));
     } else if (name == "clear hash") {
         tt.clear();
+    } else if (name == "threads") {
+        int count = 0;
+        try { count = std::stoi(value); } catch (...) {}
+        if (count < 1 || count > MAX_THREADS) {
+            std::cout << std::format("info string Threads must be a number from 1 to {}\n", MAX_THREADS) << std::flush;
+            return;
+        }
+        options.threads = count;
     } else if (name == "multipv") {
         int lines = 0;
         try { lines = std::stoi(value); } catch (...) {}
@@ -769,11 +780,12 @@ static void print_help() {
         "  setoption name Hash value <MB>   transposition table size (default 16; 0 = off)\n"
         "  setoption name Clear Hash        empty the transposition table\n"
         "  setoption name MultiPV value <n>  show the n best moves with their lines (default 1)\n"
+        "  setoption name Threads value <n>  search with n threads together (default 1)\n"
         "  setoption name <switch> value <true|false>   turn a search technique or an evaluation\n"
         "                          term on or off (all on by default):\n"
-        "                          search: HistoryHeuristic, PVS, AspirationWindows, NullMovePruning,\n"
-        "                                  LateMoveReductions, ReverseFutility, FutilityPruning,\n"
-        "                                  LateMovePruning, SEEPruning, IIR\n"
+        "                          search: HistoryHeuristic, ContinuationHistory, PVS, AspirationWindows,\n"
+        "                                  NullMovePruning, LateMoveReductions, ReverseFutility,\n"
+        "                                  FutilityPruning, LateMovePruning, SEEPruning, IIR\n"
         "                          evaluation: BishopPair, PassedPawns, PawnStructure, Mobility,\n"
         "                                  RookFiles, KingSafety, EndgameScaling\n"
         "  go depth <n>          search n plies deep, then answer with bestmove\n"
@@ -809,7 +821,8 @@ int main() {
                 << "id author Lucas Ma\n"
                 << std::format("option name Hash type spin default {} min 1 max 4096\n", TranspositionTable::DEFAULT_MB)
                 << "option name Clear Hash type button\n"
-                << std::format("option name MultiPV type spin default 1 min 1 max {}\n", MAX_MULTI_PV);
+                << std::format("option name MultiPV type spin default 1 min 1 max {}\n", MAX_MULTI_PV)
+                << std::format("option name Threads type spin default 1 min 1 max {}\n", MAX_THREADS);
             SearchOptions defaults;
             for (const char* name : SWITCH_NAMES) {
                 std::string lower = name;

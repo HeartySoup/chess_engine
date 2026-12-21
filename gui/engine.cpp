@@ -6,8 +6,8 @@
 
 #include "notation.h"
 
-Engine::Engine(const QString& programPath, QObject* parent, int hashMb)
-    : QObject(parent), path(programPath), hash(hashMb), process(this) {
+Engine::Engine(const QString& programPath, QObject* parent, int hashMb, int threadCount)
+    : QObject(parent), path(programPath), hash(hashMb), threads(threadCount), process(this) {
     process.setStandardErrorFile(QProcess::nullDevice());  // we only read its normal output
 
     connect(&process, &QProcess::started, this, [this] { send("uci"); });
@@ -99,6 +99,7 @@ void Engine::handle_line(const QString& text) {
 
     if (words[0] == "uciok") {
         send(QString("setoption name Hash value %1").arg(hash));
+        if (threads > 1) send(QString("setoption name Threads value %1").arg(threads));
         send("isready");
     } else if (words[0] == "readyok") {
         ready = true;

@@ -35,6 +35,7 @@ enum class Bound : std::uint8_t {
 // One slot: 16 bytes, so a million of them fit in 16 MB.
 struct TTEntry {
     Key key = 0;              // the whole key, to check this is really the position looked for
+                              // (stored mixed with the rest, see TranspositionTable::store)
     Move move;                // the best move found here, or the null move if none is known
     std::int16_t score = 0;   // side to move's view; mates counted from this position, not the root
     std::uint8_t depth = 0;   // how many plies deep this position was searched
@@ -57,8 +58,9 @@ public:
     // Call at the start of each search, so its results can be told from older ones.
     void new_search() { ++generation; }
 
-    // The stored entry for this position, or nullptr if the table doesn't have it.
-    const TTEntry* probe(Key key) const;
+    // Looks for this position. If the table has it, copies the entry into
+    // `found` and returns true.
+    bool probe(Key key, TTEntry& found) const;
     // Remember what the search found for this position.
     void store(Key key, int depth, int score, Bound bound, Move move);
 
@@ -72,6 +74,9 @@ private:
     // The number of slots is a power of two, so a key's slot is just its
     // lowest bits: key & (slots - 1).
     std::size_t index(Key key) const { return std::size_t(key & (entries.size() - 1)); }
+
+    // The 8 bytes after the key, as one number.
+    static std::uint64_t data_of(const TTEntry& e);
 
     std::vector<TTEntry> entries;
     std::uint8_t generation = 0;

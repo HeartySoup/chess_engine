@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <bit>
+#include <cstring>
 
 void TranspositionTable::resize(std::size_t megabytes) {
     // As many slots as fit, rounded down to a power of two (see index()).
@@ -15,13 +16,28 @@ void TranspositionTable::clear() {
     generation = 0;
 }
 
-const TTEntry* TranspositionTable::probe(Key key) const {
+std::uint64_t TranspositionTable::data_of(const TTEntry& e) {
+    std::uint64_t data;
+    std::memcpy(&data, reinterpret_cast<const char*>(&e) + sizeof(Key), sizeof data);
+    return data;
+}
+
+// Several search threads share the table (see SearchOptions::threads), and
+// nothing stops two of them from writing one slot at the same moment, or one
+// reading while another writes. A reader could then get the key of one
+// position and the score of another. So the slot doesn't store the key
+// itself, but key XOR data: if the two halves come from different writes,
+// they don't fit together, and the slot simply looks like another position's.
+bool TranspositionTable::probe(Key key, TTEntry& found) const {
     if (entries.empty())
-        return nullptr;
+        return false;
     // Many positions share each slot, so the slot may hold a different one:
     // only the full key tells.
-    const TTEntry& e = entries[index(key)];
-    return (e.key == key && e.bound != Bound::NONE) ? &e : nullptr;
+    found = entries[index(key)];  // a copy, so another thread can't change it under us
+    if (found.bound == Bound::NONE || (found.key ^ data_of(found)) != key)
+        return false;
+    found.key = key;
+    return true;
 }
 
 void TranspositionTable::store(Key key, int depth, int score, Bound bound, Move move) {
@@ -38,10 +54,12 @@ void TranspositionTable::store(Key key, int depth, int score, Bound bound, Move 
 
     // Searches that fail low don't find a best move. If an earlier search of
     // the same position did, keep that move: it's still the best guess.
-    if (move.is_null() && e.key == key)
+    if (move.is_null() && (e.key ^ data_of(e)) == key)
         move = e.move;
 
-    e = TTEntry{key, move, std::int16_t(score), std::uint8_t(depth), bound, generation};
+    TTEntry fresh{0, move, std::int16_t(score), std::uint8_t(depth), bound, generation};
+    fresh.key = key ^ data_of(fresh);
+    e = fresh;
 }
 
 int TranspositionTable::hashfull() const {

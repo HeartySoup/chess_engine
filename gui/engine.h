@@ -57,8 +57,8 @@ class Engine : public QObject {
 public:
     // hashMb: how much memory it gets to remember positions, in MB. The
     // engine's own default is meant for quick games; an analysis can run for
-    // minutes.
-    explicit Engine(const QString& programPath, QObject* parent = nullptr, int hashMb = 128);
+    // minutes. threads: how many threads it searches with.
+    explicit Engine(const QString& programPath, QObject* parent = nullptr, int hashMb = 128, int threads = 1);
     ~Engine() override;  // ends the program too
 
     // Think about this position from now on, instead of any earlier one.
@@ -88,6 +88,7 @@ private:
 
     QString path;
     int hash;
+    int threads;
     QProcess process;
 
     bool ready = false;      // it has answered "readyok"

@@ -82,9 +82,18 @@ void pick_next(MoveList& moves, int scores[], int i) {
 // clock, and what earlier searches learned about good moves.
 class Searcher {
 public:
+    // id: 0 for the main thread, which reports and answers; 1, 2, ... for
+    // helpers (see search()).
     Searcher(Board& board, const SearchLimits& limits, const SearchOptions& options,
-             TranspositionTable& tt, const std::atomic<bool>& stop)
-        : board(board), limits(limits), options(options), tt(tt), stopSignal(stop), start(Clock::now()) {}
+             TranspositionTable& tt, const std::atomic<bool>& stop, int id = 0)
+        : board(board), limits(limits), options(options), tt(tt), stopSignal(stop), start(Clock::now()), id(id) {}
+
+    // The helpers, whose positions the main thread counts in its reports.
+    std::vector<const Searcher*> helpers;
+    // This thread's position count, for the others to read. Brought up to date
+    // every 2048 positions (in check_limits): an atomic counter for every
+    // single position would slow the search down.
+    std::atomic<std::uint64_t> published{0};
 
     Move run(const std::function<void(const SearchReport&)>& onIteration);
 
@@ -93,7 +102,14 @@ private:
     int negamax(int depth, int ply, int alpha, int beta, PvLine& pv);
     int quiescence(int ply, int alpha, int beta);
     int move_order_score(Move m, int ply, Move ttMove) const;
-    void update_history(Move m, int bonus);
+    int quiet_score(Move m, int ply) const;
+    void update_history(Move m, int ply, int bonus);
+    // Plays a move during the search, and remembers which piece went where
+    // at this ply (for the continuation history).
+    void play(Move m, int ply) {
+        movedTo[ply] = board.piece_on(m.from()) * SQUARE_NB + m.to();
+        board.make_move(m);
+    }
     void extend_pv(PvLine& pv) const;
     void plan_time();
     void check_limits();
@@ -107,6 +123,7 @@ private:
     TranspositionTable& tt;
     const std::atomic<bool>& stopSignal;
     Clock::time_point start;
+    const int id;
 
     std::int64_t softLimit = 0;  // ms: don't start another depth once half of this is used (0 = none)
     std::int64_t hardLimit = 0;  // ms: abandon the search here, even halfway through a depth (0 = none)
@@ -123,6 +140,15 @@ private:
     // move has done anywhere in the search so far. Goes up when it causes a
     // cutoff, down when it was tried and didn't. See update_history.
     int history[COLOR_NB][SQUARE_NB][SQUARE_NB] = {};
+    // Continuation history: how well a quiet move did as an answer to the move
+    // just before it, and to our own move before that, as pieces and squares:
+    //   after ...Nf6 (black knight to f6), e5 (white pawn to e5) tends to cut
+    // Indexed [piece * 64 + to of the earlier move][piece][to of this one].
+    // One table for both distances: a pair of moves means the same either way.
+    int continuation[PIECE_NB * SQUARE_NB][PIECE_NB][SQUARE_NB] = {};
+    // For each ply of the line being searched: piece * 64 + to of the move
+    // played there, or -1 for a pass (null move).
+    int movedTo[MAX_PLY + 2] = {};
     // The evaluation of the position at each ply of the line being searched
     // (NO_EVAL when in check), to see whether the side to move is doing better
     // than two plies ago.
@@ -169,12 +195,14 @@ Move Searcher::run(const std::function<void(const SearchReport&)>& onIteration) 
         return Move();  // checkmate or stalemate: nothing to play
 
     plan_time();
-    tt.new_search();
     std::vector<RootLine> lines;  // from the last finished depth, best first
     const int lineCount = std::clamp(options.multiPv, 1, rootMoves.size());
     const int maxDepth = std::clamp(limits.depth, 1, MAX_PLY - 1);
 
-    for (rootDepth = 1; rootDepth <= maxDepth; ++rootDepth) {
+    // Half of the helpers skip depth 1, so they're one depth out of step with
+    // the others: then the threads don't all search the same depth at the
+    // same time, and what one finds helps another sooner.
+    for (rootDepth = 1 + id % 2; rootDepth <= maxDepth; ++rootDepth) {
         selDepth = 0;
         excluded.clear();
         std::vector<RootLine> found;
@@ -203,7 +231,10 @@ Move Searcher::run(const std::function<void(const SearchReport&)>& onIteration) 
                          [](const RootLine& a, const RootLine& b) { return a.score > b.score; });
         lines = std::move(found);
 
-        SearchReport report{ rootDepth, selDepth, lines[0].score, nodes, elapsed_ms(),
+        std::uint64_t allNodes = nodes;
+        for (const Searcher* helper : helpers)
+            allNodes += helper->published.load(std::memory_order_relaxed);
+        SearchReport report{ rootDepth, selDepth, lines[0].score, allNodes, elapsed_ms(),
                              lines[0].pv.to_vector(), tt.hashfull(), stats, {} };
         for (std::size_t i = 1; i < lines.size(); ++i)
             report.others.push_back({ lines[i].score, lines[i].pv.to_vector() });
@@ -227,7 +258,8 @@ Move Searcher::run(const std::function<void(const SearchReport&)>& onIteration) 
     if (limits.infinite)
         while (!stopSignal.load())
             std::this_thread::sleep_for(std::chrono::milliseconds(1));
-    return lines[0].pv.moves[0];
+    // (A helper that skipped depth 1 may be stopped before finishing any.)
+    return lines.empty() ? Move() : lines[0].pv.moves[0];
 }
 
 // Searches the root to rootDepth, without the excluded moves. `line` comes in
@@ -322,7 +354,8 @@ int Searcher::negamax(int depth, int ply, int alpha, int beta, PvLine& pv) {
     // Not at the root, which must search to choose a move. And not near the
     // 50-move limit, which a stored score doesn't know about either.
     Move ttMove;
-    if (const TTEntry* entry = tt.probe(board.key())) {
+    if (TTEntry found; tt.probe(board.key(), found)) {
+        const TTEntry* entry = &found;
         ttMove = entry->move;
         const int ttScore = score_from_tt(entry->score, ply);
         if (ply > 0 && entry->depth >= depth && board.halfmove_clock() < 90
@@ -385,6 +418,7 @@ int Searcher::negamax(int depth, int ply, int alpha, int beta, PvLine& pv) {
         && staticEval >= beta) {
         const int reduction = 3 + depth / 4;  // search after the pass this many plies less deep
         PvLine unused;
+        movedTo[ply] = -1;
         board.make_null_move();
         const int score = -negamax(depth - 1 - reduction, ply + 1, -beta, -beta + 1, unused);
         board.undo_null_move();
@@ -439,7 +473,7 @@ int Searcher::negamax(int depth, int ply, int alpha, int beta, PvLine& pv) {
             ++stats.seePruned;
             continue;
         }
-        board.make_move(m);
+        play(m, ply);
         const bool givesCheck = board.in_check();
         // Late move pruning: with good ordering, the quiet moves at the end
         // of a long list hardly ever matter when only a few plies are left:
@@ -528,9 +562,9 @@ int Searcher::negamax(int depth, int ply, int alpha, int beta, PvLine& pv) {
             // more: their results are more reliable, and their cutoffs save more.
             if (quiet && options.history) {
                 const int bonus = std::min(depth * depth, 1600);
-                update_history(m, bonus);
+                update_history(m, ply, bonus);
                 for (int q = 0; q < quietCount; ++q)
-                    update_history(quietsTried[q], -bonus);
+                    update_history(quietsTried[q], ply, -bonus);
             }
             break;
         }
@@ -605,7 +639,7 @@ int Searcher::quiescence(int ply, int alpha, int beta) {
             ++stats.seePruned;
             continue;
         }
-        board.make_move(moves.moves[i]);
+        play(moves.moves[i], ply);
         const int score = -quiescence(ply + 1, -beta, -alpha);
         board.undo_move();
         if (stopped)
@@ -655,17 +689,42 @@ int Searcher::move_order_score(Move m, int ply, Move ttMove) const {
     if (m == killers[ply][1])
         return 79'000;
 
-    // 5. Other quiet moves: by their history score (-16384 to 16384), so
-    //    moves that have worked well elsewhere in the search go first.
-    return options.history ? history[board.side_to_move()][m.from()][m.to()] : 0;
+    // 5. Other quiet moves: by their history scores, so moves that have
+    //    worked well elsewhere in the search go first.
+    return quiet_score(m, ply);
+}
+
+// How good a quiet move looks from experience: its history score (-16384 to
+// 16384), plus, with the continuation history, how it did as an answer to
+// the last move and to our move before that (each -16384 to 16384 too).
+int Searcher::quiet_score(Move m, int ply) const {
+    if (!options.history)
+        return 0;
+    int score = history[board.side_to_move()][m.from()][m.to()];
+    if (options.continuationHistory) {
+        const Piece piece = board.piece_on(m.from());
+        for (int back = 1; back <= 2 && back <= ply; ++back)
+            if (movedTo[ply - back] >= 0)
+                score += continuation[movedTo[ply - back]][piece][m.to()];
+    }
+    return score;
 }
 
 // Moves a history score towards +MAX_HISTORY (bonus > 0) or -MAX_HISTORY
 // (bonus < 0). The closer it already is, the smaller the step, so scores
 // never run away, and a move that stops working loses its high score quickly.
-void Searcher::update_history(Move m, int bonus) {
-    int& h = history[board.side_to_move()][m.from()][m.to()];
+static void nudge(int& h, int bonus) {
     h += bonus - h * std::abs(bonus) / MAX_HISTORY;
+}
+
+void Searcher::update_history(Move m, int ply, int bonus) {
+    nudge(history[board.side_to_move()][m.from()][m.to()], bonus);
+    if (options.continuationHistory) {
+        const Piece piece = board.piece_on(m.from());
+        for (int back = 1; back <= 2 && back <= ply; ++back)
+            if (movedTo[ply - back] >= 0)
+                nudge(continuation[movedTo[ply - back]][piece][m.to()], bonus);
+    }
 }
 
 // The best line can end early: where the search met a position the table
@@ -710,6 +769,7 @@ void Searcher::plan_time() {
 }
 
 void Searcher::check_limits() {
+    published.store(nodes, std::memory_order_relaxed);
     // The first depth always finishes, so there is always a move to play.
     if (rootDepth <= 1)
         return;
@@ -721,13 +781,48 @@ void Searcher::check_limits() {
 
 }  // namespace
 
+// ---------------------------------------------------------------------------
+// Several threads ("Lazy SMP"): every thread searches the same position, each
+// on its own board and with its own history and killers, and all of them
+// share the transposition table. That's all. They don't divide the work; but
+// each one stores what it finds, and the others use it: a position one thread
+// has worked out, another finds in the table, and a best move one found, the
+// others try first. Because they're never quite in step, they keep finding
+// things the others then need. The main thread reports and answers; the
+// helpers just help, and stop when it's done.
+// ---------------------------------------------------------------------------
 Move search(Board board, const SearchLimits& limits, const SearchOptions& options,
             TranspositionTable& tt, const std::atomic<bool>& stop,
             const std::function<void(const SearchReport&)>& onIteration) {
-    // The Searcher holds tables (history, killers) too big to be comfortable
-    // on the stack, so it lives on the heap.
-    auto searcher = std::make_unique<Searcher>(board, limits, options, tt, stop);
-    return searcher->run(onIteration);
+    tt.new_search();
+    // A Searcher holds tables (history, killers) too big to be comfortable on
+    // the stack, so it lives on the heap.
+    auto main = std::make_unique<Searcher>(board, limits, options, tt, stop);
+    const int helperCount = std::clamp(options.threads, 1, MAX_THREADS) - 1;
+    if (helperCount == 0)
+        return main->run(onIteration);
+
+    // The helpers search until the main thread is done (but no deeper than it
+    // may go).
+    SearchLimits helperLimits;
+    helperLimits.depth = limits.depth;
+    helperLimits.infinite = true;
+    std::atomic<bool> helpersStop{false};
+    std::vector<Board> boards(helperCount, board);
+    std::vector<std::unique_ptr<Searcher>> helpers;
+    std::vector<std::thread> threads;
+    for (int i = 0; i < helperCount; ++i) {
+        helpers.push_back(std::make_unique<Searcher>(boards[i], helperLimits, options, tt, helpersStop, i + 1));
+        main->helpers.push_back(helpers.back().get());
+    }
+    for (auto& helper : helpers)
+        threads.emplace_back([&helper] { helper->run([](const SearchReport&) {}); });
+
+    const Move best = main->run(onIteration);
+    helpersStop = true;
+    for (std::thread& t : threads)
+        t.join();
+    return best;
 }
 
 // The exchange, played out with bitboards instead of moves. `balance` is how
@@ -779,11 +874,11 @@ bool see_at_least(const Board& board, Move m, int threshold) {
 std::vector<Move> line_from_tt(Board board, const TranspositionTable& tt, int maxLength) {
     std::vector<Move> line;
     while (int(line.size()) < maxLength) {
-        const TTEntry* entry = tt.probe(board.key());
-        if (!entry || entry->move.is_null() || !is_legal(board, entry->move))
+        TTEntry entry;
+        if (!tt.probe(board.key(), entry) || entry.move.is_null() || !is_legal(board, entry.move))
             break;
-        board.make_move(entry->move);
-        line.push_back(entry->move);
+        board.make_move(entry.move);
+        line.push_back(entry.move);
         if (board.is_repetition(int(line.size())))
             break;  // going round in a circle
     }

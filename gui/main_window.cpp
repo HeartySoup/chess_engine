@@ -19,6 +19,7 @@
 #include <QPainter>
 #include <QPushButton>
 #include <QSaveFile>
+#include <QThread>
 #include <QSettings>
 #include <QSignalBlocker>
 #include <QSpinBox>
@@ -151,7 +152,9 @@ QString score_text(const AnalysisLine& line) {
 }  // namespace
 
 MainWindow::MainWindow(const QString& engineProgram) {
-    engine = new Engine(engineProgram, this);
+    // The live analysis thinks with one thread per processor core. (Most
+    // processors report two "threads" per core, but those share the core.)
+    engine = new Engine(engineProgram, this, 128, std::clamp(QThread::idealThreadCount() / 2, 1, 8));
     evalBar = new EvalBar;
     boardWidget = new BoardWidget;
     engineButton = new QPushButton("Engine");

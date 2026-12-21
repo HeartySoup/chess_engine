@@ -56,6 +56,8 @@ struct SearchLimits {
 // gives exactly the same scores as plain minimax (the tests check this).
 struct SearchOptions {
     bool history = true;     // order quiet moves by how often they caused cutoffs before
+    bool continuationHistory = false; // ...and by how they did as answers to the moves just played
+                                      // (off: no gain in matches, -3 +- 15 over 1000 games)
     bool pvs = true;         // principal variation search: prove other moves worse cheaply
     bool aspiration = true;  // start each depth with a narrow window around the last score
     bool nullMove = true;    // null-move pruning: skip positions that are good even after passing
@@ -68,7 +70,10 @@ struct SearchOptions {
     bool iir = true;              // internal iterative reduction: less depth where the table knows no move
     EvalOptions eval;        // which evaluation terms are on (see evaluate.h)
     int multiPv = 1;         // how many of the best moves to report, each with its score and line
+    int threads = 1;         // how many threads search together (see search() in search.cpp)
 };
+
+inline constexpr int MAX_THREADS = 64;
 
 // What happened during a search, for people curious about how it went.
 struct SearchStats {
@@ -116,6 +121,8 @@ struct SearchReport {
 //   tt           the transposition table. It's kept between searches, so
 //                what one search learns helps the next.
 //   stop         another thread can set this to true to end the search early
+//                (with options.threads > 1, the search starts helper threads of
+//                its own, and they're done before it returns)
 //   onIteration  called after each completed depth, to report progress
 Move search(Board board, const SearchLimits& limits, const SearchOptions& options,
             TranspositionTable& tt, const std::atomic<bool>& stop,
