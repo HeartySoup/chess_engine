@@ -290,7 +290,7 @@ MainWindow::MainWindow(const QString& engineProgram) {
     engineButton->setToolTip("The engine thinks along (E)");
     arrowsButton = new QPushButton("Arrows");
     arrowsButton->setCheckable(true);
-    arrowsButton->setToolTip("Arrows for the engine's best moves (A)");
+    arrowsButton->setToolTip("Arrows for the engine's best moves (Shift+A)");
     lineCountBox = new QSpinBox;
     lineCountBox->setRange(1, MAX_LINES);
     lineCountBox->setValue(QSettings().value("lines", 3).toInt());
@@ -601,10 +601,13 @@ void MainWindow::make_actions() {
     add(file, "Games from Chess.com or &Lichess...", { QKeySequence("Ctrl+L") }, &MainWindow::load_account);
 
     movesMenu = menuBar()->addMenu("&Moves");
-    startAction = add(movesMenu, "To the &start", { QKeySequence("Home") }, [this] { go_to(line.front()); });
-    backAction = add(movesMenu, "&Back", { QKeySequence("Left"), QKeySequence("Ctrl+Z") }, &MainWindow::back);
-    forwardAction = add(movesMenu, "&Forward", { QKeySequence("Right"), QKeySequence("Ctrl+Y") }, &MainWindow::forward);
-    endAction = add(movesMenu, "To the &end", { QKeySequence("End") }, [this] { go_to(line.back()); });
+    // Also with W A S D, the keys games use for the arrow keys: A and D step,
+    // W and S jump to the start and the end. (Not Up and Down themselves: the
+    // list of games and the Lines box need those.)
+    startAction = add(movesMenu, "To the &start", { QKeySequence("Home"), QKeySequence("W") }, [this] { go_to(line.front()); });
+    backAction = add(movesMenu, "&Back", { QKeySequence("Left"), QKeySequence("A"), QKeySequence("Ctrl+Z") }, &MainWindow::back);
+    forwardAction = add(movesMenu, "&Forward", { QKeySequence("Right"), QKeySequence("D"), QKeySequence("Ctrl+Y") }, &MainWindow::forward);
+    endAction = add(movesMenu, "To the &end", { QKeySequence("End"), QKeySequence("S") }, [this] { go_to(line.back()); });
     startAction->setIconText("|<");  // what the buttons say
     backAction->setIconText("<");
     forwardAction->setIconText(">");
@@ -629,7 +632,7 @@ void MainWindow::make_actions() {
     // The arrows: on or off, in the menu and with the button by the engine.
     arrowsAction = view->addAction("Show &arrows");
     arrowsAction->setCheckable(true);
-    arrowsAction->setShortcut(QKeySequence("A"));
+    arrowsAction->setShortcut(QKeySequence("Shift+A"));  // A alone steps back
     connect(arrowsAction, &QAction::toggled, this, &MainWindow::show_arrows);
     view->addSeparator();
     QMenu* colors = view->addMenu("&Board colors");

@@ -438,6 +438,19 @@ int main(int argc, char* argv[]) {
         CHECK(wait_until([&] { return !broken.button("Engine")->isChecked(); }));
     }
 
+    // ---- 12a. W A S D step through the moves like the arrow keys ----
+    {
+        const auto keys = [&](const char* name) {
+            const QList<QKeySequence> all = ui.action(name)->shortcuts();
+            QStringList text;
+            for (const QKeySequence& k : all) text << k.toString();
+            return text;
+        };
+        CHECK(keys("Back").contains("A") && keys("Forward").contains("D"));
+        CHECK(keys("To the start").contains("W") && keys("To the end").contains("S"));
+        CHECK(ui.action("Show arrows")->shortcut().toString() == "Shift+A");
+    }
+
     // ---- 12b. Arrows on and off: the button and the menu say the same ----
     CHECK(ui.button("Arrows")->isChecked() && ui.action("Show arrows")->isChecked());
     ui.action("Show arrows")->trigger(); CHECK(!ui.button("Arrows")->isChecked() && !ui.action("Show arrows")->isChecked());
