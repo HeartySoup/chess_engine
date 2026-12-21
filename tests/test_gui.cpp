@@ -153,7 +153,7 @@ struct Ui {
 
     QPushButton* button(const char* text) {
         for (QPushButton* b : window.findChildren<QPushButton*>())
-            if (b->text() == text) return b;
+            if (b->text() == text || b->toolTip() == text) return b;  // a button with a picture has only a tip
         std::printf("FAIL no button \"%s\"\n", text);
         std::exit(1);
     }
@@ -166,7 +166,7 @@ struct Ui {
     void back(int times = 1) { while (times-- > 0) action("Back")->trigger(); }
     void forward(int times = 1) { while (times-- > 0) action("Forward")->trigger(); }
     // The move list as plain text, one line per paragraph.
-    std::string move_text() const { return moves->toPlainText().replace(QChar::Nbsp, ' ').toStdString(); }
+    std::string move_text() const { return moves->text().toStdString(); }
     void click_move(int node, Qt::MouseButton button = Qt::LeftButton) {
         const QPointF at = moves->move_rect(node).center();
         QMouseEvent press(QEvent::MouseButtonPress, at, moves->viewport()->mapToGlobal(at), button, button, Qt::NoModifier);
@@ -436,7 +436,7 @@ int main(int argc, char* argv[]) {
     CHECK(ui.games->item(0)->text() == u"1. M\u00FCller \u2013 B, 1-0"); CHECK(ui.window.windowTitle() == "games.pgn[*] - Chess analysis");
     ui.games->setCurrentRow(1);
     CHECK(ui.shows("(1999)")); ui.action("To the end")->trigger(); ui.picture("file");
-    CHECK(ui.moves->toPlainText().replace(QChar::Nbsp, ' ') == u"1. c4 Nice (e.g. 1... e5) 1... c5 2. g3!\n2. b3 b6 (2... e5 \u2A72)\n2... g6");
+    CHECK(ui.moves->text() == u"1. c4 Nice (e.g. 1... e5) 1... c5 2. g3!\n2. b3 b6 (2... e5 \u2A72)\n2... g6");
     ui.drag("f1", "g2"); CHECK(ui.window.isWindowModified());
     ui.games->setCurrentRow(0); ui.games->setCurrentRow(1);
     CHECK(ui.move_text().ends_with("2... g6 3. Bg2")); CHECK(ui.window.isWindowModified());  // the change is still there
@@ -510,7 +510,7 @@ int main(int argc, char* argv[]) {
     run_for(50);
     CHECK(ui.best().depth >= depthBefore);                         // the engine on the board just went on
     CHECK(ui.move_text().find("Ke7??\n2... ") != std::string::npos);  // with something better
-    CHECK(ui.moves->toPlainText().contains("Ke7??")); CHECK(!ui.window.isWindowModified());  // no file
+    CHECK(ui.moves->text().contains("Ke7??")); CHECK(!ui.window.isWindowModified());  // no file
     CHECK_FEN("rnbqkbnr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNBQKBNR w KQkq e6 0 2");                  // still where it was
     ui.click_move(4); CHECK(ui.shows("2... Ke7 is a blunder: from ")); CHECK(ui.shows(" to #1. Better was 2... ")); ui.picture("review_short");
     // The graph: click a move, drag to another, and it knows the end of the game.
@@ -520,7 +520,7 @@ int main(int argc, char* argv[]) {
     point_at(0, QEvent::MouseMove, Qt::NoButton); CHECK(ui.status() == "Checkmate, White wins");  // just looking
     point_at(0, QEvent::MouseButtonPress, Qt::LeftButton); CHECK_FEN(START_FEN); CHECK(ui.shows("The start: "));
     // Another review doesn't add things twice.
-    reviewButton()->click(); CHECK(review_done()); CHECK(ui.moves->toPlainText().count("Ke7??") == 1); CHECK(!ui.moves->toPlainText().contains("????"));
+    reviewButton()->click(); CHECK(review_done()); CHECK(ui.moves->text().count("Ke7??") == 1); CHECK(!ui.moves->text().contains("????"));
     // Deleting a move: the part before it stays.
     ui.click_move(4); ui.action("Delete from here on")->trigger();
     CHECK(graph->isVisible()); CHECK(ui.shows("2. Qh5"));
@@ -535,7 +535,7 @@ int main(int argc, char* argv[]) {
     CHECK(ui.window.open_text(longer)); reviewButton()->click();
     CHECK(wait_until([&] { return reviewer->done() >= 3; })); ui.picture("review_running");
     reviewButton()->click(); CHECK(!reviewer->running()); CHECK(graph->isVisible()); CHECK(reviewButton()->text() == "Review game");
-    const QString stopped = ui.moves->toPlainText(); run_for(200); CHECK(ui.moves->toPlainText() == stopped); CHECK(!stopped.contains('?'));
+    const QString stopped = ui.moves->text(); run_for(200); CHECK(ui.moves->text() == stopped); CHECK(!stopped.contains('?'));
     reviewButton()->click(); CHECK(ui.window.open_text(shortGame)); CHECK(!reviewer->running()); run_for(200); CHECK(!graph->isVisible());
     // In a file it counts as a change, and it's saved with the game.
     write(QByteArray(longer) + "\n"); CHECK(ui.window.open_file(path)); reviewButton()->click(); CHECK(review_done());
@@ -641,7 +641,7 @@ int main(int argc, char* argv[]) {
     const auto corner = [](Ui& of) { return of.board->grab().toImage().pixelColor(of.center("d4").toPoint() - QPoint(0, of.board->height() / 8 * 3 / 8)); };
     ui.button("Starting position")->click(); if (ui.board->is_flipped()) ui.button("Flip board")->click(); ui.flipped = false;
     CHECK(corner(ui) == board_themes()[0].dark);
-    ui.action("Green")->trigger(); CHECK(corner(ui) == board_themes()[1].dark);
+    ui.action("Ocean")->trigger(); CHECK(corner(ui) == board_themes()[1].dark);
     ui.drag("e2", "e4"); ui.drag("e7", "e5"); ui.drag("g1", "f3"); ui.drag("b8", "c6"); CHECK(ui.wait_for_depth(8));
     ui.action("Light")->trigger(); run_for(50); ui.picture("light");
     ui.action("Dark")->trigger(); run_for(50); ui.picture("dark");

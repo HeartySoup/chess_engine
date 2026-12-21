@@ -16,6 +16,7 @@ class MovesWidget;
 class Engine;
 class Opponent;
 class EvalBar;
+class PlayerBar;
 class QAction;
 class QLabel;
 class QLineEdit;
@@ -23,6 +24,7 @@ class QListWidget;
 class QMenu;
 class QPushButton;
 class QSpinBox;
+class QTabWidget;
 class ReviewGraph;
 class Reviewer;
 struct BoardTheme;
@@ -30,11 +32,14 @@ struct GameChoice;
 struct Analysis;
 
 // ---------------------------------------------------------------------------
-// The program's window: the board with the evaluation bar next to it, and
-// under it what the engine thinks, buttons to step through the moves, and a
-// box with the position as FEN, which you can edit to show another position.
-// On the right are the moves of the game, the review of the game, and if a file
-// with several games is open, a list of those.
+// The program's window, laid out like the chess websites: on the left the
+// board, with the evaluation bar next to it and a bar for each player above
+// and below it. On the right a panel with three tabs:
+//   Analysis: what the engine thinks, the opening, the moves of the game, and
+//             a box with the position as FEN, which you can edit
+//   Review:   the review of the game, with a graph, accuracy and mistakes
+//   Games:    the games of the file, if it has several
+// and under the tabs, buttons to step through the moves and to start things.
 //
 // The window owns the game (`game`) and knows which move you are looking at
 // (`current`). The widgets only show them. Every change goes through go_to,
@@ -117,6 +122,10 @@ private:
     // --- Looks ---
     void flip_board();
     void use_theme(const BoardTheme& theme);
+    // Dark or light colors, as chosen in the menu (or as Windows has them).
+    void use_window_colors(const QString& choice);
+    // The names and the pieces taken, above and below the board.
+    void show_players();
 
     // --- The review ---
     // Starts a review of the main line, or stops the one that is running.
@@ -152,6 +161,7 @@ private:
     // The file that's open: all its games as text. Only the one on the board
     // is ever read in full. Without a file there is just one, the board's.
     QString filePath;
+    QString windowColors;  // the choice in the menu
     std::vector<std::string> games = { "" };
     int gameIndex = 0;
     bool gameEdited = false;   // the game on the board isn't in `games` yet
@@ -171,6 +181,10 @@ private:
     Opponent* opponent;
     EvalBar* evalBar;
     BoardWidget* boardWidget;
+    PlayerBar* topBar;          // the player whose pieces are at the top
+    PlayerBar* bottomBar;
+    QTabWidget* tabs;
+    QPushButton* flipButton;
     QPushButton* engineButton;  // stays down while the engine is on
     QSpinBox* lineCountBox;     // how many lines to look for
     QLabel* depthLabel;         // how deep and how fast it searches
@@ -183,9 +197,18 @@ private:
     QLabel* openingLabel;       // the name of the opening
     QListWidget* gameList;      // only there if the file has several games
     MovesWidget* movesWidget;
+    // The Review tab. Until there is a review, only the hint shows.
+    QLabel* reviewHint;
+    QWidget* reviewBody;
     ReviewGraph* reviewGraph;
-    QLabel* verdictLabel;       // what the review says about the move on the board
-    QLabel* countsLabel;        // how many mistakes each side made
+    QLabel* gradeIcon;          // the review's icon for the move on the board,
+    QLabel* gradeLabel;         // ... its name,
+    QLabel* verdictLabel;       // ... and what the review says about it
+    QLabel* sideNames[2];       // White's and Black's name, over their accuracy
+    QLabel* accuracyLabels[2];
+    static constexpr int GRADES = 7;  // Book to Blunder
+    QLabel* countLabels[GRADES][2];   // how often each side got each grade
+    QLabel* gradeIcons[GRADES];
     QPushButton* reviewButton;
     QPushButton* playButton;
 

@@ -136,6 +136,8 @@ if(BUILD_GUI)
             gui/opponent.cpp gui/opponent.h
             gui/play_dialog.cpp gui/play_dialog.h
             gui/review_graph.cpp gui/review_graph.h
+            gui/player_bar.cpp gui/player_bar.h
+            gui/style.cpp gui/style.h
         )
         target_include_directories(chess_ui PUBLIC gui)
         target_link_libraries(chess_ui PUBLIC chess_core Qt6::Widgets)

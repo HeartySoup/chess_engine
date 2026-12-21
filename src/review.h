@@ -29,6 +29,12 @@ enum class Judgment { FINE, INACCURACY, MISTAKE, BLUNDER };
 // By how many points the player can expect less after the move.
 Judgment judge(double pointsLost);
 
+// A finer word for a move, for the icons of the review, like the websites
+// have. The bad ones are the judgments above. Of the others, a book move is
+// one the list of openings has; the rest say how close it came to the best.
+// NONE: not known (yet).
+enum class Grade { NONE, BOOK, BEST, EXCELLENT, GOOD, INACCURACY, MISTAKE, BLUNDER };
+
 // What the engine says about one position.
 struct PositionScore {
     double points = 0.5;     // what White can expect, from 0 to 1
@@ -42,6 +48,7 @@ struct ReviewedPosition {
     Move played;                         // ... as a move (the null move for the starting position)
     std::string move;                    // ... and as text: "12... Qh4"
     bool whiteMoved = false;             // it was White's move
+    bool book = false;                   // the list of openings has it, and all moves before it
     std::optional<PositionScore> score;  // nothing until the engine has looked at it
     bool lookedCloser = false;           // take_doubtful has given it out
 };
@@ -72,11 +79,23 @@ public:
     // How often this side got this judgment.
     int count(bool white, Judgment judgment) const;
 
+    // The grade of move i. A bad move is always graded by its judgment, even
+    // if it's in the list of openings: those have a few traps too.
+    Grade grade(int i) const;
+    int count(bool white, Grade grade) const;
+
+    // How well this side played, from 0 to 100: the average of its moves,
+    // each worth 100 if it lost nothing and less the more it lost. Nothing
+    // as long as none of its moves has both scores.
+    std::optional<double> accuracy(bool white) const;
+
     // The game has changed: forgets the moves that aren't in its main line any
     // more, and everything after them.
     void keep_common(const Game& game);
 
 private:
+    // Both scores around move i are there.
+    bool known(int i) const { return i >= 1 && positions[i - 1].score && positions[i].score; }
     // By how many points the player can expect less after move i. 0 if it's the
     // engine's own choice, or as long as one of the two scores is missing.
     double points_lost(int i) const;

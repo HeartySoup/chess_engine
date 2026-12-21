@@ -9,14 +9,10 @@
 
 #include "review.h"
 
-// The colors of the three kinds of bad moves. (Chosen so that color-blind
-// people can tell them apart too; the dots also get bigger.)
-QColor judgment_color(Judgment judgment);
-
 // ---------------------------------------------------------------------------
 // A graph of the whole game: how many points White could expect after each
 // move. It's the evaluation bar, once for every move, side by side: the more
-// is white, the better for White. Dots mark the bad moves.
+// is white, the better for White. The review's icons mark the bad moves.
 //
 // Point at it to read about a move, click to go there.
 // ---------------------------------------------------------------------------
@@ -26,7 +22,7 @@ class ReviewGraph : public QWidget {
 public:
     struct Point {
         std::optional<double> points;  // from 0 to 1, or nothing if it isn't known yet
-        Judgment judgment = Judgment::FINE;
+        Grade grade = Grade::NONE;
         QString tip;                   // what to say about it
     };
 

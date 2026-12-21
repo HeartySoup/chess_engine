@@ -2,37 +2,32 @@
 
 #include <QMouseEvent>
 #include <QPainter>
+#include <QPainterPath>
 #include <QPolygonF>
 #include <QToolTip>
 
 #include <algorithm>
 #include <cmath>
 
+#include "style.h"
+
 namespace {
 
-// The same colors as the evaluation bar.
-const QColor WHITE_SIDE(245, 245, 245);
-const QColor BLACK_SIDE(55, 55, 55);
-const QColor MIDDLE(200, 60, 40);
-const QColor CURSOR(0x33, 0x8c, 0xed);
 const QColor UNKNOWN(120, 120, 120);
 
-constexpr int MARGIN = 7;  // room at the sides for a dot on the first or last move
+constexpr int MARGIN = 8;  // room at the sides for an icon on the first or last move
 
-double dot_radius(Judgment judgment) {
-    return judgment == Judgment::BLUNDER ? 5 : judgment == Judgment::MISTAKE ? 4.5 : 4;
+// Only the bad moves get an icon on the graph; a blunder's is the biggest.
+double icon_radius(Grade grade) {
+    switch (grade) {
+    case Grade::BLUNDER: return 7.5;
+    case Grade::MISTAKE: return 6.5;
+    case Grade::INACCURACY: return 6;
+    default: return 0;
+    }
 }
 
 }  // namespace
-
-QColor judgment_color(Judgment judgment) {
-    switch (judgment) {
-    case Judgment::INACCURACY: return QColor(0x33, 0x8c, 0xed);
-    case Judgment::MISTAKE: return QColor(0xf2, 0xa6, 0x00);
-    case Judgment::BLUNDER: return QColor(0xec, 0x46, 0x47);
-    default: return UNKNOWN;
-    }
-}
 
 ReviewGraph::ReviewGraph(QWidget* parent) : QWidget(parent) {
     setMouseTracking(true);  // tell us about the mouse also when no button is down
@@ -65,7 +60,11 @@ int ReviewGraph::index_at(double x) const {
 void ReviewGraph::paintEvent(QPaintEvent*) {
     QPainter painter(this);
     painter.setRenderHint(QPainter::Antialiasing);
-    painter.fillRect(rect(), UNKNOWN);
+    QPainterPath outline;  // round corners
+    outline.addRoundedRect(QRectF(rect()), 6, 6);
+    painter.setClipPath(outline);
+    const Colors& c = colors();
+    painter.fillRect(rect(), c.raised);
 
     // Each stretch of positions that are known: black, with White's part on it.
     const int count = int(points.size());
@@ -81,29 +80,30 @@ void ReviewGraph::paintEvent(QPaintEvent*) {
         white << QPointF(left, height()) << QPointF(left, place(first).y());
         for (int i = first; i <= last; ++i) white << place(i);
         white << QPointF(right, place(last).y()) << QPointF(right, height());
-        painter.fillRect(QRectF(left, 0, right - left, height()), BLACK_SIDE);
+        painter.fillRect(QRectF(left, 0, right - left, height()), c.evalBlack);
         painter.setPen(Qt::NoPen);
-        painter.setBrush(WHITE_SIDE);
+        painter.setBrush(c.evalWhite);
         painter.drawPolygon(white);
         first = last;
     }
-    painter.fillRect(QRectF(0, height() / 2.0 - 0.5, width(), 1), MIDDLE);
+    painter.fillRect(QRectF(0, height() / 2.0 - 0.5, width(), 1), QColor(128, 128, 128, 140));
 
     // The move on the board, and the one you point at.
     for (const int index : { hovered, current }) {
         if (index < 0 || index >= int(points.size())) continue;
-        painter.fillRect(QRectF(place(index).x() - 1, 0, 2, height()), index == current ? CURSOR : UNKNOWN);
+        painter.fillRect(QRectF(place(index).x() - 1, 0, 2, height()), index == current ? c.accent : UNKNOWN);
     }
 
-    // Each dot gets a dark ring, to stand out from the white part too.
+    // Each icon gets a dark ring, to stand out from the white part too.
     for (int i = 0; i < int(points.size()); ++i) {
-        if (points[i].judgment == Judgment::FINE) continue;
-        const double radius = dot_radius(points[i].judgment);
+        const double radius = icon_radius(points[i].grade);
+        if (radius == 0) continue;
         QPointF center = place(i);
         center.setY(std::clamp(center.y(), radius + 2, height() - radius - 2));
-        painter.setPen(QPen(BLACK_SIDE, 2));
-        painter.setBrush(judgment_color(points[i].judgment));
-        painter.drawEllipse(center, radius, radius);
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(c.evalBlack);
+        painter.drawEllipse(center, radius + 1.5, radius + 1.5);
+        draw_grade(painter, points[i].grade, QRectF(center.x() - radius, center.y() - radius, 2 * radius, 2 * radius));
     }
 }
 

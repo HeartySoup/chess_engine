@@ -9,6 +9,7 @@
 #include "board.h"
 #include "move.h"
 #include "movegen.h"
+#include "review.h"
 #include "themes.h"
 
 // ---------------------------------------------------------------------------
@@ -43,6 +44,10 @@ public:
     bool is_flipped() const { return flipped; }
 
     void set_theme(const BoardTheme& newTheme);
+
+    // Shows the review's icon for a move in the corner of this square, like
+    // the websites do. NO_SQUARE (or Grade::NONE) for none.
+    void set_badge(Square square, Grade grade);
 
     // While it's locked, no piece can be moved: it's somebody else's turn.
     void set_locked(bool nowLocked);
@@ -99,6 +104,7 @@ private:
     void draw_targets(QPainter& painter) const;
     void draw_arrow(QPainter& painter, int i) const;
     void draw_promotion_choice(QPainter& painter) const;
+    void draw_badge(QPainter& painter) const;
 
     Board board;
     MoveList legalMoves;  // in `board`
@@ -106,6 +112,8 @@ private:
     bool locked = false;
     BoardTheme theme;
     std::vector<Move> arrows;  // most important first
+    Square badgeSquare = NO_SQUARE;
+    Grade badge = Grade::NONE;
 
     Square selected = NO_SQUARE;   // the piece being moved stands here
     bool buttonDown = false;       // the mouse button went down on it and is still down

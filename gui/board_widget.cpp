@@ -6,20 +6,22 @@
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPolygonF>
+#include <QRadialGradient>
 
 #include <algorithm>
 #include <cmath>
 
 #include "pieces.h"
+#include "style.h"
 
 namespace {
 
 // These are drawn over a square. The last number is how solid they are, out
 // of 255: the square still shows through.
-const QColor LAST_MOVE(255, 210, 0, 95);
-const QColor SELECTED(70, 140, 60, 140);
-const QColor CHECK(220, 30, 30, 150);
-const QColor TARGET(30, 60, 20, 90);
+const QColor LAST_MOVE(255, 255, 50, 120);
+const QColor SELECTED(255, 255, 50, 150);
+const QColor CHECK(235, 40, 40, 230);
+const QColor TARGET(0, 0, 0, 40);
 const QColor DIMMED(0, 0, 0, 120);
 const QColor BEST_ARROW(30, 100, 200, 185);
 const QColor OTHER_ARROW(30, 100, 200, 105);
@@ -52,6 +54,13 @@ void BoardWidget::flip() {
 
 void BoardWidget::set_theme(const BoardTheme& newTheme) {
     theme = newTheme;
+    update();
+}
+
+void BoardWidget::set_badge(Square square, Grade grade) {
+    if (square == badgeSquare && grade == badge) return;
+    badgeSquare = grade == Grade::NONE ? NO_SQUARE : square;
+    badge = grade;
     update();
 }
 
@@ -218,6 +227,8 @@ void BoardWidget::paintEvent(QPaintEvent*) {
     // The most important arrow last, so it lies on top where they cross.
     for (int i = int(arrows.size()) - 1; i >= 0; --i) draw_arrow(painter, i);
 
+    draw_badge(painter);
+
     if (dragging) {  // last, so it passes over the other pieces
         QRectF square = square_rect(selected);
         square.moveCenter(mouseAt);
@@ -238,7 +249,14 @@ void BoardWidget::draw_highlights(QPainter& painter) const {
         painter.fillRect(square_rect(board.last_move().from()), LAST_MOVE);
         painter.fillRect(square_rect(board.last_move().to()), LAST_MOVE);
     }
-    if (board.in_check()) painter.fillRect(square_rect(board.king_square(board.side_to_move())), CHECK);
+    if (board.in_check()) {  // a red glow around the king, strongest in the middle
+        const QRectF square = square_rect(board.king_square(board.side_to_move()));
+        QRadialGradient glow(square.center(), square.width() * 0.7);
+        glow.setColorAt(0, CHECK);
+        glow.setColorAt(0.45, QColor(CHECK.red(), CHECK.green(), CHECK.blue(), 150));
+        glow.setColorAt(1, Qt::transparent);
+        painter.fillRect(square, glow);
+    }
     if (selected != NO_SQUARE) painter.fillRect(square_rect(selected), SELECTED);
 }
 
@@ -279,7 +297,7 @@ void BoardWidget::draw_targets(QPainter& painter) const {
         const QRectF square = square_rect(m.to());
         const double size = square.width();
         if (m.is_capture()) {
-            const double thickness = size * 0.08;
+            const double thickness = size * 0.09;
             painter.setPen(QPen(TARGET, thickness));
             painter.setBrush(Qt::NoBrush);
             painter.drawEllipse(square.center(), (size - thickness) / 2, (size - thickness) / 2);
@@ -310,6 +328,18 @@ void BoardWidget::draw_arrow(QPainter& painter, int i) const {
     painter.drawPolygon(QPolygonF({ { start, -half }, { neck, -half }, { neck, -headHalf }, { length, 0 },
                                     { neck, headHalf }, { neck, half }, { start, half } }));
     painter.restore();
+}
+
+// The icon sits in the top right corner of the square, with a soft shadow.
+void BoardWidget::draw_badge(QPainter& painter) const {
+    if (badgeSquare == NO_SQUARE) return;
+    const QRectF square = square_rect(badgeSquare);
+    const double size = square.width() * 0.36;
+    const QRectF circle(square.right() - size - square.width() * 0.02, square.top() + square.width() * 0.02, size, size);
+    painter.setPen(Qt::NoPen);
+    painter.setBrush(QColor(0, 0, 0, 70));
+    painter.drawEllipse(circle.translated(0, size * 0.06));
+    draw_grade(painter, badge, circle);
 }
 
 // Darkens the board and shows the four pieces a pawn can become.

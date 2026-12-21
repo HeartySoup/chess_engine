@@ -1,6 +1,7 @@
 // Tests for the rules of a review (review.h), with scores made up by hand
 // instead of an engine. Prints "all checks passed", or each check that failed.
 
+#include <cmath>
 #include <cstdio>
 #include <string>
 #include <vector>
@@ -69,6 +70,29 @@ int main() {
     CHECK(review.judgment(0) == Judgment::FINE);
     CHECK(review.count(true, Judgment::MISTAKE) == 1); CHECK(review.count(false, Judgment::MISTAKE) == 0);
     CHECK(review.count(false, Judgment::BLUNDER) == 1); CHECK(review.count(false, Judgment::INACCURACY) == 1);
+
+    // ---- Grades and accuracy ----
+    // 1. e4 and 1... e5 are in the list of openings; 2. Qh5 too, but it's a mistake.
+    CHECK(review.at(1).book && review.at(2).book && !review.at(4).book && !review.at(5).book);
+    CHECK(review.grade(0) == Grade::NONE); CHECK(review.grade(1) == Grade::BOOK); CHECK(review.grade(2) == Grade::INACCURACY);
+    CHECK(review.grade(3) == Grade::MISTAKE); CHECK(review.grade(4) == Grade::BLUNDER);
+    CHECK(review.grade(5) == Grade::BEST);  // 3. Qxe5# was the engine's line
+    CHECK(review.count(true, Grade::BOOK) == 1); CHECK(review.count(false, Grade::BLUNDER) == 1);
+    CHECK(review.count(true, Grade::BEST) == 1); CHECK(review.count(true, Grade::GOOD) == 0);
+    {
+        // White lost nothing with 1 and 5, and 0.12 with 3: (100 + 100 + 58.0) / 3.
+        const double white = review.accuracy(true).value_or(-1), black = review.accuracy(false).value_or(-1);
+        CHECK(std::abs(white - 86.0) < 0.1);
+        CHECK(black > 0 && black < white);  // an inaccuracy and a blunder
+        CHECK(!Review(game).accuracy(true));  // no scores: nothing to say
+        Review close(game);
+        score(close, game, 3, 0.50, "Nc6");
+        CHECK(close.grade(4) == Grade::NONE);       // 2... Ke7 isn't in the book, and its score is missing
+        score(close, game, 4, 0.51);
+        CHECK(close.grade(4) == Grade::EXCELLENT);  // lost only 0.01, but it wasn't the best
+        score(close, game, 4, 0.54);
+        CHECK(close.grade(4) == Grade::GOOD);       // 0.04: not yet an inaccuracy
+    }
 
     // ---- Where to look closer: around the moves that lose something ----
     {

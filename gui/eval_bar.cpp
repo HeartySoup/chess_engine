@@ -1,21 +1,14 @@
 #include "eval_bar.h"
 
 #include <QPainter>
+#include <QPainterPath>
 
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
 
 #include "engine.h"
-
-namespace {
-
-const QColor WHITE_SIDE(245, 245, 245);
-const QColor BLACK_SIDE(55, 55, 55);
-const QColor INACTIVE(150, 150, 150);
-const QColor MIDDLE(200, 60, 40);
-
-}  // namespace
+#include "style.h"
 
 // This is the tuner's formula, with the K it found in our own games
 // (tools/tune.cpp). It says more than the score itself: the step from 0 to +2
@@ -60,23 +53,31 @@ void EvalBar::flip() {
 
 void EvalBar::paintEvent(QPaintEvent*) {
     QPainter painter(this);
+    painter.setRenderHint(QPainter::Antialiasing);
+    // Everything is drawn inside a rectangle with round corners.
+    QPainterPath outline;
+    outline.addRoundedRect(QRectF(rect()), 4, 4);
+    painter.setClipPath(outline);
+
+    const Colors& c = colors();
     if (!active) {
-        painter.fillRect(rect(), INACTIVE);
+        painter.fillRect(rect(), c.raised);
         return;
     }
 
     // White's part is at the bottom, or at the top if the board is turned around.
-    const int whiteHeight = int(std::lround(height() * share));
-    painter.fillRect(rect(), BLACK_SIDE);
-    painter.fillRect(0, flipped ? 0 : height() - whiteHeight, width(), whiteHeight, WHITE_SIDE);
-    painter.fillRect(0, height() / 2 - 1, width(), 2, MIDDLE);
+    const double whiteHeight = height() * share;
+    painter.fillRect(rect(), c.evalBlack);
+    painter.fillRect(QRectF(0, flipped ? 0 : height() - whiteHeight, width(), whiteHeight), c.evalWhite);
+    // A small mark in the middle, where the game is even.
+    painter.fillRect(QRectF(0, height() / 2.0 - 1, width() * 0.3, 2), QColor(128, 128, 128, 150));
 
     const bool whiteBetter = share >= 0.5;
     QFont font = painter.font();
-    font.setPixelSize(std::max(9, width() * 2 / 5));
+    font.setPixelSize(std::max(9, std::min(12, width() * 2 / 5)));
     font.setBold(true);
     painter.setFont(font);
-    painter.setPen(whiteBetter ? BLACK_SIDE : WHITE_SIDE);
+    painter.setPen(whiteBetter ? c.evalBlack : c.evalWhite);
     const bool atBottom = whiteBetter != flipped;
-    painter.drawText(rect().adjusted(0, 4, 0, -4), Qt::AlignHCenter | (atBottom ? Qt::AlignBottom : Qt::AlignTop), label);
+    painter.drawText(rect().adjusted(0, 6, 0, -6), Qt::AlignHCenter | (atBottom ? Qt::AlignBottom : Qt::AlignTop), label);
 }

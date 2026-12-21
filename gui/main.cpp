@@ -16,6 +16,8 @@ int main(int argc, char* argv[]) {
     // adds the ".exe" on Windows by itself.)
     MainWindow window(QCoreApplication::applicationDirPath() + "/engine");
     window.show();
+    // "chess_gui game.pgn" opens that file; so does "Open with" in Windows.
+    if (argc > 1) window.open_file(QString::fromLocal8Bit(argv[1]));
 
     // The event loop: waits for something to happen (a click, a key, a
     // resize), calls the code for it, and waits again. It returns when the

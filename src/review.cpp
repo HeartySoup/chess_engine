@@ -1,8 +1,10 @@
 #include "review.h"
 
 #include <algorithm>
+#include <cmath>
 
 #include "notation.h"
+#include "openings.h"
 
 // How much of the better line goes into the game, counting both sides' moves.
 // Enough to see the idea. The end of an engine's line is mostly guesswork.
@@ -19,6 +21,7 @@ Judgment judge(double pointsLost) {
 
 Review::Review(const Game& game) {
     Board board = game.start();
+    bool inBook = true;  // so far every move was in the list of openings
     for (int node : game.line_through(Game::ROOT)) {
         ReviewedPosition position;
         position.node = node;
@@ -28,6 +31,8 @@ Review::Review(const Game& game) {
             position.move = line_to_san(board, { move });
             position.whiteMoved = board.side_to_move() == WHITE;
             board.make_move(move);
+            inBook = inBook && !opening_at(board).empty();
+            position.book = inBook;
         }
         positions.push_back(position);
     }
@@ -39,7 +44,7 @@ int Review::index_of(int node) const {
 }
 
 double Review::points_lost(int i) const {
-    if (i < 1 || !positions[i - 1].score || !positions[i].score) return 0;
+    if (!known(i)) return 0;
     // The engine would have played it too. If it looks worse now, that's only
     // because the engine sees one move further than before.
     const std::vector<Move>& best = positions[i - 1].score->best;
@@ -70,6 +75,42 @@ int Review::count(bool white, Judgment wanted) const {
     int n = 0;
     for (int i = 1; i < size(); ++i) n += positions[i].whiteMoved == white && judgment(i) == wanted;
     return n;
+}
+
+Grade Review::grade(int i) const {
+    if (i < 1) return Grade::NONE;  // the start: no move
+    switch (judgment(i)) {
+    case Judgment::BLUNDER: return Grade::BLUNDER;
+    case Judgment::MISTAKE: return Grade::MISTAKE;
+    case Judgment::INACCURACY: return Grade::INACCURACY;
+    case Judgment::FINE: break;
+    }
+    if (positions[i].book) return Grade::BOOK;  // known without the engine
+    if (!known(i)) return Grade::NONE;
+    const std::vector<Move>& best = positions[i - 1].score->best;
+    if (!best.empty() && best[0] == positions[i].played) return Grade::BEST;
+    return points_lost(i) <= 0.02 ? Grade::EXCELLENT : Grade::GOOD;
+}
+
+int Review::count(bool white, Grade wanted) const {
+    int n = 0;
+    for (int i = 1; i < size(); ++i) n += positions[i].whiteMoved == white && grade(i) == wanted;
+    return n;
+}
+
+std::optional<double> Review::accuracy(bool white) const {
+    // The formula is Lichess's: a move that loses 5% of the points (an
+    // inaccuracy) is worth 80, one that loses 20% (a blunder) about 40.
+    double sum = 0;
+    int moves = 0;
+    for (int i = 1; i < size(); ++i) {
+        if (positions[i].whiteMoved != white || !known(i)) continue;
+        const double lost = std::max(0.0, points_lost(i)) * 100;
+        sum += std::clamp(103.1668 * std::exp(-0.04354 * lost) - 3.1669, 0.0, 100.0);
+        ++moves;
+    }
+    if (moves == 0) return std::nullopt;
+    return sum / moves;
 }
 
 void Review::keep_common(const Game& game) {
