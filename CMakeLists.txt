@@ -120,7 +120,7 @@ if(BUILD_GUI)
         file(GLOB QT_FOLDERS "C:/Qt/6.*/msvc*_64")
         list(APPEND CMAKE_PREFIX_PATH ${QT_FOLDERS})
     endif()
-    find_package(Qt6 6.8 QUIET COMPONENTS Widgets)
+    find_package(Qt6 6.8 QUIET COMPONENTS Widgets Network)
     if(Qt6_FOUND)
         # The window and its parts, in a library so that the app and its test
         # can share them.
@@ -138,9 +138,11 @@ if(BUILD_GUI)
             gui/review_graph.cpp gui/review_graph.h
             gui/player_bar.cpp gui/player_bar.h
             gui/style.cpp gui/style.h
+            gui/online.cpp gui/online.h
+            gui/account_dialog.cpp gui/account_dialog.h
         )
         target_include_directories(chess_ui PUBLIC gui)
-        target_link_libraries(chess_ui PUBLIC chess_core Qt6::Widgets)
+        target_link_libraries(chess_ui PUBLIC chess_core Qt6::Widgets Qt6::Network)
         # AUTOMOC: Qt's "moc" program writes the extra code behind Q_OBJECT.
         set_target_properties(chess_ui PROPERTIES AUTOMOC ON)
         # No short names for Qt's keywords (slots, emit, ...): the engine uses

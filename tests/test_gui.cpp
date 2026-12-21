@@ -4,6 +4,8 @@
 // It runs the real engine too, so engine.exe must be next to this program.
 //
 //   test_gui [folder]     with a folder, it also saves pictures of the window there
+//   test_gui --online     only fetches games from Chess.com and Lichess, over
+//                         the internet, from public accounts
 
 #include <QAction>
 #include <QCheckBox>
@@ -45,6 +47,8 @@
 #include "main_window.h"
 #include "movegen.h"
 #include "moves_widget.h"
+#include "online.h"
+#include "pgn.h"
 #include "opponent.h"
 #include "play_dialog.h"
 #include "review_graph.h"
@@ -70,6 +74,12 @@ static bool wait_until(Condition done, int timeoutMs = 20000) {
     }
     return true;
 }
+// "White - Black, Result" of a PGN text.
+static std::string game_title_line(const std::string& text) {
+    const Game game = read_pgn_tags(text);
+    return game.tag("White") + " - " + game.tag("Black") + ", " + game.tag("Result") + ", " + game.tag("Date");
+}
+
 // Keeps menus and questions off your screen too, just before they would appear.
 struct Hider : QObject {
     bool eventFilter(QObject* object, QEvent* event) override {
@@ -199,9 +209,45 @@ struct Ui {
     }
 };
 
+// Fetches real games from both sites, with the app's own code. Not part of
+// the normal test: it needs the internet, and the games change every day.
+static int online_test() {
+    OnlineGames online;
+    std::vector<std::string> games;
+    QString error;
+    bool done = false;
+    QObject::connect(&online, &OnlineGames::games_ready, [&](const std::vector<std::string>& found) { games = found; done = true; });
+    QObject::connect(&online, &OnlineGames::failed, [&](const QString& reason) { error = reason; done = true; });
+    const auto fetch = [&](Site site, const char* name, int count) {
+        games.clear(); error.clear(); done = false;
+        QElapsedTimer timer; timer.start();
+        online.fetch(site, name, count);
+        CHECK(wait_until([&] { return done; }, 60000));
+        std::printf("%s %s: %d games in %lld ms%s\n", site_name(site).toUtf8().constData(), name, int(games.size()),
+                    (long long)timer.elapsed(), error.isEmpty() ? "" : (", " + error).toUtf8().constData());
+    };
+    const auto check_games = [&](const char* name) {
+        for (const std::string& text : games) {
+            const PgnGame read = read_pgn(text);
+            CHECK(read.error.empty());
+            CHECK(!read.game.node(Game::ROOT).children.empty());  // it has moves
+            const std::string white = read.game.tag("White"), black = read.game.tag("Black");
+            CHECK(QString::fromStdString(white).compare(name, Qt::CaseInsensitive) == 0 || QString::fromStdString(black).compare(name, Qt::CaseInsensitive) == 0);
+        }
+        if (!games.empty()) std::printf("  newest: %s\n", game_title_line(games[0]).c_str());
+    };
+    fetch(Site::CHESS_COM, "hikaru", 30); CHECK(error.isEmpty()); CHECK(games.size() == 30); check_games("hikaru");
+    fetch(Site::LICHESS, "thibault", 10); CHECK(error.isEmpty()); CHECK(games.size() == 10); check_games("thibault");
+    fetch(Site::CHESS_COM, "zz_no_such_player_zz9", 5); CHECK(error.contains("has no player"));
+    fetch(Site::LICHESS, "zz_no_such_player_zz9", 5); CHECK(error.contains("has no player"));
+    std::printf(failures ? "%d FAILURES\n" : "all checks passed\n", failures);
+    return failures != 0;
+}
+
 int main(int argc, char* argv[]) {
     init_attack_tables();
     QApplication app(argc, argv);
+    if (argc > 1 && std::string(argv[1]) == "--online") return online_test();
     // Settings go into a folder of the test's own, not where yours are.
     QTemporaryDir settingsFolder;
     QSettings::setDefaultFormat(QSettings::IniFormat);
@@ -462,6 +508,30 @@ int main(int argc, char* argv[]) {
     CHECK(ui.window.open_text("1. e4 c5")); CHECK(ui.move_text() == "1. e4 c5");
     ui.drag("d2", "d4"); CHECK(!ui.window.isWindowModified());  // no file: nothing to ask about
     CHECK(ui.window.save_file(path)); CHECK(read().ends_with("\n\n1. e4 (1. d4) 1... c5 *\n"));
+    // ---- 14b. Games from an account (what the sites send, without the internet) ----
+    CHECK(chesscom_months(R"({"archives":["https://x/2026/11","https://x/2026/12"]})") == QStringList({ "https://x/2026/11", "https://x/2026/12" }));
+    CHECK(chesscom_months("not json").isEmpty());
+    { const std::vector<std::string> month = chesscom_games(R"({"games":[{"rules":"chess","pgn":"first"},{"rules":"chess960","pgn":"x"},)"
+                                                           R"({"rules":"chess","pgn":"last"}]})");
+      CHECK(month == (std::vector<std::string>{ "last", "first" })); }  // newest first, no Chess960
+    CHECK(valid_account_name("Hikaru") && valid_account_name("my-name_2")); CHECK(!valid_account_name("a b") && !valid_account_name("x/../y") && !valid_account_name(""));
+    CHECK(time_control_text("600") == "Rapid 10 min"); CHECK(time_control_text("180+2") == "Blitz 3|2"); CHECK(time_control_text("60") == "Bullet 1 min");
+    CHECK(time_control_text("90+1") == "Bullet 1.5|1"); CHECK(time_control_text("1/86400") == "Daily"); CHECK(time_control_text("-").isEmpty());
+    CHECK(time_control_text("5400+30") == "Classical 90|30"); CHECK(time_control_text("15") == "Bullet 15 s");
+    { const std::string won = "[Date \"2026.12.01\"]\n[White \"Hikaru\"]\n[Black \"Other\"]\n[Result \"1-0\"]\n[WhiteElo \"3440\"]\n[BlackElo \"2730\"]\n"
+                              "[TimeControl \"300\"]\n\n1. e4 e5 1-0\n";
+      const std::string lost = "[White \"Other\"]\n[Black \"hikaru\"]\n[Result \"1-0\"]\n[TimeControl \"180+2\"]\n\n1. d4 d5 1-0\n";
+      if (ui.board->is_flipped()) ui.button("Flip board")->click();
+      ui.window.open_account_games({ won, lost }, "Hikaru", "Chess.com");
+      CHECK(ui.games->isVisible() && ui.games->count() == 2);
+      CHECK(ui.games->item(0)->text() == u"1. Hikaru (3440) \u2013 Other (2730), 1-0\n2026.12.01 \u00B7 Blitz 5 min \u00B7 Won");
+      CHECK(ui.games->item(1)->text() == u"2. Other \u2013 hikaru, 1-0\nBlitz 3|2 \u00B7 Lost");  // names in any case
+      CHECK(ui.window.windowTitle() == "Hikaru on Chess.com[*] - Chess analysis"); CHECK(!ui.board->is_flipped());
+      ui.games->setCurrentRow(1); CHECK(ui.board->is_flipped()); CHECK(ui.move_text() == "1. d4 d5");  // Hikaru had Black
+      ui.games->setCurrentRow(0); CHECK(!ui.board->is_flipped());
+      ui.picture("account");
+      ui.button("Starting position")->click(); CHECK(ui.window.windowTitle() == "Chess analysis"); }
+
     // A big file, and a long game with its list scrolled to the move.
     { std::string big; for (int i = 0; i < 5000; ++i) big += "[White \"W" + std::to_string(i) + "\"]\n[Black \"B\"]\n\n1. e4 e5 2. Nf3 Nc6 3. Bb5 a6 *\n\n";
       QElapsedTimer timer; timer.start(); CHECK(ui.window.open_text(QString::fromStdString(big))); CHECK(ui.games->count() == 5000);

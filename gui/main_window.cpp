@@ -41,9 +41,11 @@
 #include "board_widget.h"
 #include "engine.h"
 #include "eval_bar.h"
+#include "account_dialog.h"
 #include "levels.h"
 #include "moves_widget.h"
 #include "notation.h"
+#include "online.h"
 #include "openings.h"
 #include "opponent.h"
 #include "pgn.h"
@@ -145,6 +147,35 @@ QString game_title(const Game& game) {
     return title;
 }
 
+// A game in the list of games: who played, with their ratings, and the
+// result. Under it, if the game knows them, when it was played, how fast,
+// and how it went for the account's player:
+//   "3. Hikaru (3440) – petrgnojek (2730), 1-0
+//    2026.12.01 · Blitz 5 min · Won"
+QString game_row(const Game& game, int number, const QString& account) {
+    const auto tag = [&](const QString& name) {
+        const QString value = QString::fromStdString(game.tag(name.toStdString()));
+        return value.startsWith('?') || value == "-" || value == "*" ? QString() : value;
+    };
+    const auto player = [&](const QString& side) {
+        const QString name = tag(side), rating = tag(side + "Elo");
+        return (name.isEmpty() ? "?" : name) + (rating.isEmpty() ? "" : " (" + rating + ")");
+    };
+    QString row = QString("%1. ").arg(number);
+    if (tag("White").isEmpty() && tag("Black").isEmpty()) row += tag("Event").isEmpty() ? "(no names)" : tag("Event");
+    else row += player("White") + u" \u2013 " + player("Black");
+    const QString result = tag("Result");
+    if (!result.isEmpty()) row += ", " + result;
+
+    QStringList details;
+    if (QString date = tag("Date"); !date.isEmpty()) details << date.remove(".??");  // "1999.??.??" is 1999
+    if (const QString clock = time_control_text(tag("TimeControl")); !clock.isEmpty()) details << clock;
+    const bool white = tag("White").compare(account, Qt::CaseInsensitive) == 0;
+    if (!account.isEmpty() && !result.isEmpty() && (white || tag("Black").compare(account, Qt::CaseInsensitive) == 0))
+        details << (result == "1-0" ? (white ? "Won" : "Lost") : result == "0-1" ? (white ? "Lost" : "Won") : "Draw");
+    return details.isEmpty() ? row : row + "\n" + details.join(u" \u00B7 ");
+}
+
 QString result_text(double whitePoints) {
     return whitePoints == 1 ? "1-0" : whitePoints == 0 ? "0-1" : QString(u"\u00BD-\u00BD");
 }
@@ -201,6 +232,12 @@ MainWindow::MainWindow(const QString& engineProgram) {
     titleLabel->setWordWrap(true);
     gameList = new QListWidget;
     gameList->setUniformItemSizes(true);  // quicker with thousands of games
+    gameList->setToolTip("Click a game to see it, double-click to review it");
+    gamesHint = named_label("hint", "Open a file with several games (Ctrl+O), or load the games of a Chess.com or Lichess account.");
+    gamesHint->setWordWrap(true);
+    gamesHint->setAlignment(Qt::AlignCenter);
+    accountButton = new QPushButton("Games from Chess.com or Lichess...");
+    online = new OnlineGames(this);
     openingLabel = new CutLabel;
     openingLabel->setObjectName("opening");
     movesWidget = new MovesWidget;
@@ -336,7 +373,14 @@ MainWindow::MainWindow(const QString& engineProgram) {
     tabs = new QTabWidget;
     tabs->addTab(analysis, "Analysis");
     tabs->addTab(reviewScroll, "Review");
-    tabs->addTab(gameList, "Games");
+    auto* gamesPage = new QWidget;
+    auto* gamesColumn = new QVBoxLayout(gamesPage);
+    gamesColumn->setContentsMargins(0, 12, 0, 0);
+    gamesColumn->addWidget(accountButton);
+    gamesColumn->addWidget(gamesHint);
+    gamesColumn->addWidget(gameList, 1);
+    gamesColumn->addStretch(0);
+    tabs->addTab(gamesPage, "Games");
 
     auto* buttons = new QHBoxLayout;
     buttons->setSpacing(6);
@@ -397,6 +441,14 @@ MainWindow::MainWindow(const QString& engineProgram) {
     connect(movesWidget, &MovesWidget::move_clicked, boardWidget, [this] { boardWidget->setFocus(); });
     connect(movesWidget, &MovesWidget::menu_wanted, this, [this](const QPoint& at) { movesMenu->popup(at); });
     connect(gameList, &QListWidget::currentRowChanged, this, &MainWindow::choose_game);
+    connect(gameList, &QListWidget::itemDoubleClicked, this, [this] { if (!reviewer->running()) review_game(); });
+    connect(accountButton, &QPushButton::clicked, this, &MainWindow::load_account);
+    connect(online, &OnlineGames::games_ready, this, &MainWindow::account_loaded);
+    connect(online, &OnlineGames::failed, this, [this](const QString& reason) {
+        accountButton->setEnabled(true);
+        gamesHint->setText(reason);
+        statusBar()->showMessage(reason);
+    });
     connect(flipButton, &QPushButton::clicked, this, &MainWindow::flip_board);
 
     connect(engineButton, &QPushButton::toggled, this, &MainWindow::update_engine);
@@ -457,6 +509,8 @@ void MainWindow::make_actions() {
     add(file, "&Copy game", { QKeySequence("Ctrl+C") },
         [this] { QGuiApplication::clipboard()->setText(QString::fromStdString(write_pgn(game))); });
     add(file, "&Paste game or position", { QKeySequence("Ctrl+V") }, &MainWindow::paste_game);
+    file->addSeparator();
+    add(file, "Games from Chess.com or &Lichess...", { QKeySequence("Ctrl+L") }, &MainWindow::load_account);
 
     movesMenu = menuBar()->addMenu("&Moves");
     startAction = add(movesMenu, "To the &start", { QKeySequence("Home") }, [this] { go_to(line.front()); });
@@ -573,6 +627,7 @@ void MainWindow::load_start_position() {
 void MainWindow::new_game(const Board& start) {
     game = Game(start);
     filePath.clear();
+    accountName.clear();
     games = { "" };
     gameIndex = 0;
     gameEdited = gameDamaged = losesText = false;
@@ -712,6 +767,12 @@ bool MainWindow::open_text(const QString& text, const QString& path) {
         return false;
     }
 
+    accountName.clear();
+    open_games(std::move(found), path);
+    return true;
+}
+
+void MainWindow::open_games(std::vector<std::string> found, const QString& path) {
     games = std::move(found);
     filePath = path;
     gameEdited = losesText = false;
@@ -719,20 +780,50 @@ bool MainWindow::open_text(const QString& text, const QString& path) {
     show_games();
     load_game(0);
     if (games.size() > 1) tabs->setCurrentIndex(2);  // the list of games
-    return true;
+}
+
+void MainWindow::load_account() {
+    const std::optional<AccountChoice> choice = ask_for_account(this);
+    if (!choice || !may_leave()) return;
+    accountButton->setEnabled(false);
+    const QString loading = QString("Loading the games of %1 from %2...").arg(choice->name, site_name(choice->site));
+    gamesHint->setText(loading);
+    gamesHint->show();
+    statusBar()->showMessage(loading);
+    tabs->setCurrentIndex(2);
+    online->fetch(choice->site, choice->name, choice->count);
+}
+
+void MainWindow::account_loaded(const std::vector<std::string>& found) {
+    accountButton->setEnabled(true);
+    if (found.empty()) {
+        gamesHint->setText("No games found.");
+        statusBar()->showMessage("No games found");
+        return;
+    }
+    // You may have started something else while they were coming.
+    if (!may_leave()) return;
+    open_account_games(found, online->name_fetched(), site_name(online->site_fetched()));
+    statusBar()->showMessage(QString("%1 games of %2 from %3").arg(found.size()).arg(accountName, accountSite));
+}
+
+void MainWindow::open_account_games(std::vector<std::string> found, const QString& name, const QString& site) {
+    accountName = name;
+    accountSite = site;
+    open_games(std::move(found), QString());
 }
 
 void MainWindow::show_games() {
     // Filling the list would look like choosing games, so no signals meanwhile.
     const QSignalBlocker quiet(gameList);
     gameList->clear();
-    if (games.size() > 1) {
-        for (std::size_t i = 0; i < games.size(); ++i) {
-            const QString title = game_title(read_pgn_tags(games[i]));
-            gameList->addItem(QString("%1. %2").arg(i + 1).arg(title.isEmpty() ? "(no names)" : title));
-        }
-    }
-    tabs->setTabVisible(2, games.size() > 1);  // the Games tab
+    if (games.size() > 1)
+        for (std::size_t i = 0; i < games.size(); ++i) gameList->addItem(game_row(read_pgn_tags(games[i]), int(i) + 1, accountName));
+    gameList->setVisible(games.size() > 1);
+    gamesHint->setVisible(games.size() <= 1);
+    if (games.size() <= 1)
+        gamesHint->setText("Open a file with several games (Ctrl+O), or load the games of a Chess.com or Lichess account. "
+                           "Double-click a game to review it.");
     show_file_name();
 }
 
@@ -747,6 +838,12 @@ void MainWindow::load_game(int index) {
         gameList->setCurrentRow(index);
     }
     show_game();
+    // The account's player at the bottom of the board, as on the websites.
+    if (!accountName.isEmpty()) {
+        const bool black = QString::fromStdString(game.tag("Black")).compare(accountName, Qt::CaseInsensitive) == 0;
+        const bool white = QString::fromStdString(game.tag("White")).compare(accountName, Qt::CaseInsensitive) == 0;
+        if ((black || white) && boardWidget->is_flipped() != black) flip_board();
+    }
     if (gameDamaged) statusBar()->showMessage("Not everything could be read: " + QString::fromStdString(read.error));
 }
 
@@ -835,7 +932,9 @@ void MainWindow::closeEvent(QCloseEvent* event) {
 
 void MainWindow::show_file_name() {
     // Qt shows the [*] as a * while setWindowModified is true.
-    setWindowTitle(filePath.isEmpty() ? "Chess analysis" : QFileInfo(filePath).fileName() + "[*] - Chess analysis");
+    if (!filePath.isEmpty()) setWindowTitle(QFileInfo(filePath).fileName() + "[*] - Chess analysis");
+    else if (!accountName.isEmpty()) setWindowTitle(accountName + " on " + accountSite + "[*] - Chess analysis");
+    else setWindowTitle("Chess analysis");
 }
 
 // ---------------------------------------------------------------------------

@@ -13,6 +13,7 @@
 
 class BoardWidget;
 class MovesWidget;
+class OnlineGames;
 class Engine;
 class Opponent;
 class EvalBar;
@@ -56,6 +57,11 @@ public:
     // return false and everything stays as it was.
     bool open_file(const QString& path);
     bool open_text(const QString& text, const QString& path = QString());
+    // Shows these games (as PGN texts), the first one on the board.
+    void open_games(std::vector<std::string> found, const QString& path);
+    // ... games of this account, newest first. Its player comes at the bottom
+    // of the board, and the list says which games they won.
+    void open_account_games(std::vector<std::string> found, const QString& name, const QString& site);
     // Writes all games that are open to this file.
     bool save_file(const QString& path);
     // Starts a game against the engine.
@@ -97,6 +103,9 @@ private:
     bool save();
     bool save_as();
     void paste_game();
+    // Asks for a Chess.com or Lichess account, and fetches its games.
+    void load_account();
+    void account_loaded(const std::vector<std::string>& found);
     // Asks whether to save, if a file has changes that would be lost. False if
     // the user would rather stay.
     bool may_leave();
@@ -162,6 +171,8 @@ private:
     // is ever read in full. Without a file there is just one, the board's.
     QString filePath;
     QString windowColors;  // the choice in the menu
+    // The games came from this account, not a file. "" if they didn't.
+    QString accountName, accountSite;
     std::vector<std::string> games = { "" };
     int gameIndex = 0;
     bool gameEdited = false;   // the game on the board isn't in `games` yet
@@ -196,6 +207,9 @@ private:
     QLabel* titleLabel;         // who played, and the result
     QLabel* openingLabel;       // the name of the opening
     QListWidget* gameList;      // only there if the file has several games
+    QLabel* gamesHint;          // ... and if not, this says what the tab is for
+    QPushButton* accountButton;
+    OnlineGames* online;
     MovesWidget* movesWidget;
     // The Review tab. Until there is a review, only the hint shows.
     QLabel* reviewHint;
