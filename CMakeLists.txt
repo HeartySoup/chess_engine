@@ -43,6 +43,7 @@ set(CORE_FILES
     src/openings.cpp
     src/levels.cpp
     src/tactics.cpp
+    src/explain.cpp
 )
 add_library(chess_core STATIC ${CORE_FILES})
 target_include_directories(chess_core PUBLIC src)
@@ -107,6 +108,8 @@ add_fast_program(tune tools/tune.cpp)
 # Measures the tactic detector (src/tactics.h) against the Lichess puzzle
 # database, which has to be downloaded first (see the top of the file).
 add_fast_program(tactics_check tools/tactics_check.cpp)
+# ... and the review's explanations around it: engine line, cut, names.
+add_fast_program(explain_check tools/explain_check.cpp)
 
 # Plays two engines against each other, to measure whether a change helps.
 # Windows only: it starts the engines as separate programs. It reads its

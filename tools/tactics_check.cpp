@@ -2,24 +2,21 @@
 // database: for each theme, how often we name it where Lichess does, and
 // where it doesn't.
 //
-// The database is free to use (CC0): https://database.lichess.org/#puzzles
-// Download lichess_db_puzzle.csv.zst and unpack it to data/lichess_db_puzzle.csv.
+// The database: see tools/puzzles.h.
 //
 //   tactics_check [file] [--set dev|test|all] [--limit N] [--threads N]
 //                 [--show THEME fp|fn|tp [COUNT]]
 //
-// The puzzles are split in two by their id: a tenth are the test set, kept
-// for the final measurement, and the rest are for development: looking at
-// mistakes and changing the rules. Rules tuned while looking at the test set
-// would look better there than they are.
+// The puzzles are split in two by their id (see in_test_set): a tenth are
+// the test set, kept for the final measurement, and the rest are for
+// development: looking at mistakes and changing the rules.
 //
 // --show prints puzzles for one theme: fp = we named it and Lichess didn't,
 // fn = Lichess named it and we didn't, tp = both did.
 //
-// Each puzzle line: PuzzleId,FEN,Moves,Rating,RatingDeviation,Popularity,NbPlays,Themes,GameUrl,OpeningTags,...
-// Moves are in UCI. The first is the opponent's move that sets the puzzle
-// up; the solution starts with the second. That's exactly find_tactics'
-// default: the attacker's first move is line[1].
+// A puzzle's first move is the opponent's move that sets it up; the solution
+// starts with the second. That's exactly find_tactics' default: the
+// attacker's first move is line[1].
 
 #include <algorithm>
 #include <bit>
@@ -39,6 +36,7 @@
 #include "bitboard.h"
 #include "board.h"
 #include "notation.h"
+#include "puzzles.h"
 #include "tactics.h"
 
 namespace {
@@ -155,32 +153,6 @@ std::string mate_features(const Board& b, Move last, const std::vector<Tactic>& 
     return bits;
 }
 
-struct Puzzle {
-    std::string id, fen, moves, themes;
-};
-
-std::vector<std::string> split(const std::string& s, char sep) {
-    std::vector<std::string> parts;
-    std::string part;
-    std::istringstream in(s);
-    while (std::getline(in, part, sep)) parts.push_back(part);
-    return parts;
-}
-
-bool parse_puzzle(const std::string& line, Puzzle& p) {
-    const auto f = split(line, ',');
-    if (f.size() < 8 || f[0] == "PuzzleId") return false;
-    p = {f[0], f[1], f[2], f[7]};
-    return true;
-}
-
-// Which set a puzzle is in: a tenth of them (by a hash of the id) are the test set.
-bool in_test_set(const std::string& id) {
-    std::uint32_t h = 2166136261u;
-    for (char c : id) h = (h ^ std::uint8_t(c)) * 16777619u;
-    return h % 10 == 0;
-}
-
 struct Counts {
     long long tp = 0, fp = 0, fn = 0;
 };
@@ -231,26 +203,11 @@ std::string describe(const Puzzle& p, const Board& start, const std::vector<Move
 
 void check_puzzle(const Puzzle& p, long long index, const Settings& st, Results& r) {
     Board board;
-    if (!board.set_fen(p.fen)) { ++r.skipped; return; }
     std::vector<Move> line;
-    Board b = board;
-    for (const std::string& u : split(p.moves, ' ')) {
-        const Move m = parse_uci(b, u);
-        if (m.is_null()) { ++r.skipped; return; }
-        line.push_back(m);
-        b.make_move(m);
-    }
-    if (line.size() < 2) { ++r.skipped; return; }
-
-    std::set<std::string> theirs;
-    for (const std::string& t : split(p.themes, ' ')) theirs.insert(t);
-    // Every puzzle Lichess's tagger has seen gets one of these. Some puzzles
-    // have lost their themes (only "middlegame" or "endgame" is left), and
-    // comparing with those would count every theme we find as a mistake.
-    if (!theirs.count("mate") && !theirs.count("crushing") && !theirs.count("advantage") && !theirs.count("equality")) {
-        ++r.untagged;
-        return;
-    }
+    if (!read_puzzle_line(p, board, line)) { ++r.skipped; return; }
+    bool tagged = false;
+    const std::set<std::string> theirs = puzzle_themes(p, tagged);
+    if (!tagged) { ++r.untagged; return; }
     const std::vector<Tactic> found = find_tactics(board, line, 1);
     bool ours[MOTIF_NB] = {};
     for (const Tactic& t : found) ours[int(t.motif)] = true;

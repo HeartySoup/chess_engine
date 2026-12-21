@@ -1,0 +1,41 @@
+{
+  "version": 3,
+  "configurePresets": [
+    {
+      "name": "windows-base",
+      "description": "What both builds share: Ninja and the Visual Studio compiler, each build in its own folder under out/",
+      "hidden": true,
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/out/build/${presetName}",
+      "installDir": "${sourceDir}/out/install/${presetName}",
+      "architecture": { "value": "x64", "strategy": "external" },
+      "cacheVariables": {
+        "CMAKE_C_COMPILER": "cl.exe",
+        "CMAKE_CXX_COMPILER": "cl.exe"
+      },
+      "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Windows" }
+    },
+    {
+      "name": "x64-debug",
+      "displayName": "x64 Debug",
+      "description": "For stepping through the code in the debugger. The engine is still built for speed (FAST_ENGINE), the app is not.",
+      "inherits": "windows-base",
+      "cacheVariables": { "CMAKE_BUILD_TYPE": "Debug" }
+    },
+    {
+      "name": "x64-release",
+      "displayName": "x64 Release",
+      "description": "Everything built for speed, the app and Qt too: for using the app.",
+      "inherits": "windows-base",
+      "cacheVariables": { "CMAKE_BUILD_TYPE": "Release" }
+    }
+  ],
+  "buildPresets": [
+    { "name": "x64-debug", "displayName": "x64 Debug", "configurePreset": "x64-debug" },
+    { "name": "x64-release", "displayName": "x64 Release", "configurePreset": "x64-release" }
+  ],
+  "testPresets": [
+    { "name": "x64-debug", "displayName": "x64 Debug", "configurePreset": "x64-debug", "output": { "outputOnFailure": true } },
+    { "name": "x64-release", "displayName": "x64 Release", "configurePreset": "x64-release", "output": { "outputOnFailure": true } }
+  ]
+}
