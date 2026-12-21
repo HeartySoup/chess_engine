@@ -749,6 +749,23 @@ int main(int argc, char* argv[]) {
     CHECK(ui.moves->text().contains("Ke7??")); CHECK(!ui.window.isWindowModified());  // no file
     CHECK_FEN("rnbqkbnr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNBQKBNR w KQkq e6 0 2");                  // still where it was
     ui.click_move(4); CHECK(ui.shows("2... Ke7 is a blunder")); CHECK(ui.shows("From ")); CHECK(ui.shows(" to #1. Better was 2... ")); ui.picture("review_short");
+    // Why: what the blunder allows, with the line under it. A click on a move
+    // of the line goes there.
+    CHECK(wait_until([&] { return ui.label_text("explanation").startsWith("White mates with 3. Qxe5#"); }, 30000));
+    {
+        QLabel* shown = nullptr;
+        for (QLabel* l : ui.window.findChildren<QLabel*>("line"))
+            if (l->isVisible() && l->text() == "3. Qxe5#") shown = l;
+        CHECK(shown != nullptr);
+        if (shown) {
+            shown->grab();  // drawn once, so it knows where its moves are
+            const QPointF at(shown->fontMetrics().horizontalAdvance("3. ") + 5, shown->height() / 2.0);
+            QMouseEvent press(QEvent::MouseButtonPress, at, shown->mapToGlobal(at), Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+            QCoreApplication::sendEvent(shown, &press);
+            CHECK(ui.status() == "Checkmate, White wins");
+            ui.click_move(4);
+        }
+    }
     // The graph: click a move, drag to another, and it knows the end of the game.
     CHECK(graph->place(5).y() == 0); CHECK(std::abs(graph->place(0).y() - graph->height() / 2.0) < graph->height() / 5.0);
     point_at(3, QEvent::MouseButtonPress, Qt::LeftButton); CHECK(ui.status() == "Black to move"); CHECK(ui.shows("2. Qh5"));
@@ -778,6 +795,12 @@ int main(int argc, char* argv[]) {
     CHECK(ui.window.isWindowModified()); CHECK(ui.window.save_file(path));
     { const std::string saved = read(); CHECK(saved.find("Qxg2") != std::string::npos); CHECK(saved.find(" $4 (") != std::string::npos || saved.find(" $2 (") != std::string::npos); }
     ui.action("To the end")->trigger(); ui.picture("review");
+    // 4. Nxe5? loses: 4... Qg5 attacks the knight and g2 at once. The card
+    // says what Black does (what it wins, or at least its best answer).
+    ui.click_move(7); CHECK(ui.shows("4. Nxe5"));
+    CHECK(wait_until([&] { return ui.label_text("explanation").startsWith("Black"); }, 30000));
+    std::printf("4. Nxe5: %s\n", ui.label_text("explanation").toStdString().c_str());
+    ui.picture("review_explained");
     // Without an engine there's no review, and the rest works.
     reviewButton()->click(); wait_until([&] { return reviewer->done() >= 3; });
     reviewer->findChild<QProcess*>()->kill();

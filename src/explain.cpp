@@ -8,10 +8,6 @@
 #include "movegen.h"
 #include "notation.h"
 
-int explain_variant = 0;
-double explain_margin = 0.7;
-double explain_scale = 1.0;
-
 namespace {
 
 constexpr int VALUE[] = {100, 300, 300, 500, 900, 0};  // by PieceType, as in tactics.cpp
@@ -42,9 +38,20 @@ double wc_cp(double cp) { return 2 / (1 + std::exp(-0.00368208 * cp)) - 1; }
 
 }  // namespace
 
+// Lichess's formula was made for Stockfish's scores, and ours fit it best
+// doubled: then a margin of 0.5 makes our lines end where the puzzles' do
+// most often (measured with tools/explain_check, on puzzles where the engine
+// finds the solution). Undoubled, the margin had to drop to 0.3 for the
+// lines to start at all, and then they ran on past the win.
+constexpr double SCORE_SCALE = 2.0;
+// How much better than the second best the best move must be: Lichess asks
+// 0.7 with Stockfish's deeper look; 0.5 here. Smaller names more, but lets
+// more lines run on past the point.
+constexpr double ONLY_MOVE_MARGIN = 0.5;
+
 double win_chances(LineScore s) {
     if (s.mateIn) return s.mateIn > 0 ? 1 : -1;
-    return wc_cp(s.cp * explain_scale);
+    return wc_cp(s.cp * SCORE_SCALE);
 }
 
 bool is_only_move(LineScore best, const std::optional<LineScore>& second) {
@@ -52,13 +59,10 @@ bool is_only_move(LineScore best, const std::optional<LineScore>& second) {
     // A mate in one: whatever else there is, it doesn't matter much (and
     // several mates in one are all fine to name).
     if (best.mateIn == 1) return true;
-    if (best.mateIn || second->mateIn || explain_variant == 1) return win_chances(best) > win_chances(*second) + explain_margin;
-    // Lichess's test is for positions where the winner has 2 pawns or more.
-    // Ours come from any game, so it's taken around the middle of the two
-    // scores: the gap that counts is the same wherever the game stands.
-    // (Lichess's own range, +2 to +6, asks for a gap of 4 to 5.5 pawns.)
-    const double middle = (best.cp + second->cp) / 2.0;
-    return wc_cp(best.cp - middle) > wc_cp(second->cp - middle) + explain_margin;
+    // Win chances level off near -1 and 1: once a side is far ahead, nothing
+    // stands out any more, and the line ends. That's where the puzzles end too:
+    // after the fork, not after taking the rook.
+    return win_chances(best) > win_chances(*second) + ONLY_MOVE_MARGIN;
 }
 
 WinningLine::WinningLine(const Board& start_, std::vector<Move> before)
@@ -143,13 +147,15 @@ const char* piece_word(PieceType t) {
     }
 }
 
-// "the knight on f6", or "the queen" / "the king" (there's only one, as a rule).
+// "the knight on f6", or "the queen" / "the king".
 std::string the_piece(const Board& b, Square s) {
     const Piece p = b.piece_on(s);
     if (p == NO_PIECE) return "the piece on " + square_to_string(s);
     const PieceType t = type_of(p);
     std::string text = std::string("the ") + piece_word(t);
-    if (t != KING && !(t == QUEEN && std::popcount(b.pieces(color_of(p), QUEEN)) == 1))
+    // The square, unless it's plain which piece it is: the king, or the only
+    // queen on the board (with two, "the queen" could be either side's).
+    if (t != KING && !(t == QUEEN && std::popcount(b.pieces(QUEEN)) == 1))
         text += " on " + square_to_string(s);
     return text;
 }
@@ -185,7 +191,17 @@ std::string count_of(PieceType t, int n) {
 std::string LineStory::what() const {
     if (mateIn > 1) return "mates in " + std::to_string(mateIn);
     if (mateIn == 1) return "mates";
-    return "wins " + won;
+    return won;
+}
+
+std::string LineStory::sentence(const std::string& who) const {
+    if (empty()) return std::string();
+    std::string text = who + " " + what();
+    if (how.empty()) text += (mateIn == 1 ? " with " : ", starting with ") + firstMove;
+    if (!mateName.empty()) text += " (" + mateName + ")";
+    if (how.empty()) return text + ".";
+    for (std::size_t i = 0; i < how.size(); ++i) text += (i ? "; " : ": ") + how[i];
+    return text + ".";
 }
 
 LineStory tell(const Board& start, const std::vector<Move>& line, int firstAttackerMove) {
@@ -201,25 +217,46 @@ LineStory tell(const Board& start, const std::vector<Move>& line, int firstAttac
     const Color attacker = before[firstAttackerMove].side_to_move(), defender = opposite(attacker);
     const Board& end = before.back();
 
+    story.firstMove = line_to_san(before[firstAttackerMove], {line[firstAttackerMove]});
     if (is_mate(end)) {
         story.mateIn = (int(line.size()) - firstAttackerMove + 1) / 2;
     } else {
-        // What each side lost of each kind of piece; the difference is what
-        // was won (a pawn that promoted counts as lost, its new piece as won).
-        int net[6] = {};
-        for (int t = PAWN; t <= QUEEN; ++t) {
-            const int theirs = std::popcount(start.pieces(defender, PieceType(t))) - std::popcount(end.pieces(defender, PieceType(t)));
-            const int ours = std::popcount(start.pieces(attacker, PieceType(t))) - std::popcount(end.pieces(attacker, PieceType(t)));
-            net[t] = theirs - ours;
-        }
         if (material_won(start, line, firstAttackerMove) < 100) return story;
-        std::string gains, losses;
+        // What each side took of the other's pieces, by kind; trades cancel
+        // out. A new queen is a gain of its own: it wasn't taken from anyone.
+        int net[6] = {}, made[6] = {};
+        for (std::size_t i = 0; i < line.size(); ++i) {
+            const Board& at = before[i];
+            const Move m = line[i];
+            const bool ours = at.side_to_move() == attacker;
+            if (m.is_capture()) {
+                const PieceType taken = m.flag() == EP_CAPTURE ? PAWN : type_of(at.piece_on(m.to()));
+                net[taken] += ours ? 1 : -1;
+            }
+            if (m.is_promotion()) {
+                if (ours) ++made[m.promotion_type()];
+                else --net[m.promotion_type()];  // theirs: as if it had taken one of ours
+            }
+        }
+        // A knight for a bishop is a trade too: the two are worth the same.
+        for (int t : {KNIGHT, BISHOP}) {
+            const int other = t == KNIGHT ? BISHOP : KNIGHT;
+            const int both = std::min(std::max(net[t], 0), std::max(-net[other], 0));
+            net[t] -= both;
+            net[other] += both;
+        }
+        std::string gains, losses, newPieces;
         for (int t = QUEEN; t >= PAWN; --t) {
             if (net[t] > 0) gains += (gains.empty() ? "" : " and ") + count_of(PieceType(t), net[t]);
             if (net[t] < 0) losses += (losses.empty() ? "" : " and ") + count_of(PieceType(t), -net[t]);
         }
-        if (gains.empty()) return story;
-        story.won = losses.empty() ? gains : gains + " for " + losses;
+        for (int t = QUEEN; t >= KNIGHT; --t)
+            if (made[t]) newPieces += (newPieces.empty() ? "" : " and ") + std::string(made[t] == 1 ? "a new " : "two new ") + piece_word(PieceType(t)) + (made[t] == 1 ? "" : "s");
+        // "wins a rook", "gets a new queen", "wins a rook and gets a new queen", "... for a knight"
+        if (!gains.empty()) story.won = "wins " + gains;
+        if (!newPieces.empty()) story.won += (story.won.empty() ? "gets " : " and gets ") + newPieces;
+        if (!story.won.empty() && !losses.empty()) story.won += " for " + losses;
+        if (story.won.empty()) return story;
     }
 
     std::vector<Tactic> found = find_tactics(start, line, firstAttackerMove);
@@ -228,60 +265,96 @@ LineStory tell(const Board& start, const std::vector<Move>& line, int firstAttac
     auto has = [&](Motif m, int ply) {
         return std::any_of(found.begin(), found.end(), [&](const Tactic& t) { return t.motif == m && t.ply == ply; });
     };
+    struct Clause {
+        int ply;
+        bool after;
+        std::string text;
+        Tactic tactic;
+    };
+    std::vector<Clause> clauses;
     for (const Tactic& t : found) {
         if (t.ply < 0 || t.ply >= int(line.size())) continue;
-        const std::string m = move_text(t.ply);
         const Board& after = before[t.ply + 1];
         const Board& next = before[std::min<int>(t.ply + 2, int(line.size()))];
         std::string text;
+        bool afterIt = false;  // "after 13. Nd5, the knight is pinned" rather than "13. Nd5 pins the knight"
         switch (t.motif) {
-            case Motif::FORK: text = m + " forks " + the_pieces(after, t.targets); break;
+            case Motif::FORK: text = "forks " + the_pieces(after, t.targets); break;
             case Motif::PIN: {
                 const Square king = after.king_square(defender);
                 const Bitboard pinned = t.targets & ~square_bb(king);
-                if (pinned) text = "after " + m + ", " + the_pieces(after, pinned) + " is pinned to the king";
+                if (!pinned) break;
+                if (t.piece == line[t.ply].to())  // the move itself pins
+                    text = "pins " + the_pieces(after, pinned) + " to the king";
+                else
+                    { afterIt = true; text = the_pieces(after, pinned) + " is pinned to the king"; }
                 break;
             }
-            case Motif::SKEWER: text = m + " skewers " + the_pieces(after, t.targets); break;
+            case Motif::SKEWER: text = "skewers " + the_pieces(after, t.targets); break;
             case Motif::DISCOVERED_CHECK:
-                if (!has(Motif::DOUBLE_CHECK, t.ply)) text = m + " uncovers a check from " + the_piece(after, t.piece);
+                if (!has(Motif::DOUBLE_CHECK, t.ply)) text = "uncovers a check from " + the_piece(after, t.piece);
                 break;
             case Motif::DISCOVERED_ATTACK:
                 if (t.targets != square_bb(after.king_square(defender)))
-                    text = m + " gets out of the way of " + the_piece(after, t.piece) + ", which now attacks " + the_pieces(after, t.targets);
+                    text = "gets out of the way of " + the_piece(after, t.piece) + ", which now attacks " + the_pieces(after, t.targets);
                 break;
-            case Motif::DOUBLE_CHECK: text = m + " is a double check: the king has to move"; break;
-            case Motif::HANGING_PIECE: text = m + " takes " + the_pieces(before[t.ply], t.targets) + ", which was left undefended"; break;
-            case Motif::TRAPPED_PIECE: text = "after " + m + ", " + the_pieces(after, t.targets) + " is trapped: it has no safe square"; break;
-            case Motif::SACRIFICE: text = m + " gives up material on purpose"; break;
-            case Motif::DEFLECTION: text = m + " lures " + the_pieces(after, t.targets) + " away from what it guards"; break;
+            case Motif::DOUBLE_CHECK: text = "is a double check: the king has to move"; break;
+            case Motif::HANGING_PIECE: text = "takes " + the_pieces(before[t.ply], t.targets) + ", which was left undefended"; break;
+            case Motif::TRAPPED_PIECE: afterIt = true; text = the_pieces(after, t.targets) + " is trapped, with no safe square to go to"; break;
+            case Motif::SACRIFICE: text = "gives up material on purpose"; break;
+            case Motif::DEFLECTION: text = "lures " + the_pieces(after, t.targets) + " away from what it guards"; break;
             case Motif::ATTRACTION:
-                text = m + " draws " + the_pieces(next, t.targets) + " onto " + square_to_string(Square(std::countr_zero(t.targets)));
+                text = "draws " + the_pieces(next, t.targets) + " onto " + square_to_string(Square(std::countr_zero(t.targets)));
                 break;
-            case Motif::CAPTURING_DEFENDER: text = m + " takes the piece that guarded " + the_pieces(next, t.targets); break;
-            case Motif::INTERFERENCE: text = m + " cuts off the defence of " + the_pieces(next, t.targets); break;
-            case Motif::CLEARANCE: text = m + " clears the way for another piece"; break;
-            case Motif::X_RAY: text = m + " takes back through the enemy piece (an x-ray)"; break;
-            case Motif::INTERMEZZO: text = m + " is an in-between move, played before taking back"; break;
+            case Motif::CAPTURING_DEFENDER: text = "takes the piece that guarded " + the_pieces(next, t.targets); break;
+            case Motif::INTERFERENCE: text = "cuts off the defence of " + the_pieces(next, t.targets); break;
+            case Motif::CLEARANCE: text = "clears the way for another piece"; break;
+            case Motif::X_RAY: text = "takes back through the enemy piece (an x-ray)"; break;
+            case Motif::INTERMEZZO: text = "is an in-between move, played before taking back"; break;
             case Motif::PROMOTION:
-                if (!has(Motif::UNDER_PROMOTION, t.ply)) text = m + " makes a new queen";
+                if (!has(Motif::UNDER_PROMOTION, t.ply)) text = "promotes the pawn";
                 break;
             case Motif::UNDER_PROMOTION:
-                text = m + " promotes to a " + piece_word(line[t.ply].promotion_type()) + ", not a queen";
+                text = std::string("promotes to a ") + piece_word(line[t.ply].promotion_type()) + ", not a queen";
                 break;
             default:
                 if (int(t.motif) > int(Motif::MATE) && int(t.motif) < int(Motif::FORK) && motif_is_reliable(t.motif)) {
-                    std::string name = motif_name(t.motif);
-                    name[0] = char(std::tolower(static_cast<unsigned char>(name[0])));
-                    if (story.mateName.empty()) story.mateName = (name.find("'s") != std::string::npos ? "" : "a ") + name;
+                    if (story.mateName.empty()) {
+                        // "a back-rank mate", "an Arabian mate", "Boden's mate": names
+                        // after people and places keep their capital.
+                        std::string name = motif_name(t.motif);
+                        const bool proper = name.find("'s") != std::string::npos || t.motif == Motif::ARABIAN_MATE
+                            || t.motif == Motif::VUKOVIC_MATE || t.motif == Motif::BALESTRA_MATE;
+                        if (!proper) name[0] = char(std::tolower(static_cast<unsigned char>(name[0])));
+                        const bool vowel = std::string("aeiouAEIOU").find(name[0]) != std::string::npos;
+                        if (name.find("'s") == std::string::npos) name = (vowel ? "an " : "a ") + name;
+                        story.mateName = name;
+                        story.mateMotif = t.motif;
+                    }
                 }
                 break;
         }
         if (text.empty()) continue;
-        if (story.how.size() < 3) {
-            story.how.push_back(text);
-            story.named.push_back(t);
-        }
+        clauses.push_back({t.ply, afterIt, text, t});
+    }
+
+    // One sentence per move: "17. Rxf8+ gives up material on purpose and
+    // draws the king onto f8". At most three.
+    std::vector<bool> used(clauses.size());
+    for (std::size_t i = 0; i < clauses.size() && story.how.size() < 3; ++i) {
+        if (used[i]) continue;
+        std::vector<std::string> parts;
+        for (std::size_t j = i; j < clauses.size(); ++j)
+            if (!used[j] && clauses[j].ply == clauses[i].ply && clauses[j].after == clauses[i].after) {
+                used[j] = true;
+                parts.push_back(clauses[j].text);
+                story.named.push_back(clauses[j].tactic);
+            }
+        std::string joined;
+        for (std::size_t k = 0; k < parts.size(); ++k)
+            joined += (k == 0 ? "" : k + 1 == parts.size() ? " and " : ", ") + parts[k];
+        const std::string m = move_text(clauses[i].ply);
+        story.how.push_back(clauses[i].after ? "after " + m + ", " + joined : m + " " + joined);
     }
     return story;
 }

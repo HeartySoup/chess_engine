@@ -81,13 +81,15 @@ struct LineStory {
     // The line ends in mate, after this many of the attacker's moves (0: no mate).
     int mateIn = 0;
     std::string mateName;   // the mating pattern, "a back-rank mate", if it has a name we trust
-    // What the attacker comes out with, against what it gives: "the queen for
-    // a knight", "a pawn". Empty for a mate.
+    Motif mateMotif = Motif::MATE;  // ... and which one it is (MATE: none)
+    // What the attacker comes out with, against what it gives: "wins the
+    // queen for a knight", "gets a new queen". Empty for a mate.
     std::string won;
     // How: a few sentences, in the order they happen in the line, each about
     // one move: "13. Nd5 forks the queen and the rook".
     std::vector<std::string> how;
     std::vector<Tactic> named;  // the tactics behind `how`
+    std::string firstMove;      // the attacker's first move: "13. Nd5" (also when empty())
     // Nothing to tell: the line neither mates nor wins at least a pawn. Then
     // the detector isn't asked, as its names were only measured on lines
     // that win something.
@@ -95,6 +97,9 @@ struct LineStory {
     // "wins the queen for a knight" / "mates in 3" / "mates": for "White ..."
     // or "..., which ...".
     std::string what() const;
+    // All of it, for `who` ("White"): "White wins the queen: 13. Nd5 forks the
+    // king and the queen." / "Black mates with 15... Qg2#." Empty if empty().
+    std::string sentence(const std::string& who) const;
 };
 
 // Tells the story of `line` from `start` (as find_tactics: the attacker's
@@ -105,7 +110,3 @@ LineStory tell(const Board& start, const std::vector<Move>& line, int firstAttac
 // knight and bishop 300, rook 500, queen 900): from before the line to its
 // end. Can be negative.
 int material_won(const Board& start, const std::vector<Move>& line, int firstAttackerMove = 1);
-
-extern int explain_variant;
-extern double explain_margin;
-extern double explain_scale;  // for experiments while tuning (tools/explain_check --variant)

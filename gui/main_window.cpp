@@ -42,6 +42,7 @@
 
 #include "board_widget.h"
 #include "engine.h"
+#include "explainer.h"
 #include "eval_bar.h"
 #include "account_dialog.h"
 #include "moves_widget.h"
@@ -438,6 +439,23 @@ MainWindow::MainWindow(const QString& engineProgram) {
     verdictLabel->setWordWrap(true);
     verdictLabel->setAlignment(Qt::AlignLeft | Qt::AlignTop);
     verdictLabel->setObjectName("verdict");
+    // Why, in words, with the line under it (see show_explanation).
+    explainer = new Explainer(engineProgram, this);
+    connect(explainer, &Explainer::found, this, &MainWindow::show_verdict);
+    for (QLabel** label : {&punishLabel, &bestLabel}) {
+        *label = new QLabel;
+        (*label)->setWordWrap(true);
+        (*label)->setAlignment(Qt::AlignLeft | Qt::AlignTop);
+        (*label)->setTextFormat(Qt::PlainText);
+    }
+    punishLabel->setObjectName("explanation");      // (names for the tests)
+    bestLabel->setObjectName("bestExplanation");
+    punishLine = new LineLabel;
+    bestLine = new LineLabel;
+    punishLine->setObjectName("line");
+    bestLine->setObjectName("line");
+    punishLine->clicked = [this](int count) { play_moves(punishMoves.from, punishMoves.moves, count); };
+    bestLine->clicked = [this](int count) { play_moves(bestMoves.from, bestMoves.moves, count); };
 
     reviewButton = new QPushButton;
     reviewButton->setObjectName("primary");
@@ -513,6 +531,11 @@ MainWindow::MainWindow(const QString& engineProgram) {
     cardText->setSpacing(1);
     cardText->addWidget(gradeLabel);
     cardText->addWidget(verdictLabel);
+    cardText->addSpacing(4);
+    cardText->addWidget(punishLabel);
+    cardText->addWidget(punishLine);
+    cardText->addWidget(bestLabel);
+    cardText->addWidget(bestLine);
     cardRow->addLayout(cardText, 1);
     reviewTop = new QWidget;
     auto* reviewTopColumn = new QVBoxLayout(reviewTop);
@@ -1272,10 +1295,14 @@ void MainWindow::finish_review() {
     line = game.line_through(line.back());  // a better line can go on where it ended
     update_actions();
     show_review();
+    // Work out the explanations of the moves worth explaining now, so they're
+    // there when you step to them.
+    for (int i = 1; i < review.size(); ++i) ask_explanations(review.at(i).node, review.grade(i), false);
 }
 
 void MainWindow::clear_review() {
     reviewer->stop();
+    explainer->forget_waiting();
     review = Review();
     show_review();
 }
@@ -1324,6 +1351,7 @@ void MainWindow::show_verdict() {
     // What to say about the move on the board: the review's verdict if it has
     // this move, or else a quick one from the live engine.
     Grade grade = Grade::NONE;
+    std::vector<Move> answer;  // the engine's line after the move
     QString head, more;
     Square square = NO_SQUARE;
     if (i == 0) {
@@ -1331,11 +1359,13 @@ void MainWindow::show_verdict() {
         more = details(nullptr, review.at(0), grade);
     } else if (i > 0) {
         grade = review.grade(i);
+        if (review.at(i).score) answer = review.at(i).score->best;
         head = headline(review.at(i), grade);
         more = details(&review.at(i - 1), review.at(i), grade);
         square = review.at(i).played.to();
     } else if (const auto quick = quick_look(current)) {
         grade = grade_move(quick->first, quick->second);
+        if (quick->second.score) answer = quick->second.score->best;
         head = headline(quick->second, grade);
         more = details(&quick->first, quick->second, grade);
         square = quick->second.played.to();
@@ -1360,10 +1390,92 @@ void MainWindow::show_verdict() {
     if (gradeLabel->styleSheet() != style) gradeLabel->setStyleSheet(style);
     verdictLabel->setText(more);
     verdictLabel->setVisible(!more.isEmpty());
+    show_explanation(i > 0 || grade != Grade::NONE ? current : Game::ROOT, grade, answer);
     reviewCard->setVisible(!head.isEmpty());
     reviewTop->setVisible(!reviewCard->isHidden() || !reviewGraph->isHidden());
     // And on the board, in the corner of the square the piece went to.
     boardWidget->set_badge(grade == Grade::NONE ? NO_SQUARE : square, grade);
+}
+
+namespace {
+
+bool is_bad(Grade grade) { return grade == Grade::INACCURACY || grade == Grade::MISTAKE || grade == Grade::BLUNDER; }
+// Moves that are likely to be a tactic of their own, worth a look at what they do.
+bool is_strong(Grade grade) { return grade == Grade::BRILLIANT || grade == Grade::GREAT || grade == Grade::BEST; }
+
+// Sets a label's text and shows it if there is one. (Only if it changed:
+// this runs at every step.)
+void set_shown(QLabel* label, const QString& text) {
+    if (label->text() != text) label->setText(text);
+    label->setVisible(!text.isEmpty());
+}
+
+}  // namespace
+
+void MainWindow::ask_explanations(int node, Grade grade, bool urgent) {
+    if (node == Game::ROOT || !(is_bad(grade) || is_strong(grade))) return;
+    const GameNode& move = game.node(node);
+    // After a mistake: what the opponent can do now. The mistake is the move
+    // before the winning line, like the move that sets up a puzzle.
+    if (is_bad(grade)) explainer->find(game.board_at(move.parent), {move.move}, urgent);
+    // What the best move here does: then the opponent's move before it is
+    // the one that sets it up.
+    if (move.parent != Game::ROOT) {
+        const GameNode& previous = game.node(move.parent);
+        explainer->find(game.board_at(previous.parent), {previous.move}, urgent);
+    }
+}
+
+void MainWindow::show_explanation(int node, Grade grade, const std::vector<Move>& answer) {
+    QString punish, best;
+    punishMoves = {};
+    bestMoves = {};
+    if (node != Game::ROOT && (is_bad(grade) || is_strong(grade))) {
+        ask_explanations(node, grade, true);  // the move on the board goes first
+        const GameNode& move = game.node(node);
+        const Board before = game.board_at(move.parent);
+        const bool white = before.side_to_move() == WHITE;
+        const std::string mover = white ? "White" : "Black", opponent = white ? "Black" : "White";
+        if (is_bad(grade)) {
+            if (const Explainer::Result* r = explainer->find(before, {move.move}, true)) {
+                // The story, or if the line wins nothing yet (as far as it is
+                // clear-cut), just the move that stands out.
+                if (!r->story.empty()) {
+                    punish = QString::fromStdString(r->story.sentence(opponent));
+                    punishMoves = {node, std::vector<Move>(r->line.begin() + 1, r->line.end())};
+                } else if (!answer.empty()) {
+                    // No clear-cut win to tell about (or two good ways): then
+                    // at least the engine's answer, and its line to click through.
+                    const Board after = game.board_at(node);
+                    punish = QString::fromStdString(opponent + "'s best answer is " + line_to_san(after, {answer[0]}) + ".");
+                    punishMoves = {node, answer};
+                }
+            } else {
+                punish = QString(u"Looking for what it allows\u2026");
+            }
+        }
+        if (move.parent != Game::ROOT) {
+            const GameNode& previous = game.node(move.parent);
+            if (const Explainer::Result* r = explainer->find(game.board_at(previous.parent), {previous.move}, true)) {
+                // After a mistake: what the best move would have done. After a
+                // strong move: what it does, if it's the move the line begins with.
+                const bool played = r->line.size() > 1 && r->line[1] == move.move;
+                if (!r->story.empty() && played != is_bad(grade)) {
+                    best = QString::fromStdString(r->story.sentence(mover));
+                    if (!played) best = "Instead, " + best;
+                    bestMoves = {move.parent, std::vector<Move>(r->line.begin() + 1, r->line.end())};
+                }
+            }
+        }
+    }
+    set_shown(punishLabel, punish);
+    set_shown(bestLabel, best);
+    // The lines, from the move the story starts with.
+    const auto line_text = [&](const ShownLine& shown) {
+        return shown.moves.empty() ? QString() : QString::fromStdString(line_to_san(game.board_at(shown.from), shown.moves));
+    };
+    set_shown(punishLine, line_text(punishMoves));
+    set_shown(bestLine, line_text(bestMoves));
 }
 
 std::optional<std::pair<ReviewedPosition, ReviewedPosition>> MainWindow::quick_look(int node) {
@@ -1508,9 +1620,12 @@ void MainWindow::play_line(int row, int count) {
     // Only the lines about the position on the board: right after a move the
     // rows still show the old position's for a moment.
     if (engineLinesAt != current || row >= int(engineLines.size())) return;
-    const std::vector<Move>& moves = engineLines[row];
-    Board position = board;
-    int at = current;
+    play_moves(current, engineLines[row], count);
+}
+
+void MainWindow::play_moves(int from, const std::vector<Move>& moves, int count) {
+    Board position = game.board_at(from);
+    int at = from;
     bool added = false;
     for (int k = 0; k < std::min(count, int(moves.size())); ++k) {
         MoveList legal;

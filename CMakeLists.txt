@@ -96,6 +96,9 @@ add_test(NAME play COMMAND test_play)
 add_executable(test_tactics tests/test_tactics.cpp)
 target_link_libraries(test_tactics PRIVATE chess_core)
 add_test(NAME tactics COMMAND test_tactics)
+add_executable(test_explain tests/test_explain.cpp)
+target_link_libraries(test_explain PRIVATE chess_core)
+add_test(NAME explain COMMAND test_explain)
 add_executable(test_setup tests/test_setup.cpp)
 target_link_libraries(test_setup PRIVATE chess_core)
 add_test(NAME setup COMMAND test_setup)
@@ -148,6 +151,7 @@ if(BUILD_GUI)
             gui/eval_bar.cpp gui/eval_bar.h
             gui/engine.cpp gui/engine.h
             gui/reviewer.cpp gui/reviewer.h
+            gui/explainer.cpp gui/explainer.h
             gui/review_graph.cpp gui/review_graph.h
             gui/player_bar.cpp gui/player_bar.h
             gui/style.cpp gui/style.h

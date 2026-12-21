@@ -1,20 +1,24 @@
 // Measures the explanations of the review (src/explain.h) on Lichess
 // puzzles, the way the review makes them: our engine finds the line after
 // the puzzle's setup move (as it would after a mistake in a game), the line
-// ends where the winner stops having one clearly best move (WinningLine), and the tactic detector names what's in
-// it. Then the names are compared with Lichess's themes for the puzzle.
+// ends where the winner stops having one clearly best move (WinningLine),
+// and the tactic detector names what's in it. Then the names are compared
+// with Lichess's themes for the puzzle.
 //
 // tactics_check measures the detector on the puzzles' own solutions; this
 // measures everything around it as well: is the engine's line the winning
 // one, is it cut in the right place.
 //
 //   explain_check [file] [--set dev|test|all] [--limit N] [--threads N]
-//                 [--skip N] [--nodes N] [--show THEME fp|fn|tp|cut [COUNT]] [--prefix-only]
+//                 [--skip N] [--nodes N] [--show THEME fp|fn|tp|cut [COUNT]] [--prefix-only] [--story]
 //
 // --nodes: how long the engine looks at each puzzle (default 200000
 // positions, about what a review's closer look gets).
 // --show cut: puzzles where the engine found the solution, but the line was
 // cut somewhere else.
+// --story: count only what the review would name (tell() in explain.h:
+// some patterns, like a quiet move, aren't named there, and nothing is
+// named in a line that doesn't win something).
 // --prefix-only: count the themes only for puzzles where the engine's line
 // starts with the whole solution. Elsewhere the engine found another line,
 // and Lichess's themes are about a line that isn't ours.
@@ -53,6 +57,7 @@ struct Results {
     long long solutionPrefix = 0;            // the engine's line starts with the whole solution
     long long cutShort = 0, cutLong = 0;     // ... and was cut shorter / longer than the solution
     long long gated = 0;                     // the attacker's first move stood out: there is a line
+    long long told = 0;                      // ... and it wins something, so the review would tell its story
     Counts counts[MOTIF_NB];
     std::vector<Example> examples;
 };
@@ -68,10 +73,12 @@ struct Settings {
     int showCount = 10;
     long long skip = 0;  // puzzles of the set to pass over first (to look at another sample)
     bool prefixOnly = false;  // count themes only where the engine's line starts with the whole solution
+    bool story = false;       // count only what the review would name (see tell)
 };
 
 std::string describe(const Puzzle& p, const Board& start, const std::vector<Move>& solution,
-                     const std::vector<Move>& pv, const std::vector<Move>& cut, const std::vector<Tactic>& found) {
+                     const std::vector<Move>& pv, const std::vector<Move>& cut, const std::vector<Tactic>& found,
+                     const LineStory& story) {
     std::string mine;
     for (const Tactic& t : found) {
         mine += std::string(motif_lichess_name(t.motif)) + "@" + std::to_string(t.ply);
@@ -85,6 +92,9 @@ std::string describe(const Puzzle& p, const Board& start, const std::vector<Move
     s += "  cut      " + line_to_san(start, cut) + "\n";
     s += "  lichess  " + p.themes + "\n";
     s += "  ours     " + mine + "\n";
+    if (!story.empty()) {
+        s += "  story    " + story.sentence(start.side_to_move() == WHITE ? "Black" : "White") + "\n";
+    }
     return s;
 }
 
@@ -119,6 +129,7 @@ void check_puzzle(const Puzzle& p, long long index, const Settings& st, Transpos
     }
     const std::vector<Move> cut = w.line();
     const std::vector<Tactic> found = find_tactics(start, cut, 1);
+    const LineStory story = tell(start, cut, 1);
     if (pv.size() < 2) { ++r.skipped; return; }
 
     ++r.puzzles;
@@ -130,13 +141,19 @@ void check_puzzle(const Puzzle& p, long long index, const Settings& st, Transpos
         if (cut.size() < solution.size()) ++r.cutShort;
         if (cut.size() > solution.size()) ++r.cutLong;
         if (st.showMotif == -2 && cut.size() != solution.size() && int(r.examples.size()) < st.showCount)
-            r.examples.push_back({index, describe(p, start, solution, pv, cut, found)});
+            r.examples.push_back({index, describe(p, start, solution, pv, cut, found, story)});
     }
     if (cut.size() > 1) ++r.gated;
+    if (!story.empty()) ++r.told;
 
     if (st.prefixOnly && !prefix) return;
     bool ours[MOTIF_NB] = {};
-    for (const Tactic& t : found) ours[int(t.motif)] = true;
+    if (!st.story) {
+        for (const Tactic& t : found) ours[int(t.motif)] = true;
+    } else if (!story.empty()) {
+        for (const Tactic& t : story.named) ours[int(t.motif)] = true;
+        if (story.mateIn) ours[int(Motif::MATE)] = ours[int(story.mateMotif)] = true;
+    }
     for (int m = 0; m < MOTIF_NB; ++m) {
         const bool lichess = theirs.count(motif_lichess_name(Motif(m))) > 0;
         Counts& c = r.counts[m];
@@ -145,7 +162,7 @@ void check_puzzle(const Puzzle& p, long long index, const Settings& st, Transpos
         else if (ours[m]) { ++c.fp; kind = "fp"; }
         else if (lichess) { ++c.fn; kind = "fn"; }
         if (kind && m == st.showMotif && st.showKind == kind && int(r.examples.size()) < st.showCount)
-            r.examples.push_back({index, describe(p, start, solution, pv, cut, found)});
+            r.examples.push_back({index, describe(p, start, solution, pv, cut, found, story)});
     }
 }
 
@@ -160,11 +177,9 @@ int main(int argc, char** argv) {
         else if (a == "--limit" && i + 1 < argc) st.limit = std::atoll(argv[++i]);
         else if (a == "--threads" && i + 1 < argc) st.threads = std::atoi(argv[++i]);
         else if (a == "--nodes" && i + 1 < argc) st.nodes = std::strtoull(argv[++i], nullptr, 10);
-        else if (a == "--variant" && i + 1 < argc) explain_variant = std::atoi(argv[++i]);
         else if (a == "--prefix-only") st.prefixOnly = true;
+        else if (a == "--story") st.story = true;
         else if (a == "--skip" && i + 1 < argc) st.skip = std::atoll(argv[++i]);
-        else if (a == "--scale" && i + 1 < argc) explain_scale = std::atof(argv[++i]);
-        else if (a == "--margin" && i + 1 < argc) explain_margin = std::atof(argv[++i]);
         else if (a == "--show" && i + 2 < argc) {
             const std::string name = argv[++i];
             st.showKind = argv[++i];
@@ -207,7 +222,7 @@ int main(int argc, char** argv) {
     for (const Results& r : results) {
         total.puzzles += r.puzzles; total.skipped += r.skipped; total.untagged += r.untagged;
         total.sameFirst += r.sameFirst; total.sameLine += r.sameLine; total.solutionPrefix += r.solutionPrefix;
-        total.cutShort += r.cutShort; total.cutLong += r.cutLong; total.gated += r.gated;
+        total.cutShort += r.cutShort; total.cutLong += r.cutLong; total.gated += r.gated; total.told += r.told;
         for (int m = 0; m < MOTIF_NB; ++m) {
             total.counts[m].tp += r.counts[m].tp;
             total.counts[m].fp += r.counts[m].fp;
@@ -227,7 +242,8 @@ int main(int argc, char** argv) {
                 100 * total.solutionPrefix / n, 100.0 * total.cutShort / std::max<long long>(1, total.solutionPrefix),
                 100.0 * total.cutLong / std::max<long long>(1, total.solutionPrefix));
     std::printf("cut line is the solution exactly: %.1f%%\n", 100 * total.sameLine / n);
-    std::printf("a winning line was found: %.1f%%\n\n", 100 * total.gated / n);
+    std::printf("a winning line was found: %.1f%%; it wins something (a story to tell): %.1f%%\n\n",
+                100 * total.gated / n, 100 * total.told / n);
     std::printf("%-18s %9s %9s %9s %7s %7s %7s\n", "theme", "lichess", "ours", "both", "prec", "recall", "F1");
     for (int m = 0; m < MOTIF_NB; ++m) {
         const Counts& c = total.counts[m];

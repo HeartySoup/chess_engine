@@ -19,6 +19,7 @@ class BoardWidget;
 class MovesWidget;
 class OnlineGames;
 class Engine;
+class Explainer;
 class EvalBar;
 class LineLabel;
 class QFrame;
@@ -153,6 +154,13 @@ private:
     void show_review();
     // ... and what it says about the move on the board.
     void show_verdict();
+    // ... and why, in words (see explainer.h): what the opponent can do after
+    // a mistake, and what the best move does. Asks for the lines if they
+    // aren't known yet (first in line if `urgent`); empty until they are.
+    // `grade` is what the card shows for the move; `answer` is the engine's
+    // line after it, from the review (shown if no line stands out).
+    void show_explanation(int node, Grade grade, const std::vector<Move>& answer);
+    void ask_explanations(int node, Grade grade, bool urgent);
     // The icons in the list of moves: the review's, and quick ones.
     void update_grades();
     // A quick verdict on a move the review doesn't have, from what the live
@@ -176,6 +184,9 @@ private:
     // A move in one of the engine's rows was clicked: plays that row's moves
     // up to it (as a variation, if the game went another way), and goes there.
     void play_line(int row, int count);
+    // Plays the first `count` of these moves from the position after `from`
+    // (as a variation where the game went another way), and goes there.
+    void play_moves(int from, const std::vector<Move>& moves, int count);
     // Empties the rows from this one on.
     void clear_lines(int first = 0);
     // The engine isn't there. Everything else keeps working.
@@ -212,6 +223,7 @@ private:
     // Qt deletes these together with the window: they are its children.
     Engine* engine;
     Reviewer* reviewer;
+    Explainer* explainer;
     EvalBar* evalBar;
     BoardWidget* boardWidget;
     PlayerBar* topBar;          // the player whose pieces are at the top
@@ -260,6 +272,18 @@ private:
     QLabel* gradeIcon;          // the review's icon for the move on the board,
     QLabel* gradeLabel;         // ... its name,
     QLabel* verdictLabel;       // ... and what the review says about it
+    // Why: after a mistake, what the opponent can do now, and its line (each
+    // move can be clicked, like the engine's rows) ...
+    QLabel* punishLabel;
+    LineLabel* punishLine;
+    // ... and what the best move does: the one played, or the one missed.
+    QLabel* bestLabel;
+    LineLabel* bestLine;
+    struct ShownLine {
+        int from = Game::ROOT;    // the moves are played from the position after this move
+        std::vector<Move> moves;
+    };
+    ShownLine punishMoves, bestMoves;
     QLabel* sideNames[2];       // White's and Black's name, over their accuracy
     QLabel* accuracyLabels[2];
     static constexpr int GRADES = 9;  // Brilliant to Blunder
