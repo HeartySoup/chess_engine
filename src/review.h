@@ -31,9 +31,15 @@ Judgment judge(double pointsLost);
 
 // A finer word for a move, for the icons of the review, like the websites
 // have. The bad ones are the judgments above. Of the others, a book move is
-// one the list of openings has; the rest say how close it came to the best.
+// one the list of openings has; the rest say how close it came to the best:
+//   BRILLIANT  the best move (or nearly), and it gives up a piece
+//   GREAT      the best move, and the only good one: the second best loses
+//              as much as a mistake
+//   BEST       the engine would have played it too
+//   EXCELLENT  loses almost nothing (0.02 points at most)
+//   GOOD       loses a little, less than an inaccuracy
 // NONE: not known (yet).
-enum class Grade { NONE, BOOK, BEST, EXCELLENT, GOOD, INACCURACY, MISTAKE, BLUNDER };
+enum class Grade { NONE, BOOK, BRILLIANT, GREAT, BEST, EXCELLENT, GOOD, INACCURACY, MISTAKE, BLUNDER };
 
 // What the engine says about one position.
 struct PositionScore {
@@ -41,6 +47,9 @@ struct PositionScore {
     std::string text;        // the score for people: "+0.35", "#3", or "1-0" if the game is over
     std::vector<Move> best;  // the best move, and how the game would go on. Empty if the game is over
     std::string bestText;    // the best move for people: "12... Nf6"
+    // What White can expect after the second-best move, if the engine was
+    // asked for two lines here. Nothing if it wasn't, or if there is only one move.
+    std::optional<double> secondPoints;
 };
 
 struct ReviewedPosition {
@@ -49,8 +58,18 @@ struct ReviewedPosition {
     std::string move;                    // ... and as text: "12... Qh4"
     bool whiteMoved = false;             // it was White's move
     bool book = false;                   // the list of openings has it, and all moves before it
+    // A sacrifice: after the move the opponent can win a piece (a knight or
+    // more), at least a pawn's worth counting what the move itself took, and
+    // another move would have kept that safe. Only material counts here;
+    // whether it was a good idea is the engine's part.
+    bool sacrifice = false;
+    bool recapture = false;              // it takes back what the opponent just took
+    bool escape = false;                 // it gets out of check
+    bool mates = false;                  // it's checkmate
+    int choices = 0;                     // how many legal moves there were
     std::optional<PositionScore> score;  // nothing until the engine has looked at it
     bool lookedCloser = false;           // take_doubtful has given it out
+    bool lookedForSecond = false;        // take_only_move_checks has given it out
 };
 
 // The main line of a game, with the score of every position in it as far as
@@ -65,7 +84,10 @@ public:
     const ReviewedPosition& at(int i) const { return positions[i]; }
     int index_of(int node) const;  // -1 if the review doesn't have this move
 
-    void set_score(int i, PositionScore score) { positions[i].score = std::move(score); }
+    // A new score for position i. If it has no second-best move but the old
+    // one had, for the same best move, that stays: a closer look with one
+    // line shouldn't throw it away.
+    void set_score(int i, PositionScore score);
 
     // What to think of move i. FINE if it's the engine's own choice, or as long
     // as one of its two scores is missing.
@@ -75,6 +97,10 @@ public:
     // given out only once. Ask again after every new score: it can raise
     // doubts about the next move too.
     std::vector<int> take_doubtful();
+    // The positions where the move played was the engine's best, and may have
+    // been the only good one: they need a look for the second-best move, to
+    // tell a great move. Each is given out once, like take_doubtful.
+    std::vector<int> take_only_move_checks();
 
     // How often this side got this judgment.
     int count(bool white, Judgment judgment) const;
@@ -104,7 +130,7 @@ private:
 };
 
 // Writes the review into the game: a symbol after each bad move (?! ? or ??)
-// and the better line as a variation. A symbol somebody else already gave the
+// and the better line as a variation, and !! or ! after a brilliant or great move. A symbol somebody else already gave the
 // move stays. Returns the symbols it added, as (node, symbol), to take them
 // out again before another review.
 std::vector<std::pair<int, int>> annotate(Game& game, const Review& review);

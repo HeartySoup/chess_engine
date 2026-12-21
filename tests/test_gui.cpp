@@ -571,11 +571,13 @@ int main(int argc, char* argv[]) {
     reviewButton()->click();
     CHECK(reviewer->running()); CHECK(graph->isVisible()); CHECK(reviewButton()->text() == "Stop the review (0 of 5)");  // the mate needs no engine
     CHECK(review_done()); CHECK(reviewButton()->text() == "Review game");
-    // Every position once, and the ones around the blunder a second time.
+    // Every position once, the ones around the blunder a second time, and
+    // where the best move was played maybe a third time, for the second best.
     QObject::disconnect(counting);
     const auto times = [&](int position) { return std::count(looks.begin(), looks.end(), position); };
-    for (int i = 0; i < 5; ++i) CHECK(times(i) == 1 || times(i) == 2);
-    CHECK(times(3) == 2 && times(4) == 2); CHECK(times(5) == 0);  // the mate needs no look
+    for (int i = 0; i < 5; ++i) CHECK(times(i) >= 1 && times(i) <= 3);
+    CHECK(times(3) == 2 && times(4) >= 2); CHECK(times(5) == 0);  // the mate needs no look
+    CHECK(times(4) == 3);  // 3. Qxe5# was the best move: but mate is no great move, it gets its look anyway
     CHECK(reviewer->looking_closer() && reviewer->done() == reviewer->of() && int(looks.size()) == 5 + reviewer->of());
     run_for(50);
     CHECK(ui.best().depth >= depthBefore);                         // the engine on the board just went on

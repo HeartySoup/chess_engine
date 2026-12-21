@@ -49,8 +49,8 @@ void Reviewer::start(const Board& newEnd) {
     give_work();
 }
 
-void Reviewer::look_closer(const std::vector<int>& positions) {
-    for (int position : positions) waiting.push_back({ position, true });
+void Reviewer::look_closer(const std::vector<int>& positions, int lines) {
+    for (int position : positions) waiting.push_back({ position, true, lines });
     count[1].all += int(positions.size());
 }
 
@@ -79,7 +79,8 @@ void Reviewer::give_work() {
 
         Board board = end;
         while (board.moves_made() > job.position) board.undo_move();
-        workers[i].engine->analyze(board, QString("movetime %1").arg(job.closer ? closerTime : firstTime));
+        workers[i].engine->set_line_count(job.lines);
+        workers[i].engine->analyze(board, QString("movetime %1").arg(!job.closer ? firstTime : job.lines > 1 ? twoLinesTime : closerTime));
     }
     if (std::none_of(workers.begin(), workers.end(), [](const Worker& worker) { return worker.job.has_value(); })) {
         active = false;

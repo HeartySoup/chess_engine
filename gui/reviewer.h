@@ -38,7 +38,9 @@ public:
     // Looks at these positions again, for longer, after the first look at the
     // others is done. They are numbered by the moves played before them. This
     // is for while it's running, when position_done brings a surprise.
-    void look_closer(const std::vector<int>& positions);
+    // With two lines, the engine also finds the second-best move (that takes
+    // it longer, so these get a little less time each).
+    void look_closer(const std::vector<int>& positions, int lines = 1);
     void stop();
     bool running() const { return active; }
     // The first look at every position is done.
@@ -63,6 +65,7 @@ private:
     struct Job {
         int position;
         bool closer;
+        int lines = 1;
     };
     struct Worker {
         Engine* engine;
@@ -81,5 +84,5 @@ private:
     std::vector<int> knownTo;  // for each position, the worker that has its neighborhood in memory
     struct { int done = 0, all = 0; } count[2];  // of the first looks, and of the closer ones
     bool active = false;
-    int firstTime = 100, closerTime = 500;
+    int firstTime = 100, closerTime = 500, twoLinesTime = 300;
 };

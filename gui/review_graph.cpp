@@ -17,9 +17,12 @@ const QColor UNKNOWN(120, 120, 120);
 
 constexpr int MARGIN = 8;  // room at the sides for an icon on the first or last move
 
-// Only the bad moves get an icon on the graph; a blunder's is the biggest.
+// Only the moves worth finding get an icon on the graph: the bad ones (a
+// blunder's is the biggest), and the brilliant and great ones.
 double icon_radius(Grade grade) {
     switch (grade) {
+    case Grade::BRILLIANT: return 7.5;
+    case Grade::GREAT: return 6.5;
     case Grade::BLUNDER: return 7.5;
     case Grade::MISTAKE: return 6.5;
     case Grade::INACCURACY: return 6;

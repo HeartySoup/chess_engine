@@ -220,7 +220,7 @@ private:
     QLabel* verdictLabel;       // ... and what the review says about it
     QLabel* sideNames[2];       // White's and Black's name, over their accuracy
     QLabel* accuracyLabels[2];
-    static constexpr int GRADES = 7;  // Book to Blunder
+    static constexpr int GRADES = 9;  // Brilliant to Blunder
     QLabel* countLabels[GRADES][2];   // how often each side got each grade
     QLabel* gradeIcons[GRADES];
     QPushButton* reviewButton;

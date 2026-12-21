@@ -187,6 +187,8 @@ void use_colors(bool dark) {
 QColor grade_color(Grade grade) {
     switch (grade) {
     case Grade::BOOK: return QColor(0xa8, 0x88, 0x65);
+    case Grade::BRILLIANT: return QColor(0x1b, 0xac, 0xa6);
+    case Grade::GREAT: return QColor(0x5c, 0x8b, 0xb0);
     case Grade::BEST: return QColor(0x81, 0xb6, 0x4c);
     case Grade::EXCELLENT: return QColor(0x96, 0xbc, 0x4b);
     case Grade::GOOD: return QColor(0x95, 0xaf, 0x8a);
@@ -201,6 +203,8 @@ QColor grade_color(Grade grade) {
 QString grade_name(Grade grade) {
     switch (grade) {
     case Grade::BOOK: return "Book";
+    case Grade::BRILLIANT: return "Brilliant";
+    case Grade::GREAT: return "Great";
     case Grade::BEST: return "Best";
     case Grade::EXCELLENT: return "Excellent";
     case Grade::GOOD: return "Good";
@@ -238,15 +242,23 @@ void draw_grade(QPainter& painter, Grade grade, const QRectF& circle) {
         shape.moveTo(22, 30); shape.lineTo(47, 36); shape.lineTo(47, 74); shape.lineTo(22, 68); shape.closeSubpath();
         shape.moveTo(78, 30); shape.lineTo(53, 36); shape.lineTo(53, 74); shape.lineTo(78, 68); shape.closeSubpath();
         break;
+    case Grade::EXCELLENT:  // a thumb up: the wrist, then the hand with the thumb
+        shape.addRoundedRect(QRectF(24, 46, 10, 30), 3, 3);
+        shape.moveTo(38, 47); shape.lineTo(47, 31);
+        shape.cubicTo(49, 27, 50, 23, 50, 20); shape.cubicTo(50, 16, 55, 15, 57, 18);
+        shape.cubicTo(60, 22, 59, 29, 57, 35); shape.lineTo(56, 41); shape.lineTo(71, 41);
+        shape.cubicTo(75, 41, 77, 44, 76, 48); shape.lineTo(72, 71); shape.cubicTo(71, 74, 69, 76, 66, 76);
+        shape.lineTo(38, 76); shape.closeSubpath();
+        break;
     case Grade::GOOD: {  // a tick
         QPainterPath tick;
         tick.moveTo(28, 52); tick.lineTo(43, 66); tick.lineTo(72, 36);
         painter.strokePath(tick, QPen(Qt::white, 11, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
         break;
     }
-    default: {  // the symbols chess books use: ! ?! ? ??
+    default: {  // the symbols chess books use: !! ! ?! ? ??
         const QString text = grade == Grade::BLUNDER ? "??" : grade == Grade::MISTAKE ? "?" : grade == Grade::INACCURACY ? "?!"
-                           : grade == Grade::EXCELLENT ? "!" : "";
+                           : grade == Grade::BRILLIANT ? "!!" : grade == Grade::GREAT ? "!" : "";
         QFont font("Segoe UI");
         font.setPixelSize(text.size() > 1 ? 54 : 66);
         font.setWeight(QFont::Black);

@@ -77,7 +77,8 @@ void MovesWidget::write() {
     // The review's icons are pictures in the text. The document keeps them
     // under a name, like a web page keeps its images under their address.
     constexpr int ICON = 16;
-    for (const Grade grade : { Grade::BOOK, Grade::BEST, Grade::EXCELLENT, Grade::GOOD, Grade::INACCURACY, Grade::MISTAKE, Grade::BLUNDER })
+    for (const Grade grade : { Grade::BRILLIANT, Grade::GREAT, Grade::BEST, Grade::EXCELLENT, Grade::GOOD, Grade::BOOK,
+                               Grade::INACCURACY, Grade::MISTAKE, Grade::BLUNDER })
         document()->addResource(QTextDocument::ImageResource, QUrl(QString("grade:%1").arg(int(grade))),
                                 grade_pixmap(grade, ICON, this).toImage());
 

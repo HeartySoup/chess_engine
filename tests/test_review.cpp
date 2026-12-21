@@ -3,6 +3,7 @@
 
 #include <cmath>
 #include <cstdio>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -92,6 +93,76 @@ int main() {
         CHECK(close.grade(4) == Grade::EXCELLENT);  // lost only 0.01, but it wasn't the best
         score(close, game, 4, 0.54);
         CHECK(close.grade(4) == Grade::GOOD);       // 0.04: not yet an inaccuracy
+    }
+
+    // ---- Brilliant and great: the Opera game, Morphy 1858 ----
+    {
+        Game opera = read_pgn("1. e4 e5 2. Nf3 d6 3. d4 Bg4 4. dxe5 Bxf3 5. Qxf3 dxe5 6. Bc4 Nf6 7. Qb3 Qe7 8. Nc3 c6 9. Bg5 b5 "
+                              "10. Nxb5 cxb5 11. Bxb5+ Nbd7 12. O-O-O Rd8 13. Rxd7 Rxd7 14. Rd1 Qe6 15. Bxd7+ Nxd7 16. Qb8+ Nxb8 17. Rd8# 1-0").game;
+        Review r(opera);
+        CHECK(r.size() == 34); CHECK(r.at(19).move == "10. Nxb5"); CHECK(r.at(31).move == "16. Qb8+");
+        // The sacrifices: a knight for two pawns, a rook for a knight, the queen.
+        CHECK(r.at(19).sacrifice); CHECK(r.at(25).sacrifice); CHECK(r.at(31).sacrifice);
+        // Not sacrifices: a bishop for a knight, a check that takes a rook, and the mate.
+        CHECK(!r.at(8).sacrifice); CHECK(!r.at(29).sacrifice); CHECK(!r.at(33).sacrifice); CHECK(!r.at(20).sacrifice);
+        CHECK(r.at(9).recapture && r.at(26).recapture && r.at(20).recapture);  // 5. Qxf3, 13... Rxd7, 10... cxb5
+        CHECK(!r.at(8).recapture && !r.at(19).recapture);  // 4... Bxf3 takes a knight for a pawn: not taking back
+        CHECK(!r.at(10).recapture);  // 5... dxe5 takes a pawn for a bishop
+        CHECK(r.at(22).escape && !r.at(21).escape); CHECK(r.at(33).mates && !r.at(31).mates);
+        CHECK(r.at(1).choices == 20); CHECK(r.at(32).choices == 1);  // after 16. Qb8+ the knight must take
+
+        const auto set = [&](int i, double points, const char* best, std::optional<double> second = std::nullopt, const char* text = "") {
+            score(r, opera, i, points, best);
+            PositionScore s = *r.at(i).score;
+            s.secondPoints = second;
+            s.text = text;
+            r.set_score(i, s);
+        };
+        // 10. Nxb5 is the best move, White stays better: brilliant.
+        set(18, 0.62, "Nxb5"); set(19, 0.62, "");
+        CHECK(r.grade(19) == Grade::BRILLIANT);
+        set(18, 0.62, "Bxb5"); set(19, 0.40, ""); CHECK(r.grade(19) == Grade::BLUNDER);  // a sacrifice that doesn't work
+        set(18, 0.97, "Nxb5"); set(19, 0.97, ""); CHECK(r.grade(19) == Grade::BEST);  // White was winning anyway
+        set(19, 1, "", std::nullopt, "#7"); CHECK(r.grade(19) == Grade::BRILLIANT);  // ... unless it mates
+        set(18, 0.62, "Bxb5"); set(19, 0.61, ""); CHECK(r.grade(19) == Grade::BRILLIANT);  // nearly the best is enough
+        set(19, 0.58, ""); CHECK(r.grade(19) == Grade::GOOD);           // not when it loses 0.04
+        // 16. Qb8+ mates in 2 by giving up the queen.
+        set(30, 1, "Qb8+", std::nullopt, "#2"); set(31, 1, "", std::nullopt, "#1");
+        CHECK(r.grade(31) == Grade::BRILLIANT);
+
+        // 7. Qb3 as the only good move: the second best gives away 0.12.
+        set(12, 0.62, "Qb3", 0.50); set(13, 0.62, "");
+        CHECK(r.grade(13) == Grade::GREAT);
+        set(12, 0.62, "Qb3", 0.55); CHECK(r.grade(13) == Grade::BEST);  // the second best was nearly as good
+        set(12, 0.62, "Qb3");       CHECK(r.grade(13) == Grade::BEST);  // nothing known about the second best
+        set(12, 0.25, "Qb3", 0.10); set(13, 0.25, ""); CHECK(r.grade(13) == Grade::BEST);  // White is lost either way
+        // For Black the same, the other way around: 8... c6, the second best is 0.13 worse for Black.
+        set(15, 0.62, "c6", 0.75); set(16, 0.62, ""); CHECK(r.grade(16) == Grade::GREAT);
+        // Taking back is no great move, even when everything else loses.
+        set(8, 0.5, "Qxf3", 0.2); set(9, 0.5, ""); CHECK(r.grade(9) == Grade::BEST);
+
+        // A closer look with one line keeps the second best, if the best move is the same.
+        set(12, 0.62, "Qb3", 0.50);
+        score(r, opera, 12, 0.63, "Qb3"); CHECK(r.at(12).score->secondPoints == 0.50);
+        score(r, opera, 12, 0.63, "Nc3"); CHECK(!r.at(12).score->secondPoints);
+
+        // Which positions need a look for the second-best move: where the
+        // move played was the best, outside the book, with a choice.
+        Review checks(opera);
+        score(checks, opera, 0, 0.52, "e4");          // 1. e4 is in the book
+        score(checks, opera, 12, 0.62, "Qb3");        // 7. Qb3 was the best
+        score(checks, opera, 14, 0.62, "Bxf7+");      // 8. Nc3 wasn't
+        score(checks, opera, 31, 0.0, "Nxb8");        // 16... Nxb8 was the only move
+        CHECK(checks.take_only_move_checks() == std::vector<int>{ 12 });
+        CHECK(checks.take_only_move_checks().empty());  // each only once
+
+        // Into the game: !! and !.
+        set(12, 0.62, "Qb3", 0.50); set(13, 0.62, "");
+        set(18, 0.62, "Nxb5"); set(19, 0.62, "");
+        annotate(opera, r);
+        const std::string text = moves_of(opera);
+        CHECK(text.find("7. Qb3 $1 ") != std::string::npos); CHECK(text.find("10. Nxb5 $3 ") != std::string::npos);
+        CHECK(text.find("16. Qb8+ $3 ") != std::string::npos);
     }
 
     // ---- Where to look closer: around the moves that lose something ----

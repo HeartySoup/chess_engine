@@ -112,7 +112,7 @@ QLabel* named_label(const char* name, const QString& text = QString()) {
 }
 
 // The grades, in the order the review lists them.
-constexpr Grade GRADE_ORDER[] = { Grade::BOOK, Grade::BEST, Grade::EXCELLENT, Grade::GOOD,
+constexpr Grade GRADE_ORDER[] = { Grade::BRILLIANT, Grade::GREAT, Grade::BEST, Grade::EXCELLENT, Grade::GOOD, Grade::BOOK,
                                   Grade::INACCURACY, Grade::MISTAKE, Grade::BLUNDER };
 
 // Whose turn it is, or how the game ended.
@@ -1051,10 +1051,12 @@ void MainWindow::position_reviewed(int index, const Analysis& analysis) {
     if (!analysis.lines.empty()) {
         const AnalysisLine& best = analysis.lines[0];
         const Board position = game.board_at(review.at(index).node);
-        review.set_score(index, { expected_points(best), score_text(best).toStdString(), best.moves,
-                                  line_to_san(position, { best.moves[0] }) });
+        PositionScore score{ expected_points(best), score_text(best).toStdString(), best.moves, line_to_san(position, { best.moves[0] }) };
+        if (analysis.lines.size() > 1) score.secondPoints = expected_points(analysis.lines[1]);
+        review.set_score(index, std::move(score));
     }
     reviewer->look_closer(review.take_doubtful());
+    reviewer->look_closer(review.take_only_move_checks(), 2);
     show_review();
 }
 

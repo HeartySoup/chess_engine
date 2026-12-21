@@ -3,8 +3,10 @@
 #include <algorithm>
 #include <cmath>
 
+#include "movegen.h"
 #include "notation.h"
 #include "openings.h"
+#include "search.h"
 
 // How much of the better line goes into the game, counting both sides' moves.
 // Enough to see the idea. The end of an engine's line is mostly guesswork.
@@ -19,6 +21,57 @@ Judgment judge(double pointsLost) {
     return Judgment::FINE;
 }
 
+// What a piece is worth here, in centipawns, as the search's SEE counts it.
+static int worth(PieceType type) {
+    constexpr int VALUES[] = { 100, 300, 300, 500, 900, 0 };
+    return VALUES[type];
+}
+
+// What the opponent can win with one capture now, as SEE counts it, and which
+// piece that takes. `after` is the position after a move, the opponent to move.
+struct Risk {
+    int gain = 0;          // centipawns
+    PieceType piece = PAWN;
+};
+static Risk risk(const Board& after) {
+    MoveList replies;
+    generate_legal_moves(after, replies);
+    Risk most;
+    for (Move reply : replies) {
+        if (!reply.is_capture() || reply.flag() == EP_CAPTURE) continue;
+        // SEE only answers "at least this much?". Pieces are worth whole
+        // hundreds, so asking in steps of 100 finds the exact amount.
+        int gain = 0;
+        while (gain < 1000 && see_at_least(after, reply, gain + 100)) gain += 100;
+        if (gain > most.gain) most = { gain, type_of(after.piece_on(reply.to())) };
+    }
+    return most;
+}
+
+// How much `move` gives away: what the opponent can win next, less what the
+// move took itself. A fair trade gives away nothing.
+static int given_away(Board& board, Move move) {
+    const int took = move.flag() == EP_CAPTURE ? worth(PAWN) : move.is_capture() ? worth(type_of(board.piece_on(move.to()))) : 0;
+    board.make_move(move);
+    const int away = risk(board).gain - took;
+    board.undo_move();
+    return away;
+}
+
+// Is `move` a sacrifice? It gives away a knight or more (at least a pawn's
+// worth, counting what it took), while another move would have given away at
+// least a pawn less. That leaves out a fork: there every move loses something.
+static bool is_sacrifice(Board& board, Move move, const MoveList& legal) {
+    board.make_move(move);
+    const Risk after = risk(board);
+    board.undo_move();
+    const int away = given_away(board, move);
+    if (after.piece == PAWN || away < 100) return false;
+    for (Move other : legal)
+        if (other != move && given_away(board, other) <= away - 100) return true;
+    return false;
+}
+
 Review::Review(const Game& game) {
     Board board = game.start();
     bool inBook = true;  // so far every move was in the list of openings
@@ -30,7 +83,23 @@ Review::Review(const Game& game) {
             position.played = move;
             position.move = line_to_san(board, { move });
             position.whiteMoved = board.side_to_move() == WHITE;
+            MoveList legal;
+            generate_legal_moves(board, legal);
+            position.choices = int(legal.size());
+            position.sacrifice = is_sacrifice(board, move, legal);
+            // Taking back what the opponent just took: on the same square, or
+            // a piece of the same worth somewhere else.
+            if (move.is_capture() && board.moves_made() > 0 && board.last_move().is_capture()) {
+                const Move last = board.last_move();
+                board.undo_move();
+                const int lost = last.flag() == EP_CAPTURE ? worth(PAWN) : worth(type_of(board.piece_on(last.to())));
+                board.make_move(last);
+                const int took = move.flag() == EP_CAPTURE ? worth(PAWN) : worth(type_of(board.piece_on(move.to())));
+                position.recapture = last.to() == move.to() || took == lost;
+            }
+            position.escape = board.in_check();
             board.make_move(move);
+            position.mates = board.in_check() && final_result(board).has_value();
             inBook = inBook && !opening_at(board).empty();
             position.book = inBook;
         }
@@ -51,6 +120,25 @@ double Review::points_lost(int i) const {
     if (!best.empty() && best[0] == positions[i].played) return 0;
     const double before = positions[i - 1].score->points, after = positions[i].score->points;
     return positions[i].whiteMoved ? before - after : after - before;
+}
+
+void Review::set_score(int i, PositionScore score) {
+    const std::optional<PositionScore>& old = positions[i].score;
+    if (!score.secondPoints && old && old->secondPoints && !score.best.empty() && !old->best.empty() && score.best[0] == old->best[0])
+        score.secondPoints = old->secondPoints;
+    positions[i].score = std::move(score);
+}
+
+std::vector<int> Review::take_only_move_checks() {
+    std::vector<int> checks;
+    for (int i = 1; i < size(); ++i) {
+        ReviewedPosition& before = positions[i - 1];
+        if (!before.score || before.lookedForSecond || positions[i].book || positions[i].choices < 2) continue;
+        if (before.score->best.empty() || before.score->best[0] != positions[i].played) continue;
+        before.lookedForSecond = true;
+        checks.push_back(i - 1);
+    }
+    return checks;
 }
 
 std::vector<int> Review::take_doubtful() {
@@ -87,8 +175,25 @@ Grade Review::grade(int i) const {
     }
     if (positions[i].book) return Grade::BOOK;  // known without the engine
     if (!known(i)) return Grade::NONE;
-    const std::vector<Move>& best = positions[i - 1].score->best;
-    if (!best.empty() && best[0] == positions[i].played) return Grade::BEST;
+    const ReviewedPosition& move = positions[i];
+    const PositionScore &before = *positions[i - 1].score, &after = *move.score;
+    const bool isBest = !before.best.empty() && before.best[0] == move.played;
+    // Points from the view of the player who moved.
+    const auto mine = [&](double whitePoints) { return move.whiteMoved ? whitePoints : 1 - whitePoints; };
+
+    // Brilliant: a sacrifice that is (nearly) the best move, by someone who
+    // doesn't lose with it, and who wasn't winning easily anyway. Unless the
+    // sacrifice leads to checkmate: that's always worth seeing.
+    const bool mates = !after.text.empty() && after.text[0] == '#' && (after.text[1] == '-') != move.whiteMoved;
+    if (move.sacrifice && (isBest || points_lost(i) <= 0.02) && mine(after.points) >= 0.45 && (mine(before.points) < 0.95 || mates))
+        return Grade::BRILLIANT;
+    // Great: the only good move. But some only moves are plain to see: taking
+    // back what was just taken, getting out of check, and checkmate.
+    // And it must matter: no praise for the only way to lose slowly.
+    const bool plain = move.recapture || move.escape || move.mates;
+    if (isBest && before.secondPoints && !plain && mine(after.points) >= 0.30 && mine(before.points) - mine(*before.secondPoints) >= 0.10)
+        return Grade::GREAT;
+    if (isBest) return Grade::BEST;
     return points_lost(i) <= 0.02 ? Grade::EXCELLENT : Grade::GOOD;
 }
 
@@ -123,17 +228,19 @@ void Review::keep_common(const Game& game) {
 std::vector<std::pair<int, int>> annotate(Game& game, const Review& review) {
     std::vector<std::pair<int, int>> added;
     for (int i = 1; i < review.size(); ++i) {
+        const Grade grade = review.grade(i);
         const Judgment judgment = review.judgment(i);
-        if (judgment == Judgment::FINE) continue;
-        const int node = review.at(i).node;
-
         // PGN's numbers for these symbols. 1 to 6 all say how good a move is.
-        const int nag = judgment == Judgment::BLUNDER ? 4 : judgment == Judgment::MISTAKE ? 2 : 6;
+        const int nag = grade == Grade::BRILLIANT ? 3 : grade == Grade::GREAT ? 1 : judgment == Judgment::BLUNDER ? 4
+                      : judgment == Judgment::MISTAKE ? 2 : judgment == Judgment::INACCURACY ? 6 : 0;
+        if (nag == 0) continue;
+        const int node = review.at(i).node;
         const std::vector<int>& nags = game.node(node).nags;
         if (std::none_of(nags.begin(), nags.end(), [](int n) { return n >= 1 && n <= 6; })) {
             game.add_nag(node, nag);
             added.push_back({ node, nag });
         }
+        if (judgment == Judgment::FINE) continue;  // only a bad move needs a better line
 
         // The better line starts where the bad move was played. If the game
         // has some of these moves already, add_move just follows them.
