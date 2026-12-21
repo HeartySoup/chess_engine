@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QColor>
+#include <QPixmap>
 #include <QString>
 #include <QWidget>
 
@@ -47,8 +48,14 @@ protected:
 
 private:
     int index_at(double x) const;  // the nearest point
+    // Where the mark of this move goes, if it is this big.
+    QPointF mark_at(int index, double radius) const;
+    // Draws the curve into `drawn` and the marks into `marks`.
+    void draw_pictures();
 
     std::vector<Point> points;
     int current = -1;
     int hovered = -1;  // the one under the mouse
+    QPixmap drawn, marks;  // the curve, and the marks on it, as last drawn
+    QRgb drawnColors = 0;  // ... in these colors (two of them added up, enough to notice a change)
 };

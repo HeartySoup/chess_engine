@@ -83,6 +83,8 @@ private:
     void send(const QString& command);
     void read_output();
     void handle_line(const QString& text);
+    // Turns the moves of the lines, as the engine wrote them, into Moves.
+    void read_moves();
     void start_search();
     void program_ended(const QString& reason);
 
@@ -98,6 +100,11 @@ private:
     Board current;               // the position being searched
     Analysis analysis;           // what it has said about it so far
     bool changed = false;        // ... and it said something new, not reported yet
+    // For each of its lines: the moves as the engine wrote them ("e2e4 e7e5"),
+    // if they haven't been read into the line yet. Reading them takes a
+    // while, and the engine writes many more lines than are ever shown: of
+    // all the lines that arrive together, only the last of each rank counts.
+    std::vector<QStringList> unread;
     std::optional<Board> next;   // the position to search as soon as it can
     QString nextLimit;           // ... and how far
 };

@@ -61,6 +61,9 @@ QMainWindow, #page { background: @window; }
 #title { font-size: 11pt; font-weight: 700; }
 #muted, #depth, #opening { color: @muted; }
 #hint { color: @muted; padding: 16px 4px; }
+#heading { font-weight: 700; }
+QPlainTextEdit { background: @sunken; border: 1px solid @border; border-radius: 6px; padding: 4px; selection-background-color: @accent; }
+QPlainTextEdit:focus { border-color: @accent; }
 
 QPushButton {
     background: @raised; border: none; border-radius: 6px; padding: 7px 14px; font-weight: 600;

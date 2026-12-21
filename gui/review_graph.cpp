@@ -41,10 +41,12 @@ ReviewGraph::ReviewGraph(QWidget* parent) : QWidget(parent) {
 void ReviewGraph::set_points(std::vector<Point> newPoints) {
     points = std::move(newPoints);
     if (hovered >= int(points.size())) hovered = -1;
+    drawn = QPixmap();  // the picture of the curve is out of date
     update();
 }
 
 void ReviewGraph::set_current(int index) {
+    if (index == current) return;
     current = index;
     update();
 }
@@ -60,13 +62,73 @@ int ReviewGraph::index_at(double x) const {
     return std::clamp(int(std::lround(share * double(points.size() - 1))), 0, int(points.size()) - 1);
 }
 
+// The curve and the marks change only when the review learns something new,
+// but the line for the move on the board moves at every step. So they are
+// drawn once into two pictures, and each step only puts the lines on top.
 void ReviewGraph::paintEvent(QPaintEvent*) {
+    const Colors& c = colors();
+    const double ratio = devicePixelRatioF();
+    // Drawn again if the points, the size or the colors changed.
+    const QSize pixels = size() * ratio;
+    if (drawn.size() != pixels || marks.size() != pixels || drawnColors != c.raised.rgba() + c.evalWhite.rgba())
+        draw_pictures();
+
     QPainter painter(this);
+    painter.drawPixmap(0, 0, drawn);
+    QPainterPath outline;  // the lines stay inside the round corners too
+    outline.addRoundedRect(QRectF(rect()), 8, 8);
+    painter.setClipPath(outline);
+
+    // Where the mouse points: a faint line. The move on the board: a line in
+    // the accent color.
+    const auto inside = [&](int index) { return index >= 0 && index < int(points.size()); };
+    if (inside(hovered) && hovered != current) painter.fillRect(QRectF(place(hovered).x() - 0.5, 0, 1, height()), QColor(128, 128, 128, 160));
+    if (inside(current)) painter.fillRect(QRectF(place(current).x() - 1, 0, 2, height()), c.accent);
+    painter.drawPixmap(0, 0, marks);
+
+    // The move on the board last, on top: its mark a little bigger with a
+    // white ring, or if it has none, a dot on the curve. (It covers the
+    // move's normal mark.)
+    if (inside(current) && points[current].points) {
+        painter.setRenderHint(QPainter::Antialiasing);
+        const double radius = icon_radius(points[current].grade);
+        if (radius > 0) {
+            const QPointF center = mark_at(current, radius + 1.5);
+            painter.setPen(Qt::NoPen);
+            painter.setBrush(Qt::white);
+            painter.drawEllipse(center, radius + 3, radius + 3);
+            draw_grade(painter, points[current].grade, QRectF(center.x() - radius - 1.5, center.y() - radius - 1.5, 2 * radius + 3, 2 * radius + 3));
+        } else {
+            const QPointF center = mark_at(current, 5);
+            painter.setPen(QPen(Qt::white, 1.5));
+            painter.setBrush(c.accent);
+            painter.drawEllipse(center, 4, 4);
+        }
+    }
+}
+
+QPointF ReviewGraph::mark_at(int index, double radius) const {
+    // A mark sits right on the curve, at the score after the move, but
+    // always all of it inside the graph.
+    QPointF center = place(index);
+    center.setY(std::clamp(center.y(), radius + 1, height() - radius - 1));
+    return center;
+}
+
+void ReviewGraph::draw_pictures() {
+    const Colors& c = colors();
+    const double ratio = devicePixelRatioF();
+    drawnColors = c.raised.rgba() + c.evalWhite.rgba();
+
+    // ---- The curve, on rounded corners ----
+    drawn = QPixmap(size() * ratio);
+    drawn.setDevicePixelRatio(ratio);
+    drawn.fill(Qt::transparent);
+    QPainter painter(&drawn);
     painter.setRenderHint(QPainter::Antialiasing);
     QPainterPath outline;  // round corners
     outline.addRoundedRect(QRectF(rect()), 8, 8);
     painter.setClipPath(outline);
-    const Colors& c = colors();
     painter.fillRect(rect(), c.raised);
 
     // Each stretch of positions that are known: black, with White's part on it.
@@ -90,45 +152,23 @@ void ReviewGraph::paintEvent(QPaintEvent*) {
         first = last;
     }
     painter.fillRect(QRectF(0, height() / 2.0 - 0.5, width(), 1), QColor(128, 128, 128, 140));
+    painter.end();
 
-    // Where the mouse points: a faint line. The move on the board: a line in
-    // the accent color.
-    const auto inside = [&](int index) { return index >= 0 && index < int(points.size()); };
-    if (inside(hovered) && hovered != current) painter.fillRect(QRectF(place(hovered).x() - 0.5, 0, 1, height()), QColor(128, 128, 128, 160));
-    if (inside(current)) painter.fillRect(QRectF(place(current).x() - 1, 0, 2, height()), c.accent);
-
-    // A mark sits right on the curve, at the score after the move, with a
-    // soft shadow under it instead of an edge.
-    const auto mark_at = [&](int i, double radius) {
-        QPointF center = place(i);
-        center.setY(std::clamp(center.y(), radius + 1, height() - radius - 1));
-        return center;
-    };
-    for (int i = 0; i < int(points.size()); ++i) {
+    // ---- The marks, on their own picture: they go over the lines ----
+    marks = QPixmap(size() * ratio);
+    marks.setDevicePixelRatio(ratio);
+    marks.fill(Qt::transparent);
+    QPainter onMarks(&marks);
+    onMarks.setRenderHint(QPainter::Antialiasing);
+    for (int i = 0; i < count; ++i) {
         const double radius = icon_radius(points[i].grade);
-        if (radius == 0 || i == current) continue;
+        if (radius == 0) continue;
         const QPointF center = mark_at(i, radius);
-        painter.setPen(Qt::NoPen);
-        painter.setBrush(QColor(0, 0, 0, 70));
-        painter.drawEllipse(center + QPointF(0, 1), radius + 0.8, radius + 0.8);
-        draw_grade(painter, points[i].grade, QRectF(center.x() - radius, center.y() - radius, 2 * radius, 2 * radius));
-    }
-    // The move on the board last, on top: its mark a little bigger with a
-    // white ring, or if it has none, a dot on the curve.
-    if (inside(current) && points[current].points) {
-        const double radius = icon_radius(points[current].grade);
-        if (radius > 0) {
-            const QPointF center = mark_at(current, radius + 1.5);
-            painter.setPen(Qt::NoPen);
-            painter.setBrush(Qt::white);
-            painter.drawEllipse(center, radius + 3, radius + 3);
-            draw_grade(painter, points[current].grade, QRectF(center.x() - radius - 1.5, center.y() - radius - 1.5, 2 * radius + 3, 2 * radius + 3));
-        } else {
-            const QPointF center = mark_at(current, 5);
-            painter.setPen(QPen(Qt::white, 1.5));
-            painter.setBrush(c.accent);
-            painter.drawEllipse(center, 4, 4);
-        }
+        // A soft shadow under it instead of an edge.
+        onMarks.setPen(Qt::NoPen);
+        onMarks.setBrush(QColor(0, 0, 0, 70));
+        onMarks.drawEllipse(center + QPointF(0, 1), radius + 0.8, radius + 0.8);
+        draw_grade(onMarks, points[i].grade, QRectF(center.x() - radius, center.y() - radius, 2 * radius, 2 * radius));
     }
 }
 

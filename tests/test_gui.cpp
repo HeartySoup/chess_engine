@@ -8,6 +8,10 @@
 //                         the internet, from public accounts
 
 #include <QAction>
+#include <QClipboard>
+#include <QKeyEvent>
+#include <QPlainTextEdit>
+#include <QTabWidget>
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDialog>
@@ -29,6 +33,9 @@
 #include <QSpinBox>
 #include <QStatusBar>
 #include <QTemporaryDir>
+#include <QTextBlock>
+#include <QTextDocument>
+#include <QTextFragment>
 #include <QTimer>
 
 #include <algorithm>
@@ -37,6 +44,7 @@
 #include <memory>
 #include <random>
 #include <string>
+#include <unordered_map>
 #include <utility>
 
 #include "bitboard.h"
@@ -200,10 +208,13 @@ struct Ui {
             used += label->isVisible() && (label->text().startsWith("+") || label->text().startsWith("-") || label->text().startsWith("#"));
         return used;
     }
-    // Waits for an answer about the position as it is now.
+    // Waits for an answer about the position as it is now, and for the
+    // window to show it: it shows the engine's answers at most every 100 ms.
     bool wait_for_depth(int depth) {
         last = {};
-        return wait_until([&] { return !last.lines.empty() && last.lines.back().depth >= depth; });
+        const bool answered = wait_until([&] { return !last.lines.empty() && last.lines.back().depth >= depth; });
+        run_for(150);
+        return answered;
     }
     const AnalysisLine& best() const { return last.lines.at(0); }
     void picture(const char* name) {
@@ -438,6 +449,89 @@ int main(int argc, char* argv[]) {
         CHECK(wait_until([&] { return !broken.button("Engine")->isChecked(); }));
     }
 
+    // ---- 12c. Clicking a move in the engine's lines, and quick grades ----
+    {
+        ui.button("Starting position")->click();
+        CHECK(ui.wait_for_depth(8));
+        run_for(100);  // drawn once, so the rows know where their moves are
+        QLabel* row = ui.window.findChildren<QLabel*>("line").at(0);
+        // Where the second move of the row is, worked out like the row does it.
+        const QStringList words = row->text().split(' ', Qt::SkipEmptyParts);
+        double x = 0;
+        int moves = 0;
+        QPointF second;
+        for (const QString& word : words) {
+            const int wide = row->fontMetrics().horizontalAdvance(word);
+            if (!word.endsWith('.') && ++moves == 2) {
+                second = { x + wide / 2.0, row->height() / 2.0 };
+                break;
+            }
+            x += wide + row->fontMetrics().horizontalAdvance(' ');
+        }
+        const std::string expected = (words[0] + " " + words[1] + " " + words[2]).toStdString();  // "1. e4 e5"
+        QMouseEvent press(QEvent::MouseButtonPress, second, row->mapToGlobal(second), Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+        QCoreApplication::sendEvent(row, &press);
+        CHECK(ui.move_text() == expected);  // both moves played, and we are after the second
+        CHECK(ui.fen().find(" w ") != std::string::npos);
+
+        // A queen against a rook, and the queen goes where the rook takes it.
+        ui.load("3r2k1/5ppp/8/8/8/8/5PPP/3Q2K1 w - - 0 1");
+        CHECK(ui.wait_for_depth(12));
+        ui.drag("d1", "d7");
+        CHECK(ui.shows("Looking at it"));  // for a moment
+        CHECK(wait_until([&] { return ui.shows("1. Qd7 is a blunder"); }));
+        CHECK(ui.label_text("verdict").startsWith("From "));
+        // The same in a variation: another move instead, and back to the blunder.
+        ui.back(); ui.drag("d1", "f3");
+        CHECK(ui.move_text() == "1. Qd7\n1. Qf3");
+        CHECK(wait_until([&] { return ui.shows("1. Qf3 is"); })); CHECK(!ui.shows("1. Qf3 is a blunder"));
+        ui.click_move(1); CHECK(ui.shows("1. Qd7 is a blunder"));  // remembered
+        run_for(300); ui.picture("quick_grade");
+    }
+
+    // ---- 12d. Pasting a game: the box in the Games tab, and the button on an empty list ----
+    {
+        auto* box = ui.window.findChild<QPlainTextEdit*>("paste");
+        auto* tabs = ui.window.findChild<QTabWidget*>();
+        ui.button("Starting position")->click();
+        CHECK(ui.button("Paste a game")->isVisible());  // nothing to show yet
+        run_for(200); ui.picture("empty_moves");
+        // Letters typed into the box stay there: A isn't "back" in it.
+        QKeyEvent key(QEvent::ShortcutOverride, Qt::Key_A, Qt::NoModifier, "a");
+        QCoreApplication::sendEvent(box, &key);
+        CHECK(key.isAccepted());
+
+        ui.button("Analyze")->click();
+        CHECK(ui.shows("First paste a game"));
+        box->setPlainText("hello there");
+        ui.button("Analyze")->click(); CHECK(ui.shows("isn't a game")); CHECK(ui.move_text() == "");
+        box->setPlainText("[White \"Me\"]\n\n1. e4 e5 2. Nf3 Nc6 *");
+        CHECK(!ui.shows("isn't a game"));  // that was about the old text
+        tabs->setCurrentIndex(2); run_for(200); ui.picture("paste_box");
+        ui.button("Analyze")->click();
+        CHECK(ui.move_text() == "1. e4 e5 2. Nf3 Nc6"); CHECK(box->toPlainText().isEmpty()); CHECK(tabs->currentIndex() == 0);
+        CHECK(!ui.button("Paste a game")->isVisible());
+        box->setPlainText("6k1/5ppp/8/8/8/8/8/R3K3 w - - 0 1");  // a position works too
+        ui.button("Analyze")->click(); CHECK_FEN("6k1/5ppp/8/8/8/8/8/R3K3 w - - 0 1");
+        box->setPlainText("1. e4 e5 2. Qh5 Ke7 3. Qxe5#");
+        ui.button("Review")->click(); CHECK(ui.move_text() == "1. e4 e5 2. Qh5 Ke7 3. Qxe5#");
+        CHECK(wait_until([&] { return !ui.window.findChild<Reviewer*>()->running(); }, 120000));
+        CHECK(ui.moves->text().contains("Ke7??"));
+
+        // The button pastes what was copied. (Your own clipboard comes back after.)
+        QClipboard* clipboard = QGuiApplication::clipboard();
+        const QString yours = clipboard->text();
+        ui.button("Starting position")->click();
+        clipboard->setText("1. d4 d5 *");
+        ui.button("Paste a game")->click(); CHECK(ui.move_text() == "1. d4 d5");
+        ui.button("Starting position")->click();
+        clipboard->setText("no moves here");
+        ui.button("Paste a game")->click(); CHECK(ui.move_text() == ""); CHECK(tabs->currentIndex() == 2);
+        CHECK(ui.shows("isn't a game or a position"));
+        clipboard->setText(yours);
+        tabs->setCurrentIndex(0);
+    }
+
     // ---- 12a. W A S D step through the moves like the arrow keys ----
     {
         const auto keys = [&](const char* name) {
@@ -474,6 +568,54 @@ int main(int argc, char* argv[]) {
     ui.click_move(4); CHECK_FEN("r1bqkbnr/pppp1ppp/2n5/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R w KQkq - 2 3");
     CHECK(!ui.action("Make this the main line")->isEnabled());
     CHECK(ui.wait_for_depth(4)); CHECK(ui.shows("3. "));
+    // The review's icons are swapped right in the text, not written anew with
+    // the whole list. After icons come, change and go, the text must be the
+    // same as written anew, and a click on each move must still find it.
+    {
+        const Game game = read_pgn("1. e4 e5 2. Nf3 (2. f4 exf4 3. Nf3 {a comment} g5 (3... d5 4. exd5)) 2... Nc6 3. Bb5 a6").game;
+        // The text, with each icon written as its name.
+        const auto contents = [](const MovesWidget& list) {
+            QString all;
+            for (QTextBlock row = list.document()->begin(); row.isValid(); row = row.next()) {
+                for (auto piece = row.begin(); !piece.atEnd(); ++piece) {
+                    const QTextFragment part = piece.fragment();
+                    all += part.charFormat().isImageFormat() ? "[" + part.charFormat().toImageFormat().name() + "]" : part.text();
+                }
+                all += '\n';
+            }
+            return all;
+        };
+        MovesWidget swapped, fresh;
+        for (MovesWidget* list : { &swapped, &fresh }) {
+            list->setAttribute(Qt::WA_DontShowOnScreen);
+            list->resize(420, 400);
+            list->show();
+        }
+        swapped.set_game(game);
+        int clicked = -1;
+        QObject::connect(&swapped, &MovesWidget::move_clicked, [&](int node) { clicked = node; });
+        const std::vector<std::unordered_map<int, Grade>> steps = {
+            { { 1, Grade::BEST }, { 4, Grade::BLUNDER }, { 9, Grade::GOOD } },
+            { { 1, Grade::MISTAKE }, { 2, Grade::BOOK }, { 5, Grade::GREAT }, { 10, Grade::BRILLIANT } },  // changed, new, gone
+            {},
+            { { 3, Grade::INACCURACY }, { 6, Grade::EXCELLENT }, { 11, Grade::BEST } },
+        };
+        for (const auto& grades : steps) {
+            swapped.set_grades(grades);
+            fresh.set_grades(grades);
+            fresh.set_game(game);
+            CHECK(contents(swapped) == contents(fresh));
+            for (int node = 1; node <= 12; ++node) {
+                if (swapped.move_rect(node).isEmpty()) continue;
+                clicked = -1;
+                const QPointF at = swapped.move_rect(node).center();
+                QMouseEvent press(QEvent::MouseButtonPress, at, swapped.viewport()->mapToGlobal(at), Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+                QCoreApplication::sendEvent(swapped.viewport(), &press);
+                CHECK(clicked == node);
+            }
+        }
+        CHECK(contents(swapped).contains("[grade:"));
+    }
     // Clicks beside the text do nothing.
     { QMouseEvent press(QEvent::MouseButtonPress, QPointF(5, ui.moves->viewport()->height() - 5), QPointF(), Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
       const std::string fenBefore = ui.fen(); QCoreApplication::sendEvent(ui.moves->viewport(), &press); CHECK(ui.fen() == fenBefore); }
@@ -572,7 +714,8 @@ int main(int argc, char* argv[]) {
     auto* reviewer = ui.window.findChild<Reviewer*>();
     auto* graph = ui.window.findChild<ReviewGraph*>();
     const auto reviewButton = [&] {
-        for (QPushButton* b : ui.window.findChildren<QPushButton*>()) if (b->text().contains("review", Qt::CaseInsensitive)) return b;
+        for (QPushButton* b : ui.window.findChildren<QPushButton*>())
+            if (b->objectName() != "reviewPasted" && b->text().contains("review", Qt::CaseInsensitive)) return b;
         return static_cast<QPushButton*>(nullptr);
     };
     const auto point_at = [&](int index, QEvent::Type type, Qt::MouseButtons held) {

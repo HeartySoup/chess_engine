@@ -72,6 +72,17 @@ struct ReviewedPosition {
     bool lookedForSecond = false;        // take_only_move_checks has given it out
 };
 
+// --- One move on its own, also outside a review (a variation, say) ---
+// What can be known about `move` without an engine, on `board` before it is
+// played. Plays it on `board`. bookSoFar: every move before it was a book move.
+ReviewedPosition describe_move(Board& board, Move move, bool bookSoFar);
+// By how many points the player can expect less after `move`, played in the
+// position `before`. 0 if it's the engine's choice, or a score is missing.
+double lost_points(const ReviewedPosition& before, const ReviewedPosition& move);
+// What to think of `move`, played in the position `before`: the rules are
+// the ones of Review::grade. NONE as long as a score is missing.
+Grade grade_move(const ReviewedPosition& before, const ReviewedPosition& move);
+
 // The main line of a game, with the score of every position in it as far as
 // they are known.
 class Review {

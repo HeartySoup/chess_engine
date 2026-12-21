@@ -14,14 +14,17 @@
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLineEdit>
+#include <QMouseEvent>
 #include <QListWidget>
 #include <QMenuBar>
 #include <QMessageBox>
 #include <QPainter>
+#include <QPlainTextEdit>
 #include <QPushButton>
 #include <QSaveFile>
 #include <QScrollArea>
 #include <QThread>
+#include <QTimer>
 #include <QSettings>
 #include <QSignalBlocker>
 #include <QSpinBox>
@@ -34,6 +37,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <functional>
 #include <optional>
 #include <unordered_map>
 
@@ -138,6 +142,87 @@ protected:
     }
 };
 
+}  // namespace
+
+// One of the engine's lines: "12... Nf6 13. Bxf6 gxf6 ...". Each move in it
+// can be clicked: that plays the line up to there. The words are laid out by
+// hand, so that it knows where each move is.
+class LineLabel : public QLabel {
+public:
+    // Called with how many moves of the line to play: 1 for the first.
+    std::function<void(int)> clicked;
+
+    LineLabel() {
+        setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+        setMouseTracking(true);  // to know the move under the mouse
+    }
+
+protected:
+    void paintEvent(QPaintEvent*) override {
+        QPainter painter(this);
+        painter.setRenderHint(QPainter::Antialiasing);
+        const QFontMetrics metrics = fontMetrics();
+        const QString more = QString(u"\u2026");  // "..." as one sign
+        const int space = metrics.horizontalAdvance(' ');
+        places.clear();
+        double x = 0;
+        int moves = 0;
+        const QStringList words = text().split(' ', Qt::SkipEmptyParts);
+        for (int w = 0; w < words.size(); ++w) {
+            const int wide = metrics.horizontalAdvance(words[w]);
+            // Not enough room for this word and the "..." after it: stop here.
+            const bool last = w == words.size() - 1;
+            if (x + wide > width() - (last ? 0 : metrics.horizontalAdvance(more) + space)) {
+                painter.setPen(palette().color(QPalette::WindowText));
+                painter.drawText(QPointF(x, (height() + metrics.ascent() - metrics.descent()) / 2.0), more);
+                break;
+            }
+            const bool isMove = !words[w].endsWith('.');  // "12." and "12..." are numbers
+            const QRectF box(x - 3, (height() - metrics.height()) / 2.0 - 1, wide + 6, metrics.height() + 2);
+            if (isMove) {
+                if (moves == hovered) {  // the move under the mouse gets a background
+                    painter.setPen(Qt::NoPen);
+                    painter.setBrush(colors().hover);
+                    painter.drawRoundedRect(box, 4, 4);
+                }
+                places.push_back(box);
+                ++moves;
+            }
+            painter.setPen(isMove ? palette().color(QPalette::WindowText) : colors().muted);
+            painter.drawText(QPointF(x, (height() + metrics.ascent() - metrics.descent()) / 2.0), words[w]);
+            x += wide + space;
+        }
+    }
+    // Which move is at this point, counted from 0; -1 for none.
+    int move_at(QPointF point) const {
+        for (int i = 0; i < int(places.size()); ++i)
+            if (places[i].contains(point)) return i;
+        return -1;
+    }
+    void mouseMoveEvent(QMouseEvent* event) override {
+        const int found = move_at(event->position());
+        setCursor(found >= 0 ? Qt::PointingHandCursor : Qt::ArrowCursor);
+        if (found != hovered) {
+            hovered = found;
+            update();
+        }
+    }
+    void leaveEvent(QEvent*) override {
+        hovered = -1;
+        update();
+    }
+    void mousePressEvent(QMouseEvent* event) override {
+        const int found = move_at(event->position());
+        if (event->button() == Qt::LeftButton && found >= 0 && clicked) clicked(found + 1);
+    }
+
+private:
+    std::vector<QRectF> places;  // where each move is, from the last time it was drawn
+    int hovered = -1;            // the move under the mouse, counted from 0
+};
+
+namespace {
+
 // A label whose look the style sheet gives by this name.
 QLabel* named_label(const char* name, const QString& text = QString()) {
     auto* label = new QLabel(text);
@@ -233,10 +318,8 @@ QString verdict(const Review& review, int i) {
 // The review card's two lines, like the websites': a headline with the
 // grade, "10. Nxb5 is brilliant", and under it the details, "+1.85", or for a
 // bad move "From -0.20 to +5.10. Better was 12... Nf6."
-QString headline(const Review& review, int i) {
-    const ReviewedPosition& position = review.at(i);
-    const QString move = i == 0 ? "The start" : QString::fromStdString(position.move);
-    const Grade grade = review.grade(i);
+QString headline(const ReviewedPosition& move, Grade grade) {
+    const QString text = QString::fromStdString(move.move);
     const char* what = nullptr;
     switch (grade) {
     case Grade::BRILLIANT: what = "brilliant"; break;
@@ -248,23 +331,21 @@ QString headline(const Review& review, int i) {
     case Grade::INACCURACY: what = "an inaccuracy"; break;
     case Grade::MISTAKE: what = "a mistake"; break;
     case Grade::BLUNDER: what = "a blunder"; break;
-    case Grade::NONE: return move;
+    case Grade::NONE: return text;
     }
-    return move + " is " + what;
+    return text + " is " + what;
 }
 
-QString details(const Review& review, int i) {
-    const ReviewedPosition& position = review.at(i);
-    if (!position.score) return QString();
-    const QString score = QString::fromStdString(position.score->text);
-    if (i == 0 || !review.at(i - 1).score) return score;
-    const PositionScore& before = *review.at(i - 1).score;
-    const QString best = QString::fromStdString(before.bestText);
-    if (review.judgment(i) != Judgment::FINE)
-        return QString("From %1 to %2. Better was %3.").arg(QString::fromStdString(before.text), score, best);
-    const Grade grade = review.grade(i);
+// `before` is the position before the move, or nothing for the start.
+QString details(const ReviewedPosition* before, const ReviewedPosition& move, Grade grade) {
+    if (!move.score) return QString();
+    const QString score = QString::fromStdString(move.score->text);
+    if (!before || !before->score) return score;
+    const QString best = QString::fromStdString(before->score->bestText);
+    if (judge(lost_points(*before, move)) != Judgment::FINE)
+        return QString("From %1 to %2. Better was %3.").arg(QString::fromStdString(before->score->text), score, best);
     const bool wasBest = grade == Grade::BRILLIANT || grade == Grade::GREAT || grade == Grade::BEST || grade == Grade::BOOK;
-    return wasBest || best.isEmpty() ? score : score + u" · Best was " + best;
+    return wasBest || best.isEmpty() ? score : score + u" \u00B7 Best was " + best;
 }
 
 // A score from White's view: "+0.35", or "#3" / "#-3" for a checkmate in 3
@@ -312,6 +393,34 @@ MainWindow::MainWindow(const QString& engineProgram) {
     gamesHint->setWordWrap(true);
     gamesHint->setAlignment(Qt::AlignCenter);
     accountButton = new QPushButton("Games from Chess.com or Lichess...");
+    pasteBox = new QPlainTextEdit;
+    pasteBox->setObjectName("paste");
+    pasteBox->setPlaceholderText("Paste a game here: its moves (PGN), as the websites give them under Share or Download. "
+                                 "Or a position (FEN).");
+    pasteBox->setFixedHeight(96);
+    pasteBox->setTabChangesFocus(true);  // Tab goes on to the buttons instead of into the text
+    pasteHint = named_label("muted");
+    pasteHint->setWordWrap(true);
+    auto* analyzeButton = new QPushButton("Analyze");
+    analyzeButton->setToolTip("Show the game on the board");
+    auto* reviewPastedButton = new QPushButton("Review");
+    reviewPastedButton->setObjectName("reviewPasted");
+    reviewPastedButton->setToolTip("Show the game and review it right away");
+    // For an empty move list: one click to paste whatever was copied.
+    auto* pasteNowButton = new QPushButton("Paste a game");
+    pasteNowButton->setToolTip("Analyze the game (PGN) or position (FEN) you copied (Ctrl+V)");
+    emptyMoves = new QWidget;
+    {
+        auto* column = new QVBoxLayout(emptyMoves);
+        column->setContentsMargins(0, 24, 0, 0);
+        column->setSpacing(10);
+        auto* hint = named_label("hint", "No moves yet. Play them on the board, or paste a game someone played.");
+        hint->setWordWrap(true);
+        hint->setAlignment(Qt::AlignCenter);
+        hint->setContentsMargins(0, 0, 0, 0);
+        column->addWidget(hint);
+        column->addWidget(pasteNowButton, 0, Qt::AlignHCenter);
+    }
     online = new OnlineGames(this);
     openingLabel = new CutLabel;
     openingLabel->setObjectName("opening");
@@ -364,7 +473,8 @@ MainWindow::MainWindow(const QString& engineProgram) {
         scoreLabels[i] = new QLabel;
         scoreLabels[i]->setAlignment(Qt::AlignCenter);
         scoreLabels[i]->setMinimumWidth(QFontMetrics(scoreFont).horizontalAdvance("+00.00") + 16);
-        moveLabels[i] = new CutLabel;
+        moveLabels[i] = new LineLabel;
+        moveLabels[i]->clicked = [this, i](int count) { play_line(i, count); };
         moveLabels[i]->setObjectName("line");
         lines->addWidget(scoreLabels[i], i, 0);
         lines->addWidget(moveLabels[i], i, 1);
@@ -390,14 +500,15 @@ MainWindow::MainWindow(const QString& engineProgram) {
     auto* movesColumn = new QVBoxLayout(movesPage);
     movesColumn->setContentsMargins(0, 8, 0, 0);
     movesColumn->addWidget(openingLabel);
+    movesColumn->addWidget(emptyMoves);
     movesColumn->addWidget(movesWidget, 1);  // the moves take the spare height
     movesColumn->addLayout(fenRow);
 
     // ---- The review, under the engine: the graph, and a card with what the
     // review says about the move on the board ----
-    auto* card = new QFrame;
-    card->setObjectName("card");
-    auto* cardRow = new QHBoxLayout(card);
+    reviewCard = new QFrame;
+    reviewCard->setObjectName("card");
+    auto* cardRow = new QHBoxLayout(reviewCard);
     cardRow->setContentsMargins(10, 8, 10, 8);
     cardRow->addWidget(gradeIcon, 0, Qt::AlignTop);
     auto* cardText = new QVBoxLayout;
@@ -410,7 +521,7 @@ MainWindow::MainWindow(const QString& engineProgram) {
     reviewTopColumn->setContentsMargins(0, 0, 0, 0);
     reviewTopColumn->setSpacing(8);
     reviewTopColumn->addWidget(reviewGraph);
-    reviewTopColumn->addWidget(card);
+    reviewTopColumn->addWidget(reviewCard);
 
     // ---- The Review tab: how well each side played ----
 
@@ -472,6 +583,15 @@ MainWindow::MainWindow(const QString& engineProgram) {
     auto* gamesPage = new QWidget;
     auto* gamesColumn = new QVBoxLayout(gamesPage);
     gamesColumn->setContentsMargins(0, 12, 0, 0);
+    gamesColumn->addWidget(named_label("heading", "Paste a game"));
+    gamesColumn->addWidget(pasteBox);
+    auto* pasteRow = new QHBoxLayout;
+    pasteRow->addWidget(pasteHint, 1);
+    pasteRow->addWidget(analyzeButton);
+    pasteRow->addWidget(reviewPastedButton);
+    gamesColumn->addLayout(pasteRow);
+    gamesColumn->addSpacing(10);
+    gamesColumn->addWidget(named_label("heading", "More games"));
     gamesColumn->addWidget(accountButton);
     gamesColumn->addWidget(gamesHint);
     gamesColumn->addWidget(gameList, 1);
@@ -529,6 +649,10 @@ MainWindow::MainWindow(const QString& engineProgram) {
     connect(gameList, &QListWidget::currentRowChanged, this, &MainWindow::choose_game);
     connect(gameList, &QListWidget::itemDoubleClicked, this, [this] { if (!reviewer->running()) review_game(); });
     connect(accountButton, &QPushButton::clicked, this, &MainWindow::load_account);
+    connect(analyzeButton, &QPushButton::clicked, this, [this] { load_pasted(false); });
+    connect(reviewPastedButton, &QPushButton::clicked, this, [this] { load_pasted(true); });
+    connect(pasteNowButton, &QPushButton::clicked, this, &MainWindow::paste_game);
+    connect(pasteBox, &QPlainTextEdit::textChanged, pasteHint, &QLabel::clear);  // an old complaint is about old text
     connect(online, &OnlineGames::games_ready, this, &MainWindow::account_loaded);
     connect(online, &OnlineGames::failed, this, [this](const QString& reason) {
         accountButton->setEnabled(true);
@@ -542,6 +666,9 @@ MainWindow::MainWindow(const QString& engineProgram) {
     connect(lineCountBox, &QSpinBox::valueChanged, this, &MainWindow::change_line_count);
     connect(lineCountBox, &QSpinBox::valueChanged, this, &MainWindow::update_engine);  // after the one above
     connect(engine, &Engine::analysis_ready, this, &MainWindow::show_analysis);
+    linesTimer = new QTimer(this);
+    linesTimer->setSingleShot(true);
+    connect(linesTimer, &QTimer::timeout, this, &MainWindow::show_lines);
     connect(engine, &Engine::failed, this, &MainWindow::engine_failed);
 
     connect(playButton, &QPushButton::clicked, this, &MainWindow::play_or_resign);
@@ -734,6 +861,11 @@ void MainWindow::new_game(const Board& start) {
 }
 
 void MainWindow::show_game() {
+    // First of all: the move on the board and the quick grades were about the
+    // old game's moves. Its moves aren't there any more.
+    current = Game::ROOT;
+    liveScores.clear();
+    describedMoves.clear();
     titleLabel->setText(game_title(game));
     titleLabel->setVisible(!titleLabel->text().isEmpty());
     stop_playing();
@@ -812,6 +944,11 @@ void MainWindow::go_to(int node) {
     fenBox->setText(QString::fromStdString(board.fen()));
     fenBox->setCursorPosition(0);  // show the beginning if it's too long to fit
     statusBar()->showMessage(describe(board));
+    if (const std::optional<double> result = final_result(board)) {  // over: the result is the score
+        liveScores[node] = { 1000, { *result, result_text(*result).toStdString(), {}, "" } };
+        update_grades();
+    }
+    emptyMoves->setVisible(game.node(Game::ROOT).children.empty() && !playing);
     const QString opening = QString::fromStdString(opening_of_game(board));
     openingLabel->setText(opening);
     openingLabel->setToolTip(opening);  // it may be cut off
@@ -1005,11 +1142,56 @@ bool MainWindow::save_as() {
 
 void MainWindow::paste_game() {
     const QString text = QGuiApplication::clipboard()->text();
+    if (load_text(text) == Loaded::NOTHING) {
+        // Nothing to analyze was copied: the box in the Games tab shows how.
+        tabs->setCurrentIndex(2);
+        pasteBox->setFocus();
+        pasteHint->setText(text.trimmed().isEmpty() ? "Nothing was copied. Copy a game's PGN, then paste it here."
+                                                    : "What was copied isn't a game or a position. Paste a game's PGN here.");
+    }
+}
+
+MainWindow::Loaded MainWindow::load_text(const QString& text) {
     Board start;
     if (start.set_fen(text.trimmed().toStdString())) {  // a position is fine too
-        if (may_leave()) new_game(start);
-    } else if (may_leave()) {
-        open_text(text);
+        if (!may_leave()) return Loaded::STAYED;
+        new_game(start);
+        return Loaded::GAME;
+    }
+    // Is there a game in it at all? Asking to save the old one first would
+    // be for nothing otherwise.
+    QString lines = text;
+    lines.remove('\r');
+    const std::vector<std::string> found = split_pgn(lines.toStdString());
+    const bool any = std::any_of(found.begin(), found.end(), [](const std::string& one) {
+        const PgnGame read = read_pgn(one);
+        return !read.game.tags().empty() || !read.game.node(Game::ROOT).children.empty();
+    });
+    if (!any) return Loaded::NOTHING;
+    if (!may_leave()) return Loaded::STAYED;
+    return open_text(text) ? Loaded::GAME : Loaded::NOTHING;
+}
+
+void MainWindow::load_pasted(bool andReview) {
+    const QString text = pasteBox->toPlainText();
+    if (text.trimmed().isEmpty()) {
+        pasteHint->setText("First paste a game into the box (Ctrl+V).");
+        pasteBox->setFocus();
+        return;
+    }
+    switch (load_text(text)) {
+    case Loaded::NOTHING:
+        pasteHint->setText("That isn't a game (PGN) or a position (FEN).");
+        return;
+    case Loaded::STAYED:
+        return;
+    case Loaded::GAME:
+        pasteBox->clear();
+        pasteHint->clear();
+        tabs->setCurrentIndex(0);  // the moves
+        boardWidget->setFocus();
+        if (andReview && game.node(Game::ROOT).children.size() > 0) review_game();
+        return;
     }
 }
 
@@ -1196,12 +1378,7 @@ void MainWindow::show_review() {
     }
     reviewGraph->set_points(std::move(points));
 
-    // The icons in the list of moves: only once the review is done, because
-    // the whole list is written again for them.
-    std::unordered_map<int, Grade> grades;
-    if (!reviewer->running())
-        for (int i = 1; i < review.size(); ++i) grades[review.at(i).node] = review.grade(i);
-    movesWidget->set_grades(grades);
+    update_grades();  // the icons in the list of moves
 
     for (int side = 0; side < 2; ++side) {
         const bool white = side == 0;
@@ -1220,7 +1397,7 @@ void MainWindow::show_review() {
 
     const bool there = review.size() > 0;
     reviewBody->setVisible(there);
-    reviewTop->setVisible(there);
+    reviewGraph->setVisible(there);
     reviewHint->setVisible(!there);
     reviewButton->setText(reviewer->running() ? QString("Stop the review (%1%2 of %3)")
                                 .arg(reviewer->looking_closer() ? "closer look: " : "").arg(reviewer->done()).arg(reviewer->of()) : "Review game");
@@ -1231,24 +1408,98 @@ void MainWindow::show_review() {
 void MainWindow::show_verdict() {
     const int i = review.index_of(current);
     reviewGraph->set_current(i);
-    const Grade grade = i < 0 ? Grade::NONE : review.grade(i);
-    gradeIcon->setPixmap(grade == Grade::NONE ? QPixmap() : grade_pixmap(grade, 30, this));
+
+    // What to say about the move on the board: the review's verdict if it has
+    // this move, or else a quick one from the live engine.
+    Grade grade = Grade::NONE;
+    QString head, more;
+    Square square = NO_SQUARE;
+    if (i == 0) {
+        head = "The start";
+        more = details(nullptr, review.at(0), grade);
+    } else if (i > 0) {
+        grade = review.grade(i);
+        head = headline(review.at(i), grade);
+        more = details(&review.at(i - 1), review.at(i), grade);
+        square = review.at(i).played.to();
+    } else if (const auto quick = quick_look(current)) {
+        grade = grade_move(quick->first, quick->second);
+        head = headline(quick->second, grade);
+        more = details(&quick->first, quick->second, grade);
+        square = quick->second.played.to();
+    } else if (current != Game::ROOT && engineButton->isChecked() && !playing) {
+        // The engine is looking: there will be something to say in a moment.
+        head = QString::fromStdString(line_to_san(game.board_at(game.node(current).parent), { game.node(current).move }));
+        more = QString(u"Looking at it\u2026");
+    }
+
+    // This runs at every step and every time the engine says something new,
+    // so only what changed is set: a new style sheet makes Qt work out the
+    // label's look and size again, and the icon is drawn afresh.
+    if (gradeIcon->property("grade").toInt() != int(grade)) {
+        gradeIcon->setProperty("grade", int(grade));
+        gradeIcon->setPixmap(grade == Grade::NONE ? QPixmap() : grade_pixmap(grade, 30, this));
+    }
     gradeIcon->setVisible(grade != Grade::NONE);
-    gradeLabel->setText(i < 0 ? QString() : headline(review, i));
+    gradeLabel->setText(head);
     // In the grade's color; without a grade, in the normal text color.
     const QString color = grade == Grade::NONE ? QString() : QString("color: %1; ").arg(grade_color(grade).name());
-    gradeLabel->setStyleSheet(color + "font-weight: 700; font-size: 11pt;");
-    verdictLabel->setText(i < 0 ? QString() : details(review, i));
-    verdictLabel->setVisible(!verdictLabel->text().isEmpty());
+    const QString style = color + "font-weight: 700; font-size: 11pt;";
+    if (gradeLabel->styleSheet() != style) gradeLabel->setStyleSheet(style);
+    verdictLabel->setText(more);
+    verdictLabel->setVisible(!more.isEmpty());
+    reviewCard->setVisible(!head.isEmpty());
+    reviewTop->setVisible(!reviewCard->isHidden() || !reviewGraph->isHidden());
     // And on the board, in the corner of the square the piece went to.
-    boardWidget->set_badge(grade == Grade::NONE ? NO_SQUARE : review.at(i).played.to(), grade);
+    boardWidget->set_badge(grade == Grade::NONE ? NO_SQUARE : square, grade);
 }
+
+std::optional<std::pair<ReviewedPosition, ReviewedPosition>> MainWindow::quick_look(int node) {
+    if (node == Game::ROOT) return std::nullopt;
+    const int parent = game.node(node).parent;
+    const auto before = liveScores.find(parent), after = liveScores.find(node);
+    // A look too short can be far off: the grade waits for a few moves of depth.
+    constexpr int ENOUGH = 10;
+    if (before == liveScores.end() || after == liveScores.end() || before->second.depth < ENOUGH || after->second.depth < ENOUGH)
+        return std::nullopt;
+
+    // What the board says about the move, worked out once per move.
+    auto described = describedMoves.find(node);
+    if (described == describedMoves.end()) {
+        // A book move only if every move before it was one too.
+        bool inBook = true;
+        for (int at : game.path_to(parent))
+            if (at != Game::ROOT) inBook = inBook && !opening_at(game.board_at(at)).empty();
+        Board position = game.board_at(parent);
+        described = describedMoves.emplace(node, describe_move(position, game.node(node).move, inBook)).first;
+    }
+    ReviewedPosition first, second = described->second;
+    first.score = before->second.score;
+    second.score = after->second.score;
+    second.node = node;
+    return std::make_pair(first, second);
+}
+
+void MainWindow::update_grades() {
+    // The review's grades, but only once it is done, because the whole list
+    // is written again for them. And quick ones for the other moves.
+    std::unordered_map<int, Grade> grades;
+    if (!reviewer->running())
+        for (int i = 1; i < review.size(); ++i) grades[review.at(i).node] = review.grade(i);
+    for (const auto& [node, live] : liveScores) {
+        if (review.index_of(node) >= 0) continue;
+        if (const auto quick = quick_look(node)) grades[node] = grade_move(quick->first, quick->second);
+    }
+    movesWidget->set_grades(grades);
+}
+
 
 // ---------------------------------------------------------------------------
 // The engine
 // ---------------------------------------------------------------------------
 
 void MainWindow::update_engine() {
+    linesTimer->stop();  // what is waiting to be shown is about the old position
     const std::optional<double> result = final_result(board);
     if (engineButton->isChecked() && !result) {
         // The bar and the rows keep showing the last position's until the
@@ -1267,17 +1518,49 @@ void MainWindow::update_engine() {
 
 void MainWindow::show_analysis(const Analysis& a) {
     const AnalysisLine& best = a.lines[0];
+
+    // Remembered for the quick grades: what the engine thinks of this position.
+    // (It answers several times per depth. The grades are worked out again
+    // only when something they depend on changed.)
+    LiveScore& live = liveScores[current];
+    if (best.depth >= live.depth) {
+        PositionScore score{ expected_points(best), score_text(best).toStdString(), best.moves, line_to_san(board, { best.moves[0] }) };
+        if (a.lines.size() > 1) score.secondPoints = expected_points(a.lines[1]);
+        const bool news = best.depth > live.depth || score.text != live.score.text || score.bestText != live.score.bestText;
+        live = { best.depth, std::move(score) };
+        if (news) {
+            update_grades();
+            show_verdict();
+        }
+    }
+
+    waitingLines = a;
+    waitingLinesAt = current;
+    if (linesTimer->isActive()) return;  // it will show this one
+    const qint64 since = linesShown.isValid() ? linesShown.elapsed() : LINES_EVERY;
+    if (since >= LINES_EVERY) show_lines();
+    else linesTimer->start(int(LINES_EVERY - since));
+}
+
+void MainWindow::show_lines() {
+    if (waitingLinesAt != current) return;  // never, as update_engine stops the timer, but to be sure
+    linesShown.start();
+    const Analysis& a = waitingLines;
+    const AnalysisLine& best = a.lines[0];
     evalBar->show_score(best);
     depthLabel->setText(QString(u"Depth %1 \u00B7 %2M/s")
                             .arg(best.depth).arg(double(a.nodesPerSecond) / 1e6, 0, 'f', 1));
 
     std::vector<Move> arrows;
     const int count = std::min(int(a.lines.size()), MAX_LINES);
+    engineLines.assign(count, {});
+    engineLinesAt = current;
     for (int i = 0; i < count; ++i) {
         const AnalysisLine& next = a.lines[i];
         scoreLabels[i]->setText(score_text(next));
         set_chip(scoreLabels[i], next.score > 0 || (!next.mate && next.score == 0) ? "white" : "black");
         moveLabels[i]->setText(QString::fromStdString(line_to_san(board, next.moves)));
+        engineLines[i] = next.moves;
         // An arrow says "this is a good move", so only draw it for moves that
         // are nearly as good as the best: at most 0.05 points worse, which is
         // about half a pawn in an even game.
@@ -1309,7 +1592,31 @@ void MainWindow::change_line_count() {
     QSettings().setValue("lines", count);
 }
 
+void MainWindow::play_line(int row, int count) {
+    // Only the lines about the position on the board: right after a move the
+    // rows still show the old position's for a moment.
+    if (playing || engineLinesAt != current || row >= int(engineLines.size())) return;
+    const std::vector<Move>& moves = engineLines[row];
+    Board position = board;
+    int at = current;
+    bool added = false;
+    for (int k = 0; k < std::min(count, int(moves.size())); ++k) {
+        MoveList legal;
+        generate_legal_moves(position, legal);
+        if (std::find(legal.begin(), legal.end(), moves[k]) == legal.end()) break;  // never, but to be sure
+        const std::size_t known = game.node(at).children.size();
+        const int next = game.add_move(at, moves[k]);  // goes along the moves the game has, adds the others
+        added = added || game.node(at).children.size() > known;
+        at = next;
+        position.make_move(moves[k]);
+    }
+    if (added) game_changed();
+    go_to(at);
+    boardWidget->setFocus();
+}
+
 void MainWindow::clear_lines(int first) {
+    if (first < int(engineLines.size())) engineLines.resize(first);
     for (int i = first; i < MAX_LINES; ++i) {
         scoreLabels[i]->clear();
         set_chip(scoreLabels[i], "");

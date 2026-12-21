@@ -72,37 +72,42 @@ static bool is_sacrifice(Board& board, Move move, const MoveList& legal) {
     return false;
 }
 
+ReviewedPosition describe_move(Board& board, Move move, bool bookSoFar) {
+    ReviewedPosition position;
+    position.played = move;
+    position.move = line_to_san(board, { move });
+    position.whiteMoved = board.side_to_move() == WHITE;
+    MoveList legal;
+    generate_legal_moves(board, legal);
+    position.choices = int(legal.size());
+    position.sacrifice = is_sacrifice(board, move, legal);
+    // Taking back what the opponent just took: on the same square, or
+    // a piece of the same worth somewhere else.
+    if (move.is_capture() && board.moves_made() > 0 && board.last_move().is_capture()) {
+        const Move last = board.last_move();
+        board.undo_move();
+        const int lost = last.flag() == EP_CAPTURE ? worth(PAWN) : worth(type_of(board.piece_on(last.to())));
+        board.make_move(last);
+        const int took = move.flag() == EP_CAPTURE ? worth(PAWN) : worth(type_of(board.piece_on(move.to())));
+        position.recapture = last.to() == move.to() || took == lost;
+    }
+    position.escape = board.in_check();
+    board.make_move(move);
+    position.mates = board.in_check() && final_result(board).has_value();
+    position.book = bookSoFar && !opening_at(board).empty();
+    return position;
+}
+
 Review::Review(const Game& game) {
     Board board = game.start();
     bool inBook = true;  // so far every move was in the list of openings
     for (int node : game.line_through(Game::ROOT)) {
         ReviewedPosition position;
-        position.node = node;
         if (node != Game::ROOT) {
-            const Move move = game.node(node).move;
-            position.played = move;
-            position.move = line_to_san(board, { move });
-            position.whiteMoved = board.side_to_move() == WHITE;
-            MoveList legal;
-            generate_legal_moves(board, legal);
-            position.choices = int(legal.size());
-            position.sacrifice = is_sacrifice(board, move, legal);
-            // Taking back what the opponent just took: on the same square, or
-            // a piece of the same worth somewhere else.
-            if (move.is_capture() && board.moves_made() > 0 && board.last_move().is_capture()) {
-                const Move last = board.last_move();
-                board.undo_move();
-                const int lost = last.flag() == EP_CAPTURE ? worth(PAWN) : worth(type_of(board.piece_on(last.to())));
-                board.make_move(last);
-                const int took = move.flag() == EP_CAPTURE ? worth(PAWN) : worth(type_of(board.piece_on(move.to())));
-                position.recapture = last.to() == move.to() || took == lost;
-            }
-            position.escape = board.in_check();
-            board.make_move(move);
-            position.mates = board.in_check() && final_result(board).has_value();
-            inBook = inBook && !opening_at(board).empty();
-            position.book = inBook;
+            position = describe_move(board, game.node(node).move, inBook);
+            inBook = position.book;
         }
+        position.node = node;
         positions.push_back(position);
     }
 }
@@ -112,15 +117,17 @@ int Review::index_of(int node) const {
     return it == positions.end() ? -1 : int(it - positions.begin());
 }
 
-double Review::points_lost(int i) const {
-    if (!known(i)) return 0;
+double lost_points(const ReviewedPosition& before, const ReviewedPosition& move) {
+    if (!before.score || !move.score) return 0;
     // The engine would have played it too. If it looks worse now, that's only
     // because the engine sees one move further than before.
-    const std::vector<Move>& best = positions[i - 1].score->best;
-    if (!best.empty() && best[0] == positions[i].played) return 0;
-    const double before = positions[i - 1].score->points, after = positions[i].score->points;
-    return positions[i].whiteMoved ? before - after : after - before;
+    const std::vector<Move>& best = before.score->best;
+    if (!best.empty() && best[0] == move.played) return 0;
+    const double was = before.score->points, is = move.score->points;
+    return move.whiteMoved ? was - is : is - was;
 }
+
+double Review::points_lost(int i) const { return i >= 1 ? lost_points(positions[i - 1], positions[i]) : 0; }
 
 void Review::set_score(int i, PositionScore score) {
     const std::optional<PositionScore>& old = positions[i].score;
@@ -167,16 +174,20 @@ int Review::count(bool white, Judgment wanted) const {
 
 Grade Review::grade(int i) const {
     if (i < 1) return Grade::NONE;  // the start: no move
-    switch (judgment(i)) {
+    return grade_move(positions[i - 1], positions[i]);
+}
+
+Grade grade_move(const ReviewedPosition& previous, const ReviewedPosition& move) {
+    const double lost = lost_points(previous, move);
+    switch (judge(lost)) {
     case Judgment::BLUNDER: return Grade::BLUNDER;
     case Judgment::MISTAKE: return Grade::MISTAKE;
     case Judgment::INACCURACY: return Grade::INACCURACY;
     case Judgment::FINE: break;
     }
-    if (positions[i].book) return Grade::BOOK;  // known without the engine
-    if (!known(i)) return Grade::NONE;
-    const ReviewedPosition& move = positions[i];
-    const PositionScore &before = *positions[i - 1].score, &after = *move.score;
+    if (move.book) return Grade::BOOK;  // known without the engine
+    if (!previous.score || !move.score) return Grade::NONE;
+    const PositionScore &before = *previous.score, &after = *move.score;
     const bool isBest = !before.best.empty() && before.best[0] == move.played;
     // Points from the view of the player who moved.
     const auto mine = [&](double whitePoints) { return move.whiteMoved ? whitePoints : 1 - whitePoints; };
@@ -185,7 +196,7 @@ Grade Review::grade(int i) const {
     // doesn't lose with it, and who wasn't winning easily anyway. Unless the
     // sacrifice leads to checkmate: that's always worth seeing.
     const bool mates = !after.text.empty() && after.text[0] == '#' && (after.text[1] == '-') != move.whiteMoved;
-    if (move.sacrifice && (isBest || points_lost(i) <= 0.02) && mine(after.points) >= 0.45 && (mine(before.points) < 0.95 || mates))
+    if (move.sacrifice && (isBest || lost <= 0.02) && mine(after.points) >= 0.45 && (mine(before.points) < 0.95 || mates))
         return Grade::BRILLIANT;
     // Great: the only good move. But some only moves are plain to see: taking
     // back what was just taken, getting out of check, and checkmate.
@@ -194,7 +205,7 @@ Grade Review::grade(int i) const {
     if (isBest && before.secondPoints && !plain && mine(after.points) >= 0.30 && mine(before.points) - mine(*before.secondPoints) >= 0.10)
         return Grade::GREAT;
     if (isBest) return Grade::BEST;
-    return points_lost(i) <= 0.02 ? Grade::EXCELLENT : Grade::GOOD;
+    return lost <= 0.02 ? Grade::EXCELLENT : Grade::GOOD;
 }
 
 int Review::count(bool white, Grade wanted) const {

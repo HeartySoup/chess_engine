@@ -58,6 +58,7 @@ void Engine::start_search() {
     current = *next;
     next.reset();
     analysis = {};  // what we knew was about another position
+    unread.clear();
     changed = false;
 
     // Send the moves of the game too, not just the position: the engine needs
@@ -89,8 +90,29 @@ void Engine::read_output() {
     // The lines of one depth arrive together, so report them together, once.
     if (changed && searching && !stopping) {
         changed = false;
-        Q_EMIT analysis_ready(analysis);
+        read_moves();
+        if (!analysis.lines.empty()) Q_EMIT analysis_ready(analysis);
     }
+}
+
+void Engine::read_moves() {
+    for (std::size_t rank = 0; rank < unread.size() && rank < analysis.lines.size(); ++rank) {
+        if (unread[rank].isEmpty()) continue;
+        std::vector<Move>& moves = analysis.lines[rank].moves;
+        moves.clear();
+        Board board = current;
+        for (const QString& word : unread[rank]) {
+            const Move move = parse_uci(board, word.toStdString());
+            if (move.is_null()) break;  // not legal here: don't trust the rest
+            moves.push_back(move);
+            board.make_move(move);
+        }
+        unread[rank].clear();
+    }
+    // A line whose first move isn't legal can't be shown. (Our engine never
+    // writes one.)
+    std::erase_if(analysis.lines, [](const AnalysisLine& line) { return line.moves.empty(); });
+    unread.resize(analysis.lines.size());
 }
 
 void Engine::handle_line(const QString& text) {
@@ -108,7 +130,10 @@ void Engine::handle_line(const QString& text) {
         const bool byItself = searching && !stopping;  // it reached its limit
         searching = stopping = false;
         if (next) start_search();
-        else if (byItself) Q_EMIT finished(analysis);
+        else if (byItself) {
+            read_moves();
+            Q_EMIT finished(analysis);
+        }
     } else if (words[0] == "info" && searching && !stopping) {
         // (After "stop" a few more of these can come, about the old position.)
         // The line is pairs of a name and a value, in any order, except that
@@ -117,6 +142,7 @@ void Engine::handle_line(const QString& text) {
         int rank = 1;  // engines may leave "multipv" out if there is only one line
         std::uint64_t speed = analysis.nodesPerSecond;
         bool scored = false;
+        QStringList moves;
         for (int i = 1; i < words.size(); ++i) {
             const auto number = [&](int at) { return words.value(at).toLongLong(); };  // 0 if it's missing
             if (words[i] == "string") return;  // a message for people
@@ -129,23 +155,20 @@ void Engine::handle_line(const QString& text) {
                 line.score = int(number(++i));
                 scored = true;
             } else if (words[i] == "pv") {
-                Board board = current;
-                while (++i < words.size()) {
-                    const Move move = parse_uci(board, words[i].toStdString());
-                    if (move.is_null()) break;  // not legal here: don't trust the rest
-                    line.moves.push_back(move);
-                    board.make_move(move);
-                }
+                moves = words.mid(i + 1);  // read later, see `unread`
+                break;
             }
         }
         const int known = int(analysis.lines.size());
-        if (!scored || line.moves.empty() || rank < 1 || rank > known + 1) return;
+        if (!scored || moves.isEmpty() || rank < 1 || rank > known + 1) return;
         // UCI scores are from the view of the side to move.
         if (current.side_to_move() == BLACK) line.score = -line.score;
 
         // It replaces the line of this rank from the last depth, or is a new one.
         if (rank > known) analysis.lines.push_back(line);
         else analysis.lines[rank - 1] = line;
+        unread.resize(analysis.lines.size());
+        unread[rank - 1] = std::move(moves);
         analysis.nodesPerSecond = speed;
         changed = true;
     }

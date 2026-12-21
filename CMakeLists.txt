@@ -42,6 +42,7 @@ set(CORE_FILES
     src/review.cpp
     src/openings.cpp
     src/levels.cpp
+    src/tactics.cpp
 )
 add_library(chess_core STATIC ${CORE_FILES})
 target_include_directories(chess_core PUBLIC src)
@@ -90,6 +91,9 @@ add_test(NAME review COMMAND test_review)
 add_executable(test_play tests/test_play.cpp)
 target_link_libraries(test_play PRIVATE chess_core)
 add_test(NAME play COMMAND test_play)
+add_executable(test_tactics tests/test_tactics.cpp)
+target_link_libraries(test_tactics PRIVATE chess_core)
+add_test(NAME tactics COMMAND test_tactics)
 
 # Writes the opening book the match tool plays from (tools/openings.txt).
 add_fast_program(make_book tools/make_book.cpp)
@@ -99,6 +103,10 @@ add_fast_program(make_book tools/make_book.cpp)
 # them and writes a new eval_values.h.
 add_fast_program(datagen tools/datagen.cpp)
 add_fast_program(tune tools/tune.cpp)
+
+# Measures the tactic detector (src/tactics.h) against the Lichess puzzle
+# database, which has to be downloaded first (see the top of the file).
+add_fast_program(tactics_check tools/tactics_check.cpp)
 
 # Plays two engines against each other, to measure whether a change helps.
 # Windows only: it starts the engines as separate programs. It reads its

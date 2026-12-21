@@ -112,6 +112,9 @@ private:
     const QPixmap& piece_image(Piece piece);
     // Draws everything but the moving piece into `still`.
     void draw_still();
+    // Draws the squares and the letters at the edge into their pictures,
+    // and remembers for what (the size, the colors, which way up).
+    void draw_pictures(const QString& key);
     // Something changed that is part of `still`: it must be drawn again.
     void redraw();
     // Where the piece that moves is now: under the mouse, or on its way.
@@ -136,6 +139,8 @@ private:
     Grade badge = Grade::NONE;
 
     QPixmap still;                 // everything but the moving piece
+    QPixmap squaresPicture, lettersPicture;  // the parts of it that stay the same from move to move ...
+    QString picturesKey;           // ... for this size, these colors and this side up
     bool stillReady = false;       // ... and it shows what it should
     QPixmap pieceImages[PIECE_NB];
     int pieceImagesSize = 0;       // ... for squares this big (in pixels on the screen)

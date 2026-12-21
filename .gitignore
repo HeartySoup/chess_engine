@@ -72,3 +72,6 @@ Testing/
 out/
 build/
 CMakeUserPresets.json
+
+# Downloaded data: the Lichess puzzle database (see tools/tactics_check.cpp)
+data/

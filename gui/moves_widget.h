@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QTextEdit>
+#include <QTextOption>
 
 #include <unordered_map>
 #include <vector>
@@ -49,10 +50,14 @@ Q_SIGNALS:
 protected:
     void mousePressEvent(QMouseEvent* event) override;
     void contextMenuEvent(QContextMenuEvent* event) override;
+    void resizeEvent(QResizeEvent* event) override;
+    void paintEvent(QPaintEvent* event) override;
 
 private:
     // Writes `game` into the box.
     void write();
+    // Where the columns begin for the box's width: two tab stops.
+    QList<QTextOption::Tab> column_tabs() const;
     // The move at this point, or -1.
     int node_at(const QPoint& point) const;
     QTextCursor select_move(int node) const;
@@ -62,6 +67,8 @@ private:
         int begin, end;  // counted in characters from the start of the text
     };
     std::vector<Place> places;  // in the order of the text
+    std::vector<int> shadedRows;  // the paragraphs (rows) with a shaded background, in order
+    QList<QTextOption::Tab> columns;  // the tab stops in the rows of moves
     Game game;
     std::unordered_map<int, Grade> grades;
     int current = Game::ROOT;

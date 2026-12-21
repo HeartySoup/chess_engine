@@ -351,16 +351,24 @@ void BoardWidget::paintEvent(QPaintEvent*) {
 
 void BoardWidget::draw_still() {
     const double ratio = devicePixelRatioF();
-    still = QPixmap(size() * ratio);
-    still.setDevicePixelRatio(ratio);
+    if (still.size() != size() * ratio) {
+        still = QPixmap(size() * ratio);
+        still.setDevicePixelRatio(ratio);
+    }
     still.fill(Qt::transparent);
+    // The squares and the letters at the edge are the same after every move:
+    // they are drawn once into pictures of their own, and copied from there.
+    // (Drawing them is more than half the work, in a Debug build.)
+    const QString key = QString("%1 %2 %3 %4 %5").arg(width()).arg(height()).arg(ratio)
+                            .arg(theme.light.rgba() ^ (quint64(theme.dark.rgba()) << 1)).arg(flipped);
+    if (key != picturesKey) draw_pictures(key);
     QPainter painter(&still);
 
     // Later drawing covers earlier drawing, so this goes from back to front.
     // Smooth edges (antialiasing) are only for the round things: on the
     // squares they would blend neighbors into a thin line when Windows scales
     // the screen by, say, 125%.
-    draw_squares(painter);
+    painter.drawPixmap(0, 0, squaresPicture);
     draw_highlights(painter);
     painter.setRenderHint(QPainter::Antialiasing);
     // Round corners: everything outside a rounded rectangle is cut away
@@ -374,7 +382,12 @@ void BoardWidget::draw_still() {
     painter.setCompositionMode(QPainter::CompositionMode_DestinationOut);
     painter.fillPath(corners.subtracted(inside), Qt::black);
     painter.setCompositionMode(QPainter::CompositionMode_SourceOver);
-    draw_coordinates(painter);
+    // The letters: only the bottom row and the left column have any.
+    const QRectF all8 = board_rect();
+    const double square = all8.width() / 8;
+    for (const QRectF strip : { QRectF(all8.left(), all8.bottom() - square, all8.width(), square),
+                                QRectF(all8.left(), all8.top(), square, all8.height()) })
+        painter.drawPixmap(strip, lettersPicture, QRectF(strip.topLeft() * ratio, strip.size() * ratio));
     draw_targets(painter);
 
     const Square moving = moving_square();
@@ -387,6 +400,24 @@ void BoardWidget::draw_still() {
     for (int i = int(arrows.size()) - 1; i >= 0; --i) draw_arrow(painter, i);
     if (slideTo == NO_SQUARE) draw_badge(painter);  // after the piece has arrived
     stillReady = true;
+}
+
+void BoardWidget::draw_pictures(const QString& key) {
+    picturesKey = key;
+    const double ratio = devicePixelRatioF();
+    squaresPicture = QPixmap(size() * ratio);
+    squaresPicture.setDevicePixelRatio(ratio);
+    squaresPicture.fill(Qt::transparent);
+    QPainter onSquares(&squaresPicture);
+    draw_squares(onSquares);
+    onSquares.end();
+
+    lettersPicture = QPixmap(size() * ratio);
+    lettersPicture.setDevicePixelRatio(ratio);
+    lettersPicture.fill(Qt::transparent);
+    QPainter onLetters(&lettersPicture);
+    onLetters.setRenderHint(QPainter::Antialiasing);
+    draw_coordinates(onLetters);
 }
 
 void BoardWidget::draw_squares(QPainter& painter) const {

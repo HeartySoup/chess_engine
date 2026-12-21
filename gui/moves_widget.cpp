@@ -2,6 +2,7 @@
 
 #include <QAbstractTextDocumentLayout>
 #include <QContextMenuEvent>
+#include <QFontMetricsF>
 #include <QMouseEvent>
 #include <QRegularExpression>
 #include <QScrollBar>
@@ -9,10 +10,14 @@
 #include <QTextCharFormat>
 #include <QTextCursor>
 #include <QTextDocument>
-#include <QTextTable>
+#include <QPainter>
+#include <QPaintEvent>
+#include <QTextBlock>
+#include <QTextOption>
 #include <QUrl>
 
 #include <algorithm>
+#include <cmath>
 
 #include "game.h"
 #include "style.h"
@@ -20,6 +25,19 @@
 namespace {
 
 const QColor COMMENT(95, 150, 95);  // readable on a light and on a dark background
+
+constexpr int ICON = 16;     // a grade's icon in front of a move, in pixels
+constexpr int PADDING = 5;   // room around the text of a row
+
+// How a grade's icon sits in the text: a picture under the grade's name.
+QTextImageFormat icon_format(Grade grade) {
+    QTextImageFormat icon;
+    icon.setName(QString("grade:%1").arg(int(grade)));
+    icon.setWidth(ICON);
+    icon.setHeight(ICON);
+    icon.setVerticalAlignment(QTextCharFormat::AlignMiddle);
+    return icon;
+}
 
 // PGN stores symbols as numbers. These are the ones people use.
 QString nag_symbol(int nag) {
@@ -59,13 +77,59 @@ void MovesWidget::set_game(const Game& newGame) {
 
 void MovesWidget::set_grades(const std::unordered_map<int, Grade>& newGrades) {
     if (newGrades == grades) return;
+    const auto grade_of = [](const std::unordered_map<int, Grade>& in, int node) {
+        const auto found = in.find(node);
+        return found == in.end() ? Grade::NONE : found->second;
+    };
+    // Writing the whole game again takes long for a long game (over 100 ms
+    // in a Debug build), and the live engine adds a grade every few moves.
+    // So only the icons that changed are swapped, right in the text. An
+    // icon is two characters in front of its move: the picture and a space.
+    // From the end backwards, so that a change doesn't move the places of
+    // the ones still to come.
+    QTextCursor cursor(document());
+    cursor.beginEditBlock();  // lay the text out once, at the end
+    for (int p = int(places.size()) - 1; p >= 0; --p) {
+        const Grade before = grade_of(grades, places[p].node), after = grade_of(newGrades, places[p].node);
+        if (before == after) continue;
+        const int begin = places[p].begin;
+        int shift = 0;
+        if (before != Grade::NONE) {  // the old icon goes
+            cursor.setPosition(begin - 2);
+            cursor.setPosition(begin, QTextCursor::KeepAnchor);
+            cursor.removeSelectedText();
+            shift -= 2;
+        }
+        if (after != Grade::NONE) {
+            cursor.setPosition(begin + shift);
+            // The space gets the move's own look (the character after it).
+            QTextCursor move = cursor;
+            move.movePosition(QTextCursor::NextCharacter);
+            const QTextCharFormat format = move.charFormat();
+            cursor.insertImage(icon_format(after));
+            cursor.insertText(" ", format);
+            shift += 2;
+        }
+        // Everything from this move on is now that much further along.
+        for (std::size_t later = p; later < places.size(); ++later) {
+            places[later].begin += shift;
+            places[later].end += shift;
+        }
+    }
+    cursor.endEditBlock();
     grades = newGrades;
-    write();
-    set_current(current);
+    set_current(current);  // the mark is on the old places
 }
 
+// The moves look like a table: a row for each move number, with columns for
+// the number, White's move and Black's move. But it isn't one: Qt works out
+// the whole of a table again whenever anything in it changes, which takes
+// about 100 ms for a long game in a Debug build. So each row is a paragraph of
+// its own, with tab stops for the columns ("12.<tab>Nf3<tab>Nc6"), and the
+// shading of every other row is painted by paintEvent.
 void MovesWidget::write() {
     places.clear();
+    shadedRows.clear();
     setExtraSelections({});
     clear();
     plain.clear();
@@ -74,9 +138,9 @@ void MovesWidget::write() {
     QFont font = this->font();
     font.setPointSizeF(10.5);
     document()->setDefaultFont(font);
+    columns = column_tabs();
     // The review's icons are pictures in the text. The document keeps them
     // under a name, like a web page keeps its images under their address.
-    constexpr int ICON = 16;
     for (const Grade grade : { Grade::BRILLIANT, Grade::GREAT, Grade::BEST, Grade::EXCELLENT, Grade::GOOD, Grade::BOOK,
                                Grade::INACCURACY, Grade::MISTAKE, Grade::BLUNDER })
         document()->addResource(QTextDocument::ImageResource, QUrl(QString("grade:%1").arg(int(grade))),
@@ -90,54 +154,45 @@ void MovesWidget::write() {
     comment.setForeground(COMMENT);
     comment.setFontItalic(true);
 
-    // A table of three columns: the number, White's move, Black's move.
-    QTextTableFormat tableFormat;
-    tableFormat.setBorderStyle(QTextFrameFormat::BorderStyle_None);
-    tableFormat.setBorder(0);
-    tableFormat.setCellSpacing(0);
-    tableFormat.setCellPadding(5);
-    tableFormat.setWidth(QTextLength(QTextLength::PercentageLength, 100));
-    tableFormat.setColumnWidthConstraints({ QTextLength(QTextLength::PercentageLength, 16), QTextLength(QTextLength::PercentageLength, 42),
-                                            QTextLength(QTextLength::PercentageLength, 42) });
+    // Room above and below each row, and on the left of a row of moves. A
+    // variation or a comment is moved in a bit further. (Between two rows,
+    // Qt only keeps the bigger of the room below the first and above the
+    // second. So it's all above, twice as much, except for the first row.)
+    QTextBlockFormat moveRow, wholeRow;
+    for (QTextBlockFormat* row : { &moveRow, &wholeRow }) row->setTopMargin(2 * PADDING);
+    moveRow.setLeftMargin(PADDING);
+    moveRow.setTabPositions(columns);
+    moveRow.setNonBreakableLines(true);  // a row of moves is never cut in two lines
+    wholeRow.setLeftMargin(PADDING + 14);
+    wholeRow.setRightMargin(PADDING);
 
-    QTextCursor cursor(document());
-    cursor.beginEditBlock();  // lay the text out once, at the end
-    QTextTable* table = nullptr;
-    int row = -1, mainRows = 0;
+    QTextCursor at(document());  // everything is written at the end
+    at.beginEditBlock();         // lay the text out once, at the end
+    bool firstRow = true;
+    int mainRows = 0;
     bool blackFree = false;  // the last row has White's move, and room for Black's
-    QTextCursor inside;      // where a variation or a comment goes on, in its row
     bool insideSpace = false;
 
-    // A new row at the end. A row for moves is shaded every other time; a
-    // variation or a comment fills the whole row.
+    // A new row at the end: a paragraph. A row for moves is shaded every
+    // other time; a variation or a comment fills the whole row.
     const auto newRow = [&](bool whole) {
-        if (!table) table = cursor.insertTable(1, 3, tableFormat);
-        else table->appendRows(1);
-        row = table->rows() - 1;
-        blackFree = false;
-        if (whole) {
-            table->mergeCells(row, 0, 1, 3);
-            inside = table->cellAt(row, 0).firstCursorPosition();
-            QTextBlockFormat indent;
-            indent.setLeftMargin(14);
-            inside.setBlockFormat(indent);
-            insideSpace = false;
-        } else if (mainRows++ % 2 == 1) {
-            QTextTableCellFormat shaded;
-            shaded.setBackground(c.sunken);
-            for (int column = 0; column < 3; ++column) table->cellAt(row, column).setFormat(shaded);
+        QTextBlockFormat format = whole ? wholeRow : moveRow;
+        if (firstRow) {  // the document starts with an empty paragraph
+            format.setTopMargin(PADDING);
+            at.setBlockFormat(format);
+        } else {
+            at.insertBlock(format);
         }
+        firstRow = false;
+        blackFree = false;
+        if (whole) insideSpace = false;
+        else if (mainRows++ % 2 == 1) shadedRows.push_back(at.block().blockNumber());
     };
-    // Writes a move at this place, with its icon in front, and remembers where it is.
-    const auto writeMove = [&](QTextCursor& at, int node, const QString& text, const QTextCharFormat& format) {
+    // Writes a move here, with its icon in front, and remembers where it is.
+    const auto writeMove = [&](int node, const QString& text, const QTextCharFormat& format) {
         const auto grade = grades.find(node);
         if (grade != grades.end() && grade->second != Grade::NONE) {
-            QTextImageFormat icon;
-            icon.setName(QString("grade:%1").arg(int(grade->second)));
-            icon.setWidth(ICON);
-            icon.setHeight(ICON);
-            icon.setVerticalAlignment(QTextCharFormat::AlignMiddle);
-            at.insertImage(icon);
+            at.insertImage(icon_format(grade->second));
             at.insertText(" ", format);
         }
         const int begin = at.position();
@@ -146,12 +201,12 @@ void MovesWidget::write() {
     };
     // In a variation or a comment: words with spaces between them.
     const auto writeInside = [&](const QString& text, const QTextCharFormat& format) {
-        if (insideSpace) inside.insertText(" ", format);
-        inside.insertText(text, format);
+        if (insideSpace) at.insertText(" ", format);
+        at.insertText(text, format);
         insideSpace = true;
     };
 
-    // The plain text, the way the box showed the moves before it had a table.
+    // The plain text, the way the box showed the moves before it had columns.
     bool space = false, newParagraph = false;
     const auto writePlain = [&](const QString& text) {
         if (newParagraph) plain += '\n';
@@ -177,29 +232,25 @@ void MovesWidget::write() {
             if (piece.depth > 0) {  // in a variation's row
                 if (!number.isEmpty()) {
                     writeInside(number, move);
-                    inside.insertText(QString(QChar::Nbsp), move);  // a space that never ends a line
+                    at.insertText(QString(QChar::Nbsp), move);  // a space that never ends a line
                     insideSpace = false;
                 }
-                if (insideSpace) inside.insertText(" ", move);
-                writeMove(inside, piece.node, text, move);
+                if (insideSpace) at.insertText(" ", move);
+                writeMove(piece.node, text, move);
                 insideSpace = true;
             } else if (!number.endsWith("...") && !number.isEmpty()) {  // White's move starts a row
                 newRow(false);
-                QTextCursor at = table->cellAt(row, 0).firstCursorPosition();
-                at.insertText(number, numberFormat);
-                at = table->cellAt(row, 1).firstCursorPosition();
-                writeMove(at, piece.node, text, mainMove);
+                at.insertText(number + '\t', numberFormat);
+                writeMove(piece.node, text, mainMove);
                 blackFree = true;
             } else {  // Black's: next to White's, or in a row of its own
                 if (!blackFree) {
                     newRow(false);
-                    QTextCursor at = table->cellAt(row, 0).firstCursorPosition();
                     at.insertText(number.isEmpty() ? QString() : number.left(number.indexOf('.')) + ".", numberFormat);
-                    at = table->cellAt(row, 1).firstCursorPosition();
-                    at.insertText("...", numberFormat);
+                    at.insertText("\t...", numberFormat);
                 }
-                QTextCursor at = table->cellAt(row, 2).firstCursorPosition();
-                writeMove(at, piece.node, text, mainMove);
+                at.insertText("\t", numberFormat);
+                writeMove(piece.node, text, mainMove);
                 blackFree = false;
             }
             break;
@@ -234,12 +285,63 @@ void MovesWidget::write() {
                 newParagraph = true;
             } else {
                 plain += ')';
-                inside.insertText(")", move);
+                at.insertText(")", move);
             }
             break;
         }
     }
+    // The last row gets room below it too.
+    QTextBlockFormat last = at.blockFormat();
+    last.setBottomMargin(PADDING);
+    at.setBlockFormat(last);
+    at.endEditBlock();
+}
+
+QList<QTextOption::Tab> MovesWidget::column_tabs() const {
+    // Where the columns begin, counted from the left edge of the text (after
+    // the row's margin): at 16% and 58% of the width, like the table had.
+    const double width = viewport()->width();
+    const double numbers = std::max(width * 0.16, QFontMetricsF(document()->defaultFont()).horizontalAdvance("000.") + 6);
+    return { QTextOption::Tab(numbers, QTextOption::LeftTab), QTextOption::Tab(std::max(width * 0.58, numbers + 60), QTextOption::LeftTab) };
+}
+
+void MovesWidget::resizeEvent(QResizeEvent* event) {
+    QTextEdit::resizeEvent(event);
+    // Wider or narrower: the columns move along, in each row of moves (the
+    // ones with tab stops).
+    const QList<QTextOption::Tab> now = column_tabs();
+    if (now == columns) return;
+    columns = now;
+    QTextCursor cursor(document());
+    cursor.beginEditBlock();
+    for (QTextBlock row = document()->begin(); row.isValid(); row = row.next()) {
+        QTextBlockFormat format = row.blockFormat();
+        if (!format.hasProperty(QTextFormat::TabPositions)) continue;
+        format.setTabPositions(columns);
+        cursor.setPosition(row.position());
+        cursor.setBlockFormat(format);
+    }
     cursor.endEditBlock();
+}
+
+void MovesWidget::paintEvent(QPaintEvent* event) {
+    // The shading of every other row, under the text.
+    {
+        QPainter painter(viewport());
+        const QAbstractTextDocumentLayout* layout = document()->documentLayout();
+        const int scrolled = verticalScrollBar()->value();
+        const QRect visible = event->rect();
+        for (const int number : shadedRows) {
+            const QTextBlock row = document()->findBlockByNumber(number);
+            if (!row.isValid()) continue;
+            // The block's rectangle leaves out the room above and below.
+            const QRectF r = layout->blockBoundingRect(row);
+            const QRect band(0, int(std::floor(r.top() - PADDING)) - scrolled, viewport()->width(), int(std::ceil(r.height() + 2 * PADDING)));
+            if (band.top() > visible.bottom()) break;  // the rows come in order
+            if (band.intersects(visible)) painter.fillRect(band, colors().sunken);
+        }
+    }
+    QTextEdit::paintEvent(event);
 }
 
 QTextCursor MovesWidget::select_move(int node) const {

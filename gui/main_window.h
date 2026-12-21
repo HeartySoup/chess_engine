@@ -1,12 +1,16 @@
 #pragma once
 
+#include <QElapsedTimer>
 #include <QMainWindow>
 
 #include <optional>
 #include <string>
+#include <unordered_map>
+#include <utility>
 #include <vector>
 
 #include "board.h"
+#include "engine.h"  // Analysis, kept in the window
 #include "game.h"
 #include "move.h"
 #include "review.h"
@@ -17,20 +21,23 @@ class OnlineGames;
 class Engine;
 class Opponent;
 class EvalBar;
+class LineLabel;
+class QFrame;
 class PlayerBar;
 class QAction;
 class QLabel;
 class QLineEdit;
 class QListWidget;
+class QPlainTextEdit;
 class QMenu;
 class QPushButton;
 class QSpinBox;
 class QTabWidget;
+class QTimer;
 class ReviewGraph;
 class Reviewer;
 struct BoardTheme;
 struct GameChoice;
-struct Analysis;
 
 // ---------------------------------------------------------------------------
 // The program's window, laid out like the chess websites: on the left the
@@ -104,7 +111,15 @@ private:
     void open();
     bool save();
     bool save_as();
+    // Analyzes the game or position that was copied. If there's none, shows
+    // the box to paste one into.
     void paste_game();
+    // Shows the game (PGN) or position (FEN) in this text. NOTHING if there
+    // is none in it; STAYED if the user would rather keep the game they have.
+    enum class Loaded { GAME, NOTHING, STAYED };
+    Loaded load_text(const QString& text);
+    // The game pasted into the box, and maybe its review right away.
+    void load_pasted(bool andReview);
     // Asks for a Chess.com or Lichess account, and fetches its games.
     void load_account();
     void account_loaded(const std::vector<std::string>& found);
@@ -150,17 +165,29 @@ private:
     void show_review();
     // ... and what it says about the move on the board.
     void show_verdict();
+    // The icons in the list of moves: the review's, and quick ones.
+    void update_grades();
+    // A quick verdict on a move the review doesn't have, from what the live
+    // engine thought of the positions before and after it: those two, ready
+    // for grade_move. Nothing until it has looked at both long enough.
+    std::optional<std::pair<ReviewedPosition, ReviewedPosition>> quick_look(int node);
 
     // --- The engine ---
     // Tells the engine what to do now: think about `board`, or rest because
     // it's switched off or the game is over.
     void update_engine();
-    // The engine found out more: show what it thinks now.
+    // The engine found out more: remember it for the grades, and show it
+    // (a moment later, if it was shown only just now).
     void show_analysis(const Analysis& analysis);
+    // Shows `waitingLines`: the bar, the rows, the arrows.
+    void show_lines();
     // Arrows on the board for the engine's best moves, or none.
     void show_arrows(bool shown);
     // Shows as many rows as there are lines to look for, and tells the engine.
     void change_line_count();
+    // A move in one of the engine's rows was clicked: plays that row's moves
+    // up to it (as a variation, if the game went another way), and goes there.
+    void play_line(int row, int count);
     // Empties the rows from this one on.
     void clear_lines(int first = 0);
     // The engine isn't there. Everything else keeps working.
@@ -188,6 +215,14 @@ private:
     bool engineWasOn = true;       // ... and whether it was thinking along before
 
     Review review;                                // of the game on the board, empty if there is none
+    // What the live engine said about each position it looked at, by node,
+    // and how deep it looked: for quick grades of moves outside the review.
+    struct LiveScore {
+        int depth = 0;
+        PositionScore score;
+    };
+    std::unordered_map<int, LiveScore> liveScores;
+    std::unordered_map<int, ReviewedPosition> describedMoves;  // what quick_look worked out about each move
     std::vector<std::pair<int, int>> reviewMarks;  // the symbols that reviews have put into it
 
     // Qt deletes these together with the window: they are its children.
@@ -209,19 +244,35 @@ private:
     // One row for each line: its score, and the moves the engine expects.
     static constexpr int MAX_LINES = 5;
     QLabel* scoreLabels[MAX_LINES];
-    QLabel* moveLabels[MAX_LINES];
+    LineLabel* moveLabels[MAX_LINES];
+    std::vector<std::vector<Move>> engineLines;  // the moves of each row ...
+    int engineLinesAt = Game::ROOT;              // ... in the position after this move
+    // The engine answers many times a second, and each time the rows, the
+    // bar and the arrows are drawn again. Faster than the eye can follow, it
+    // only slows the window down (while stepping through a game most of all),
+    // so they are shown at most every LINES_EVERY ms. An answer that comes
+    // sooner waits here for the timer.
+    static constexpr int LINES_EVERY = 100;
+    Analysis waitingLines;
+    int waitingLinesAt = Game::ROOT;  // ... about the position after this move
+    QTimer* linesTimer;
+    QElapsedTimer linesShown;         // since the last time they were shown
     QLineEdit* fenBox;
     QLabel* titleLabel;         // who played, and the result
     QLabel* openingLabel;       // the name of the opening
     QListWidget* gameList;      // only there if the file has several games
     QLabel* gamesHint;          // ... and if not, this says what the tab is for
     QPushButton* accountButton;
+    QPlainTextEdit* pasteBox;   // in the Games tab: a game to paste in
+    QLabel* pasteHint;          // ... and what went wrong with it
+    QWidget* emptyMoves;        // instead of an empty move list: how to get moves
     OnlineGames* online;
     MovesWidget* movesWidget;
     // The review. Until there is one, only the hint in its tab shows.
     QLabel* reviewHint;
     QWidget* reviewBody;        // in the tab: accuracy and the counts
     QWidget* reviewTop;         // under the engine: the graph and the card
+    QFrame* reviewCard;
     ReviewGraph* reviewGraph;
     QLabel* gradeIcon;          // the review's icon for the move on the board,
     QLabel* gradeLabel;         // ... its name,
