@@ -139,6 +139,8 @@ QStatusBar { background: @window; color: @muted; }
 QSplitter::handle { background: @window; }
 QToolTip { background: @panel; color: @text; border: 1px solid @border; padding: 4px; }
 QDialog, QMessageBox { background: @panel; }
+QDialog#setup { background: @window; }
+#problem { color: #e5533d; font-weight: 700; }
 QComboBox { background: @sunken; border: 1px solid @border; border-radius: 5px; padding: 4px 8px; }
 QComboBox QAbstractItemView { background: @panel; border: 1px solid @border; selection-background-color: @current; }
 QRadioButton, QCheckBox { spacing: 6px; }

@@ -19,7 +19,6 @@ class BoardWidget;
 class MovesWidget;
 class OnlineGames;
 class Engine;
-class Opponent;
 class EvalBar;
 class LineLabel;
 class QFrame;
@@ -37,7 +36,6 @@ class QTimer;
 class ReviewGraph;
 class Reviewer;
 struct BoardTheme;
-struct GameChoice;
 
 // ---------------------------------------------------------------------------
 // The program's window, laid out like the chess websites: on the left the
@@ -73,8 +71,6 @@ public:
     void open_account_games(std::vector<std::string> found, const QString& name, const QString& site);
     // Writes all games that are open to this file.
     bool save_file(const QString& path);
-    // Starts a game against the engine.
-    void start_playing(const GameChoice& choice);
 
 protected:
     // The user wants to close the window. This can still refuse.
@@ -87,6 +83,9 @@ private:
     // Switches to the position typed in the FEN box, if it is a valid one.
     void load_fen();
     void load_start_position();
+    // Opens the position editor on the position on the board. If you set up
+    // another one there, a new game starts from it.
+    void set_up_position();
     // Starts an empty game from this position.
     void new_game(const Board& start);
     // Plays a move the user made on the board: goes to it if the game has it
@@ -133,17 +132,6 @@ private:
     void store_game();
     void show_games();  // fills the list of games
     void show_file_name();
-
-    // --- Playing against the engine ---
-    // The button: asks what kind of game to play, or whether to resign.
-    void play_or_resign();
-    // After every move and every step: is the game over, or is it the
-    // engine's turn?
-    void next_turn();
-    // The game is over, for this reason. White's points, or nothing if nobody won or drew.
-    void finish_playing(std::optional<double> whitePoints, const QString& reason);
-    // Back to normal: the engine is there to help again.
-    void stop_playing();
 
     // --- Looks ---
     void flip_board();
@@ -210,10 +198,6 @@ private:
     bool gameDamaged = false;  // a part of it couldn't be read, so writing it would lose that part
     bool losesText = false;    // ... and that has happened: don't write over the file without asking
 
-    std::optional<Color> playing;  // during a game against the engine: the side you play
-    int playLevel = 0;             // ... and the engine's level
-    bool engineWasOn = true;       // ... and whether it was thinking along before
-
     Review review;                                // of the game on the board, empty if there is none
     // What the live engine said about each position it looked at, by node,
     // and how deep it looked: for quick grades of moves outside the review.
@@ -228,7 +212,6 @@ private:
     // Qt deletes these together with the window: they are its children.
     Engine* engine;
     Reviewer* reviewer;
-    Opponent* opponent;
     EvalBar* evalBar;
     BoardWidget* boardWidget;
     PlayerBar* topBar;          // the player whose pieces are at the top
@@ -283,7 +266,6 @@ private:
     QLabel* countLabels[GRADES][2];   // how often each side got each grade
     QLabel* gradeIcons[GRADES];
     QPushButton* reviewButton;
-    QPushButton* playButton;
 
     // Things you can do. An action has a name, its keys, and whether it's
     // possible now; menus and buttons both show the same ones.

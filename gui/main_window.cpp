@@ -4,7 +4,6 @@
 #include <QActionGroup>
 #include <QClipboard>
 #include <QCloseEvent>
-#include <QDate>
 #include <QFile>
 #include <QFileDialog>
 #include <QFileInfo>
@@ -45,17 +44,16 @@
 #include "engine.h"
 #include "eval_bar.h"
 #include "account_dialog.h"
-#include "levels.h"
 #include "moves_widget.h"
 #include "notation.h"
 #include "online.h"
 #include "openings.h"
-#include "opponent.h"
 #include "pgn.h"
-#include "play_dialog.h"
 #include "player_bar.h"
 #include "review_graph.h"
 #include "reviewer.h"
+#include "setup.h"
+#include "setup_dialog.h"
 #include "style.h"
 #include "themes.h"
 
@@ -384,6 +382,8 @@ MainWindow::MainWindow(const QString& engineProgram) {
     fenBox->setObjectName("fen");
     auto* showButton = new QPushButton("Show");
     auto* startButton = new QPushButton("Starting position");
+    auto* setupButton = new QPushButton("Set up position");
+    setupButton->setToolTip("Set up a position: put pieces wherever you like, and analyze from there (Ctrl+E)");
     titleLabel = named_label("title");
     titleLabel->setWordWrap(true);
     gameList = new QListWidget;
@@ -425,8 +425,6 @@ MainWindow::MainWindow(const QString& engineProgram) {
     openingLabel = new CutLabel;
     openingLabel->setObjectName("opening");
     movesWidget = new MovesWidget;
-    opponent = new Opponent(engineProgram, this);
-    playButton = new QPushButton;
     reviewer = new Reviewer(engineProgram, this);
     reviewGraph = new ReviewGraph;
     reviewGraph->setFixedHeight(84);
@@ -616,7 +614,7 @@ MainWindow::MainWindow(const QString& engineProgram) {
 
     auto* actions = new QHBoxLayout;
     actions->addWidget(startButton);
-    actions->addWidget(playButton);
+    actions->addWidget(setupButton);
 
     auto* panel = new QFrame;
     panel->setObjectName("panel");
@@ -641,6 +639,7 @@ MainWindow::MainWindow(const QString& engineProgram) {
     connect(showButton, &QPushButton::clicked, this, &MainWindow::load_fen);
     connect(fenBox, &QLineEdit::returnPressed, this, &MainWindow::load_fen);
     connect(startButton, &QPushButton::clicked, this, &MainWindow::load_start_position);
+    connect(setupButton, &QPushButton::clicked, this, &MainWindow::set_up_position);
 
     connect(boardWidget, &BoardWidget::move_made, this, &MainWindow::play);
     connect(movesWidget, &MovesWidget::move_clicked, this, &MainWindow::go_to);
@@ -671,9 +670,6 @@ MainWindow::MainWindow(const QString& engineProgram) {
     connect(linesTimer, &QTimer::timeout, this, &MainWindow::show_lines);
     connect(engine, &Engine::failed, this, &MainWindow::engine_failed);
 
-    connect(playButton, &QPushButton::clicked, this, &MainWindow::play_or_resign);
-    connect(opponent, &Opponent::move_chosen, this, &MainWindow::play);
-    connect(opponent, &Opponent::failed, this, [this](const QString& reason) { finish_playing(std::nullopt, "The game can't go on. " + reason); });
 
     connect(reviewButton, &QPushButton::clicked, this, &MainWindow::review_game);
     connect(reviewGraph, &ReviewGraph::point_clicked, this, [this](int index) {
@@ -717,6 +713,7 @@ void MainWindow::make_actions() {
     };
     QMenu* file = menuBar()->addMenu("&File");  // &: Alt+F opens it
     add(file, "&New game", { QKeySequence("Ctrl+N") }, &MainWindow::load_start_position);
+    add(file, "Set &up position...", { QKeySequence("Ctrl+E") }, &MainWindow::set_up_position);
     add(file, "&Open...", { QKeySequence("Ctrl+O") }, &MainWindow::open);
     add(file, "&Save", { QKeySequence("Ctrl+S") }, &MainWindow::save);
     add(file, "Save &as...", { QKeySequence("Ctrl+Shift+S") }, &MainWindow::save_as);
@@ -848,6 +845,18 @@ void MainWindow::load_start_position() {
     if (may_leave()) new_game(Board());
 }
 
+void MainWindow::set_up_position() {
+    SetupDialog dialog(board, boardWidget->is_flipped(), boardWidget->board_theme(), this);
+    // exec waits here until the editor is closed. Analyze can only be pressed
+    // once the position is a legal one.
+    if (dialog.exec() != QDialog::Accepted) return;
+    if (dialog.is_flipped() != boardWidget->is_flipped()) flip_board();  // the way you set it up
+    // Nothing changed: keep the game and its moves.
+    if (dialog.fen() == setup_fen(setup_of(board))) return;
+    Board start;
+    if (start.set_fen(dialog.fen()) && may_leave()) new_game(start);
+}
+
 void MainWindow::new_game(const Board& start) {
     game = Game(start);
     filePath.clear();
@@ -868,7 +877,6 @@ void MainWindow::show_game() {
     describedMoves.clear();
     titleLabel->setText(game_title(game));
     titleLabel->setVisible(!titleLabel->text().isEmpty());
-    stop_playing();
     clear_review();
     reviewMarks.clear();
     movesWidget->set_game(game);
@@ -879,15 +887,8 @@ void MainWindow::show_game() {
 void MainWindow::play(Move move) {
     const std::size_t known = game.node(current).children.size();
     const int node = game.add_move(current, move);
-    const bool isNew = game.node(current).children.size() > known;
-    // If you take back a move against the engine and play another one, that's
-    // how the game really went. The old moves stay as a variation.
-    const bool promote = playing && !game.in_main_line(node);
-    if (promote) game.make_main_line(node);
-    if (isNew || promote) game_changed();
+    if (game.node(current).children.size() > known) game_changed();  // a new move, not one the game had
     go_to(node);
-    // The same move again: then the engine has already answered it too.
-    if (playing && !game.node(node).children.empty() && board.side_to_move() != *playing) go_to(game.node(node).children[0]);
 }
 
 void MainWindow::back() {
@@ -948,7 +949,7 @@ void MainWindow::go_to(int node) {
         liveScores[node] = { 1000, { *result, result_text(*result).toStdString(), {}, "" } };
         update_grades();
     }
-    emptyMoves->setVisible(game.node(Game::ROOT).children.empty() && !playing);
+    emptyMoves->setVisible(game.node(Game::ROOT).children.empty());
     const QString opening = QString::fromStdString(opening_of_game(board));
     openingLabel->setText(opening);
     openingLabel->setToolTip(opening);  // it may be cut off
@@ -956,7 +957,6 @@ void MainWindow::go_to(int node) {
     show_players();
     show_verdict();
     update_engine();
-    next_turn();
 }
 
 void MainWindow::update_actions() {
@@ -967,7 +967,7 @@ void MainWindow::update_actions() {
     endAction->setEnabled(!atEnd);
     deleteAction->setEnabled(!atStart);
     mainLineAction->setEnabled(!game.in_main_line(current));
-    reviewButton->setEnabled(!playing && !game.node(Game::ROOT).children.empty());
+    reviewButton->setEnabled(!game.node(Game::ROOT).children.empty());
 }
 
 // ---------------------------------------------------------------------------
@@ -1196,8 +1196,6 @@ void MainWindow::load_pasted(bool andReview) {
 }
 
 bool MainWindow::may_leave() {
-    if (playing && current != Game::ROOT
-        && QMessageBox::question(this, "Chess analysis", "You are in the middle of a game. Stop playing?") != QMessageBox::Yes) return false;
     if (!isWindowModified()) return true;
     const auto answer = QMessageBox::question(this, "Chess analysis", "Save the changes to " + QFileInfo(filePath).fileName() + "?",
                                               QMessageBox::Save | QMessageBox::Discard | QMessageBox::Cancel);
@@ -1219,92 +1217,6 @@ void MainWindow::show_file_name() {
     if (!filePath.isEmpty()) setWindowTitle(QFileInfo(filePath).fileName() + "[*] - Chess analysis");
     else if (!accountName.isEmpty()) setWindowTitle(accountName + " on " + accountSite + "[*] - Chess analysis");
     else setWindowTitle("Chess analysis");
-}
-
-// ---------------------------------------------------------------------------
-// Playing against the engine
-//
-// It's an ordinary game, with one rule added: at the end of the line, when
-// it's the engine's turn, the opponent is asked for a move. That is played the
-// same way as yours. So you can still step back and look around. And to take
-// back a move, go back to before it and play another one.
-// ---------------------------------------------------------------------------
-
-void MainWindow::play_or_resign() {
-    if (!playing) {
-        Board start;
-        const bool canStartHere = start.set_fen(board.fen()) && !final_result(start);
-        if (const std::optional<GameChoice> choice = ask_for_game(this, canStartHere)) start_playing(*choice);
-    } else if (QMessageBox::question(this, "Chess analysis", "Resign this game?") == QMessageBox::Yes && playing) {
-        finish_playing(*playing == WHITE ? 0 : 1, "You resigned");
-    }
-}
-
-void MainWindow::start_playing(const GameChoice& choice) {
-    Board start;
-    if (choice.fromHere) start.set_fen(board.fen());  // the position without the moves before it
-    if (!may_leave()) return;
-    new_game(start);
-
-    const char* name = levels()[choice.level].name;
-    game.set_tag("Event", "Game against the engine");
-    game.set_tag("Date", QDate::currentDate().toString("yyyy.MM.dd").toStdString());
-    game.set_tag("White", choice.you == WHITE ? "You" : std::string("Engine (") + name + ")");
-    game.set_tag("Black", choice.you == BLACK ? "You" : std::string("Engine (") + name + ")");
-    titleLabel->setText(game_title(game));
-    titleLabel->show();
-
-    playing = choice.you;
-    playLevel = choice.level;
-    if (boardWidget->is_flipped() != (choice.you == BLACK)) flip_board();  // your pieces at the bottom
-    // No help during the game.
-    engineWasOn = engineButton->isChecked();
-    engineButton->setChecked(false);
-    engineButton->setEnabled(false);
-    playButton->setText("Resign");
-    boardWidget->setFocus();
-    go_to(Game::ROOT);
-}
-
-void MainWindow::next_turn() {
-    opponent->stop();  // whatever it was thinking about, you may be somewhere else now
-    const bool yourTurn = !playing || board.side_to_move() == *playing;
-    boardWidget->set_locked(!yourTurn);
-    if (!playing || !game.node(current).children.empty()) return;
-
-    if (const std::optional<double> result = final_result(board)) {
-        const bool won = *result == (*playing == WHITE ? 1 : 0);
-        finish_playing(result, *result == 0.5 ? describe(board) : won ? "Checkmate, you win!" : "Checkmate, you lose");
-    } else if (board.repetitions() >= 2) {
-        finish_playing(0.5, "Draw: the same position for the third time");
-    } else if (board.halfmove_clock() >= 100) {
-        finish_playing(0.5, "Draw: 50 moves without a capture or a pawn move");
-    } else if (!yourTurn) {
-        statusBar()->showMessage("The engine is thinking...");
-        opponent->think(board, levels()[playLevel]);
-    }
-}
-
-void MainWindow::finish_playing(std::optional<double> whitePoints, const QString& reason) {
-    if (whitePoints) {
-        game.set_tag("Result", *whitePoints == 1 ? "1-0" : *whitePoints == 0 ? "0-1" : "1/2-1/2");
-        titleLabel->setText(game_title(game));
-        gameEdited = true;
-        setWindowModified(!filePath.isEmpty());
-    }
-    stop_playing();
-    update_actions();
-    statusBar()->showMessage(reason);
-}
-
-void MainWindow::stop_playing() {
-    playButton->setText("Play against the engine...");
-    if (!playing) return;
-    playing.reset();
-    opponent->stop();
-    boardWidget->set_locked(false);
-    engineButton->setEnabled(true);
-    engineButton->setChecked(engineWasOn);  // which also makes it look at the board again
 }
 
 // ---------------------------------------------------------------------------
@@ -1427,7 +1339,7 @@ void MainWindow::show_verdict() {
         head = headline(quick->second, grade);
         more = details(&quick->first, quick->second, grade);
         square = quick->second.played.to();
-    } else if (current != Game::ROOT && engineButton->isChecked() && !playing) {
+    } else if (current != Game::ROOT && engineButton->isChecked()) {
         // The engine is looking: there will be something to say in a moment.
         head = QString::fromStdString(line_to_san(game.board_at(game.node(current).parent), { game.node(current).move }));
         more = QString(u"Looking at it\u2026");
@@ -1595,7 +1507,7 @@ void MainWindow::change_line_count() {
 void MainWindow::play_line(int row, int count) {
     // Only the lines about the position on the board: right after a move the
     // rows still show the old position's for a moment.
-    if (playing || engineLinesAt != current || row >= int(engineLines.size())) return;
+    if (engineLinesAt != current || row >= int(engineLines.size())) return;
     const std::vector<Move>& moves = engineLines[row];
     Board position = board;
     int at = current;

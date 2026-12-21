@@ -1,10 +1,12 @@
 #pragma once
 
 #include <optional>
+#include <string>
 #include <vector>
 
 #include "board.h"
 #include "move.h"
+#include "tactics.h"
 
 // ---------------------------------------------------------------------------
 // Explaining a move with the tactic detector (tactics.h): what the opponent
@@ -74,10 +76,36 @@ private:
     bool finished = false;
 };
 
+// What a winning line does, in words for a player.
+struct LineStory {
+    // The line ends in mate, after this many of the attacker's moves (0: no mate).
+    int mateIn = 0;
+    std::string mateName;   // the mating pattern, "a back-rank mate", if it has a name we trust
+    // What the attacker comes out with, against what it gives: "the queen for
+    // a knight", "a pawn". Empty for a mate.
+    std::string won;
+    // How: a few sentences, in the order they happen in the line, each about
+    // one move: "13. Nd5 forks the queen and the rook".
+    std::vector<std::string> how;
+    std::vector<Tactic> named;  // the tactics behind `how`
+    // Nothing to tell: the line neither mates nor wins at least a pawn. Then
+    // the detector isn't asked, as its names were only measured on lines
+    // that win something.
+    bool empty() const { return mateIn == 0 && won.empty(); }
+    // "wins the queen for a knight" / "mates in 3" / "mates": for "White ..."
+    // or "..., which ...".
+    std::string what() const;
+};
+
+// Tells the story of `line` from `start` (as find_tactics: the attacker's
+// first move is line[firstAttackerMove]).
+LineStory tell(const Board& start, const std::vector<Move>& line, int firstAttackerMove = 1);
+
 // How much material the attacker wins in `line`, in centipawns (pawn 100,
 // knight and bishop 300, rook 500, queen 900): from before the line to its
 // end. Can be negative.
 int material_won(const Board& start, const std::vector<Move>& line, int firstAttackerMove = 1);
 
 extern int explain_variant;
-extern double explain_margin;  // for experiments while tuning (tools/explain_check --variant)
+extern double explain_margin;
+extern double explain_scale;  // for experiments while tuning (tools/explain_check --variant)

@@ -9,7 +9,7 @@
 // one, is it cut in the right place.
 //
 //   explain_check [file] [--set dev|test|all] [--limit N] [--threads N]
-//                 [--nodes N] [--show THEME fp|fn|tp|cut [COUNT]] [--prefix-only]
+//                 [--skip N] [--nodes N] [--show THEME fp|fn|tp|cut [COUNT]] [--prefix-only]
 //
 // --nodes: how long the engine looks at each puzzle (default 200000
 // positions, about what a review's closer look gets).
@@ -66,6 +66,7 @@ struct Settings {
     int showMotif = -1;  // -2: cut
     std::string showKind;
     int showCount = 10;
+    long long skip = 0;  // puzzles of the set to pass over first (to look at another sample)
     bool prefixOnly = false;  // count themes only where the engine's line starts with the whole solution
 };
 
@@ -161,6 +162,8 @@ int main(int argc, char** argv) {
         else if (a == "--nodes" && i + 1 < argc) st.nodes = std::strtoull(argv[++i], nullptr, 10);
         else if (a == "--variant" && i + 1 < argc) explain_variant = std::atoi(argv[++i]);
         else if (a == "--prefix-only") st.prefixOnly = true;
+        else if (a == "--skip" && i + 1 < argc) st.skip = std::atoll(argv[++i]);
+        else if (a == "--scale" && i + 1 < argc) explain_scale = std::atof(argv[++i]);
         else if (a == "--margin" && i + 1 < argc) explain_margin = std::atof(argv[++i]);
         else if (a == "--show" && i + 2 < argc) {
             const std::string name = argv[++i];
@@ -179,11 +182,13 @@ int main(int argc, char** argv) {
     if (!in) { std::printf("can't open %s\n", st.file.c_str()); return 1; }
     std::vector<std::pair<long long, Puzzle>> puzzles;
     std::string text;
+    long long skipped = 0;
     while ((st.limit < 0 || (long long)puzzles.size() < st.limit) && std::getline(in, text)) {
         Puzzle p;
         if (!parse_puzzle(text, p)) continue;
         const bool test = in_test_set(p.id);
         if ((st.set == "dev" && test) || (st.set == "test" && !test)) continue;
+        if (skipped++ < st.skip) continue;
         puzzles.push_back({(long long)puzzles.size(), std::move(p)});
     }
 

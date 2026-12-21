@@ -48,6 +48,7 @@ public:
     bool is_flipped() const { return flipped; }
 
     void set_theme(const BoardTheme& newTheme);
+    const BoardTheme& board_theme() const { return theme; }
 
     // Shows the review's icon for a move in the corner of this square, like
     // the websites do. NO_SQUARE (or Grade::NONE) for none.

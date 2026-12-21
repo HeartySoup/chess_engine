@@ -51,16 +51,14 @@
 #include "board_widget.h"
 #include "engine.h"
 #include "eval_bar.h"
-#include "levels.h"
 #include "main_window.h"
 #include "movegen.h"
 #include "moves_widget.h"
 #include "online.h"
 #include "pgn.h"
-#include "opponent.h"
-#include "play_dialog.h"
 #include "review_graph.h"
 #include "reviewer.h"
+#include "setup_dialog.h"
 #include "themes.h"
 
 static int failures = 0;
@@ -798,82 +796,134 @@ int main(int argc, char* argv[]) {
     ui.action("To the end")->trigger(); CHECK(ui.shows("King's Indian Defence"));  // still that one
     ui.back(9); CHECK(ui.shows("Queen's Pawn Opening")); CHECK(!ui.shows("Indian"));
 
-    // ---- 17. Playing against the engine ----
-    auto* opponent = ui.window.findChild<Opponent*>();
-    opponent->set_pause(0);
-    const auto answered = [&] { return wait_until([&] { return !opponent->thinking(); }); };
-    CHECK(ui.button("Engine")->isChecked());
-    ui.window.start_playing({ WHITE, 0, false });
-    CHECK_FEN(START_FEN); CHECK(ui.shows("You \xE2\x80\x93 Engine (1 - Beginner)"));
-    CHECK(!ui.button("Engine")->isEnabled() && !ui.button("Engine")->isChecked()); CHECK(!reviewButton()->isEnabled());  // no help
-    ui.drag("e2", "e4"); CHECK(opponent->thinking());
-    ui.drag("e7", "e5"); CHECK_FEN("rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq e3 0 1");  // not your pieces
-    CHECK(answered()); CHECK(ui.fen().find(" w ") != std::string::npos); CHECK(ui.move_text().starts_with("1. e4 ")); CHECK(!ui.shows("Depth "));
-    // Taking a move back: the new one becomes the game, the old one a variation.
-    ui.back(2); CHECK(!opponent->thinking()); ui.drag("d2", "d4"); CHECK(answered());
-    CHECK(ui.move_text().starts_with("1. d4\n1. e4 ")); const std::string afterTwo = ui.fen();
-    ui.back(2); ui.drag("d2", "d4"); CHECK(!opponent->thinking()); CHECK_FEN(afterTwo);  // the same move gets the same answer
-    ui.back(); ui.drag("g8", "f6"); CHECK(ui.action("Forward")->isEnabled()); ui.forward(); CHECK_FEN(afterTwo);
-    // Stepping away while it thinks, and coming back.
-    ui.drag("g1", "f3"); ui.back(); CHECK(!opponent->thinking()); run_for(50); CHECK_FEN(afterTwo);
-    ui.forward(); CHECK(opponent->thinking()); CHECK(answered()); CHECK(ui.fen().find(" w ") != std::string::npos); ui.picture("playing");
-    // Leaving in the middle: it asks.
-    int asked = questions;
-    answer_next(QMessageBox::No); ui.button("Starting position")->click(); CHECK(questions == asked + 1); CHECK(ui.move_text().starts_with("1. d4"));
-    answer_next(QMessageBox::No); ui.button("Resign")->click(); CHECK(questions == asked + 2); CHECK(!ui.button("Engine")->isEnabled());
-    answer_next(QMessageBox::Yes); ui.button("Resign")->click(); CHECK(questions == asked + 3);
-    CHECK(ui.status() == "You resigned"); CHECK(ui.shows("(1 - Beginner), 0-1")); CHECK(ui.button("Engine")->isEnabled());
-    CHECK(ui.wait_for_depth(3)); CHECK(reviewButton()->isEnabled());  // everything is back
-    ui.drag("b1", "c3"); run_for(100); CHECK(!opponent->thinking());
-    // How games end. From the position on the board, and as Black, with the board turned around.
-    ui.load(whiteMates); ui.window.start_playing({ WHITE, 0, true }); CHECK_FEN(whiteMates);
-    ui.drag("a1", "a8"); CHECK(ui.status() == "Checkmate, you win!"); CHECK(ui.shows(", 1-0")); CHECK(!opponent->thinking());
-    ui.load(whiteMates); ui.window.start_playing({ BLACK, 0, true }); ui.flipped = true;
-    CHECK(answered()); CHECK(ui.status() == "Checkmate, you lose"); CHECK(ui.move_text() == "1. Ra8#"); CHECK(ui.board->is_flipped()); ui.picture("lost");
-    ui.load("7k/8/8/8/8/8/R7/K7 w - - 99 80"); ui.window.start_playing({ WHITE, 0, true }); CHECK(!ui.board->is_flipped()); ui.flipped = false;
-    ui.drag("a2", "b2"); CHECK(ui.status().starts_with("Draw: 50 moves")); CHECK(ui.shows("1/2-1/2"));
-    // Whole games, with random moves against the weakest and a better one.
-    std::mt19937 random(5);
-    for (const int level : { 0, 4 }) {
-        const Color you = level == 0 ? BLACK : WHITE;
-        ui.window.start_playing({ you, level, false });
-        int moves = 0;
-        while (!ui.button("Engine")->isEnabled() && moves < 400) {
-            if (!answered()) { CHECK(false); break; }
-            if (ui.button("Engine")->isEnabled()) break;
-            Board board; CHECK(board.set_fen(ui.fen())); CHECK(board.side_to_move() == you);
-            MoveList legal; generate_legal_moves(board, legal);
-            Q_EMIT ui.board->move_made(*(legal.begin() + random() % legal.size()));
-            ++moves;
-        }
-        CHECK(ui.button("Engine")->isEnabled()); CHECK(ui.status().starts_with("Checkmate") || ui.status().starts_with("Draw"));
-        std::printf("random moves against %s: %s after %d moves\n", levels()[level].name, ui.status().c_str(), moves);
+    // ---- 17. Setting up a position ----
+    ui.button("Starting position")->click(); if (ui.board->is_flipped()) ui.button("Flip board")->click(); ui.flipped = false;
+    ui.drag("e2", "e4");
+    {
+        // Opens the editor, does `what` in it, and lets it close.
+        const auto in_editor = [&](auto what) {
+            QTimer::singleShot(0, [&, what] {
+                auto* dialog = qobject_cast<SetupDialog*>(QApplication::activeModalWidget());
+                CHECK(dialog);
+                if (dialog) what(dialog, dialog->findChild<SetupBoard*>());
+            });
+            ui.button("Set up position")->click();
+        };
+        const auto send = [](SetupBoard* b, QEvent::Type type, QPointF at, Qt::MouseButton button = Qt::LeftButton,
+                             Qt::KeyboardModifiers modifiers = Qt::NoModifier) {
+            QMouseEvent event(type, at, b->mapToGlobal(at), type == QEvent::MouseMove ? Qt::NoButton : button,
+                              type == QEvent::MouseButtonRelease ? Qt::NoButton : button, modifiers);
+            QCoreApplication::sendEvent(b, &event);
+        };
+        const auto at = [](SetupBoard* b, const char* name) { return b->square_rect(square_from_string(name)).center(); };
+        const auto cell = [](SetupBoard* b, Color color, int i) { return b->cell_rect(color, i).center(); };
+        const auto drag = [&](SetupBoard* b, QPointF from, QPointF to, Qt::KeyboardModifiers modifiers = Qt::NoModifier) {
+            send(b, QEvent::MouseButtonPress, from, Qt::LeftButton, modifiers);
+            send(b, QEvent::MouseMove, (from + to) / 2, Qt::LeftButton, modifiers);
+            send(b, QEvent::MouseMove, to, Qt::LeftButton, modifiers);
+            send(b, QEvent::MouseButtonRelease, to, Qt::LeftButton, modifiers);
+        };
+        const auto click = [&](SetupBoard* b, QPointF where, Qt::MouseButton button = Qt::LeftButton) {
+            send(b, QEvent::MouseButtonPress, where, button);
+            send(b, QEvent::MouseButtonRelease, where, button);
+        };
+        const auto placement = [](SetupDialog* d) { const std::string f = d->fen(); return f.substr(0, f.find(' ')); };
+        const auto press = [](SetupDialog* d, const char* text) {
+            for (QPushButton* b : d->findChildren<QPushButton*>())
+                if (b->text() == text) { CHECK(b->isEnabled()); b->click(); return; }
+            CHECK(!"no such button");
+        };
+        const auto analyze_enabled = [](SetupDialog* d) {
+            for (QPushButton* b : d->findChildren<QPushButton*>()) if (b->text() == "Analyze") return b->isEnabled();
+            return false;
+        };
+        const std::string afterE4 = ui.fen();
+
+        // Cancel: nothing changes.
+        in_editor([&](SetupDialog* d, SetupBoard* b) {
+            CHECK(d->fen() == "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1");  // (no en passant: nobody could take)
+            drag(b, at(b, "d7"), at(b, "d5"));
+            CHECK(placement(d) == "rnbqkbnr/ppp1pppp/8/3p4/4P3/8/PPPP1PPP/RNBQKBNR");
+            d->reject();
+        });
+        CHECK_FEN(afterE4); CHECK(ui.action("Back")->isEnabled());
+        // Analyze without a change: the game and its moves stay.
+        in_editor([&](SetupDialog* d, SetupBoard*) { press(d, "Analyze"); });
+        CHECK_FEN(afterE4); CHECK(ui.action("Back")->isEnabled());
+
+        in_editor([&](SetupDialog* d, SetupBoard* b) {
+            const std::string start = "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR";
+            drag(b, at(b, "d8"), cell(b, BLACK, 3));  // dropped off the board: gone
+            CHECK(placement(d) == "rnb1kbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR");
+            drag(b, at(b, "c8"), at(b, "c8"));        // dropped where it was: nothing
+            send(b, QEvent::MouseButtonPress, at(b, "c8")); send(b, QEvent::MouseMove, at(b, "c6"));
+            click(b, at(b, "c6"), Qt::RightButton);   // the right button cancels a drag
+            send(b, QEvent::MouseButtonRelease, at(b, "c6"));
+            CHECK(placement(d) == "rnb1kbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR");
+            drag(b, cell(b, WHITE, 5), at(b, "d5"));  // a new knight, from the row
+            CHECK(placement(d) == "rnb1kbnr/pppppppp/8/3N4/4P3/8/PPPP1PPP/RNBQKBNR");
+            drag(b, at(b, "g1"), at(b, "h3"), Qt::ControlModifier);  // copied
+            CHECK(placement(d) == "rnb1kbnr/pppppppp/8/3N4/4P3/7N/PPPP1PPP/RNBQKBNR");
+            click(b, at(b, "h7"), Qt::RightButton);   // taken away
+            send(b, QEvent::MouseButtonPress, at(b, "g2"), Qt::RightButton);  // a line of them
+            send(b, QEvent::MouseMove, at(b, "h2"), Qt::RightButton);
+            send(b, QEvent::MouseButtonRelease, at(b, "h2"), Qt::RightButton);
+            const std::string before = "rnb1kbnr/ppppppp1/8/3N4/4P3/7N/PPPP1P2/RNBQKBNR";
+            CHECK(placement(d) == before);
+
+            // A piece as the tool: each click puts one down, a click on one takes it away again.
+            click(b, cell(b, WHITE, 2)); CHECK(b->tool() == W_QUEEN);
+            click(b, at(b, "a3")); click(b, at(b, "b3")); click(b, at(b, "b3"));
+            CHECK(placement(d) == "rnb1kbnr/ppppppp1/8/3N4/4P3/Q6N/PPPP1P2/RNBQKBNR");
+            send(b, QEvent::MouseButtonPress, at(b, "a4")); send(b, QEvent::MouseMove, at(b, "a5")); send(b, QEvent::MouseMove, at(b, "a6"));
+            send(b, QEvent::MouseButtonRelease, at(b, "a6"));  // a line of them
+            CHECK(placement(d) == "rnb1kbnr/ppppppp1/Q7/Q2N4/Q3P3/Q6N/PPPP1P2/RNBQKBNR");
+            CHECK(d->problem() == "White has more than 16 pieces");
+            CHECK(!analyze_enabled(d));
+            if (!ui.folder.isEmpty()) d->grab().save(ui.folder + "/setup_tool.png");
+            QKeyEvent escape(QEvent::KeyPress, Qt::Key_Escape, Qt::NoModifier);
+            QCoreApplication::sendEvent(b, &escape);
+            CHECK(b->tool() == SetupBoard::MOVE); CHECK(d->isVisible());  // the first Esc only puts the tool down
+            click(b, cell(b, BLACK, 7)); CHECK(b->tool() == SetupBoard::ERASE);  // the bin
+            for (const char* s : { "a3", "a4", "a5", "a6" }) click(b, at(b, s));
+            click(b, cell(b, WHITE, 0)); CHECK(b->tool() == SetupBoard::MOVE);
+            CHECK(placement(d) == before); CHECK(d->problem().empty()); CHECK(analyze_enabled(d));
+
+            // One king per color: a new one moves it, and castling goes with it.
+            CHECK(d->fen().find(" b KQkq ") != std::string::npos);
+            drag(b, cell(b, WHITE, 1), at(b, "e3"));
+            CHECK(placement(d) == "rnb1kbnr/ppppppp1/8/3N4/4P3/4K2N/PPPP1P2/RNBQ1BNR");
+            CHECK(d->fen().find(" b kq ") != std::string::npos);
+            // No pawn on the first or last rank.
+            drag(b, at(b, "a2"), at(b, "a8"));
+            drag(b, cell(b, BLACK, 6), at(b, "c1"));
+            CHECK(placement(d) == "rnb1kbnr/ppppppp1/8/3N4/4P3/4K2N/PPPP1P2/RNBQ1BNR");
+
+            press(d, "Clear board");
+            CHECK(placement(d) == "8/8/8/8/8/8/8/8"); CHECK(d->problem() == "White has no king"); CHECK(!analyze_enabled(d));
+            press(d, "Starting position");
+            CHECK(d->fen() == START_FEN);
+
+            // The FEN box: en passant is offered where it's possible, and only then.
+            auto* fen = d->findChild<QLineEdit*>("setupFen");
+            fen->setText("4k3/8/8/3pP3/8/8/8/4K3 w - d6"); Q_EMIT fen->returnPressed();
+            CHECK(d->fen() == "4k3/8/8/3pP3/8/8/8/4K3 w - d6 0 1");
+            drag(b, at(b, "e5"), at(b, "e4"));
+            CHECK(d->fen() == "4k3/8/8/3p4/4P3/8/8/4K3 w - - 0 1");
+            fen->setText("not a fen"); Q_EMIT fen->returnPressed();
+            CHECK(d->fen() == "4k3/8/8/3p4/4P3/8/8/4K3 w - - 0 1");  // unchanged
+            fen->setText("4k3/8/8/8/8/8/8/4K2R b K"); Q_EMIT fen->returnPressed();
+            CHECK(d->fen() == "4k3/8/8/8/8/8/8/4K2R b K - 0 1");
+            press(d, "Flip board"); CHECK(d->is_flipped());
+            if (!ui.folder.isEmpty()) d->grab().save(ui.folder + "/setup.png");
+            press(d, "Analyze");
+        });
+        CHECK_FEN("4k3/8/8/8/8/8/8/4K2R b K - 0 1");
+        CHECK(!ui.action("Back")->isEnabled());  // a new game, from there
+        CHECK(ui.board->is_flipped());           // the way it was set up
+        ui.button("Flip board")->click();
+        ui.drag("e8", "d7"); CHECK_FEN("8/3k4/8/8/8/8/8/4K2R w K - 1 2");  // and it can be played on
     }
-    if (ui.board->is_flipped()) ui.button("Flip board")->click();
-    // Full strength thinks for its time. It takes the queen, of course.
-    ui.load("4k3/8/8/3q4/8/8/3R4/3K4 w - - 0 1"); ui.window.start_playing({ BLACK, int(levels().size()) - 1, true });
-    { QElapsedTimer timer; timer.start(); CHECK(answered()); CHECK(timer.elapsed() < 5000); } CHECK(ui.move_text() == "1. Rxd5");
-    // It ends by itself.
-    Q_EMIT ui.board->move_made(Move(square_from_string("e8"), square_from_string("e7"))); CHECK(opponent->thinking());
-    opponent->findChild<QProcess*>()->kill(); CHECK(answered());
-    CHECK(ui.status() == "The game can't go on. The engine stopped unexpectedly"); CHECK(ui.button("Engine")->isEnabled());
-    if (ui.board->is_flipped()) ui.button("Flip board")->click();
-    // The questions before a game.
-    const auto with_dialog = [&](auto what) {
-        QTimer::singleShot(0, [&, what] { if (auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget())) what(dialog); else CHECK(false); });
-        ui.button("Play against the engine...")->click();
-    };
-    with_dialog([](QDialog* d) { d->findChildren<QComboBox*>()[1]->setCurrentIndex(3); d->reject(); });
-    CHECK(ui.button("Engine")->isEnabled()); CHECK(!QSettings().contains("play/level"));
-    ui.load(whiteMates);
-    with_dialog([&](QDialog* d) {
-        d->findChildren<QComboBox*>()[0]->setCurrentIndex(1); d->findChildren<QComboBox*>()[1]->setCurrentIndex(3); d->findChild<QCheckBox*>()->setChecked(true);
-        if (!ui.folder.isEmpty()) d->grab().save(ui.folder + "/dialog.png");
-        d->accept();
-    });
-    CHECK(ui.shows("Engine (4 - Casual player) \xE2\x80\x93 You")); CHECK(answered()); CHECK(ui.status() == "Checkmate, you lose");
-    CHECK(QSettings().value("play/level").toInt() == 3);
-    with_dialog([](QDialog* d) { CHECK(!d->findChild<QCheckBox*>()->isEnabled()); CHECK(d->findChildren<QComboBox*>()[1]->currentIndex() == 3); d->reject(); });  // it's mate here
 
     // ---- 18. Looks ----
     const auto corner = [](Ui& of) { return of.board->grab().toImage().pixelColor(of.center("d4").toPoint() - QPoint(0, of.board->height() / 8 * 3 / 8)); };
@@ -887,7 +937,6 @@ int main(int argc, char* argv[]) {
     { Ui second(engineProgram); CHECK(corner(second) == board_themes()[1].dark); CHECK(second.action("Dark")->isChecked());
       CHECK(second.window.findChild<QSpinBox*>()->value() == 2); CHECK(!second.action("Wood")->isChecked()); }
 
-    ui.window.start_playing({ BLACK, int(levels().size()) - 1, false });
     CHECK(ui.window.open_text(longer)); reviewButton()->click();  // closing must end all the engines
 
     // Closing the window in the middle of a search: the engine goes along at
