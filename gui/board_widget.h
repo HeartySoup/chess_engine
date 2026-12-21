@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QPixmap>
 #include <QPointF>
 #include <QRectF>
 #include <QWidget>
@@ -25,6 +26,8 @@
 // itself. It reports the move with a signal, and whoever owns the position
 // (MainWindow) plays it and calls set_position with the result.
 // ---------------------------------------------------------------------------
+class QVariantAnimation;
+
 class BoardWidget : public QWidget {
     Q_OBJECT  // needed by Qt in every class that has signals or slots
 
@@ -32,7 +35,8 @@ public:
     explicit BoardWidget(QWidget* parent = nullptr);
 
     // Show this position from now on. The widget keeps its own copy. Any
-    // arrows go away: they belonged to the old position.
+    // arrows go away: they belonged to the old position. If it is one move
+    // after the old one (or one before), the piece slides there.
     void set_position(const Board& position);
 
     // Draws an arrow for each of these moves, instead of any earlier ones. The
@@ -71,6 +75,8 @@ protected:
     void mousePressEvent(QMouseEvent* event) override;
     void mouseMoveEvent(QMouseEvent* event) override;
     void mouseReleaseEvent(QMouseEvent* event) override;
+    void leaveEvent(QEvent* event) override;
+    void resizeEvent(QResizeEvent* event) override;
 
 private:
     // --- Where things are ---
@@ -98,6 +104,20 @@ private:
     Square promotion_square(int i) const;
 
     // --- Drawing ---
+    // Drawing every piece from its outline takes a while, and while a piece
+    // follows the mouse the board is drawn up to a few hundred times a
+    // second. So the pieces are drawn once into pictures (pixmaps), and so is
+    // everything that stands still: then each mouse move only copies that
+    // picture and puts the moving piece on top.
+    const QPixmap& piece_image(Piece piece);
+    // Draws everything but the moving piece into `still`.
+    void draw_still();
+    // Something changed that is part of `still`: it must be drawn again.
+    void redraw();
+    // Where the piece that moves is now: under the mouse, or on its way.
+    QRectF moving_rect() const;
+    // The piece that moves stands here in `board`, or NO_SQUARE.
+    Square moving_square() const;
     void draw_squares(QPainter& painter) const;
     void draw_highlights(QPainter& painter) const;
     void draw_coordinates(QPainter& painter) const;
@@ -115,9 +135,22 @@ private:
     Square badgeSquare = NO_SQUARE;
     Grade badge = Grade::NONE;
 
+    QPixmap still;                 // everything but the moving piece
+    bool stillReady = false;       // ... and it shows what it should
+    QPixmap pieceImages[PIECE_NB];
+    int pieceImagesSize = 0;       // ... for squares this big (in pixels on the screen)
+
+    // A piece sliding from one square to another, for a move made by a click,
+    // the engine, or the arrow keys.
+    QVariantAnimation* slide;
+    Square slideFrom = NO_SQUARE, slideTo = NO_SQUARE;  // NO_SQUARE: none is sliding
+    double slideAt = 0;            // how far it got, from 0 to 1
+    Move dropped;                  // the move just made by dragging: no slide for that one
+
     Square selected = NO_SQUARE;   // the piece being moved stands here
-    bool buttonDown = false;       // the mouse button went down on it and is still down
-    bool dragging = false;         // ... and the mouse has moved since: the piece follows it
+    bool buttonDown = false;       // the mouse button went down on it and is still down: it follows the mouse
+    bool dragging = false;         // ... and the mouse has moved far enough to say it's a drag, not a click
+    Square hovered = NO_SQUARE;    // while dragging: the square under the piece
     bool selectedBefore = false;   // it was already selected when the button went down
     QPointF pressedAt, mouseAt;    // where the button went down, and where the mouse is now
     std::vector<Move> promotions;  // while asking which piece to promote to: the four moves

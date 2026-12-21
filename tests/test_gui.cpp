@@ -106,7 +106,7 @@ struct Ui {
     BoardWidget* board = window.findChild<BoardWidget*>();
     MovesWidget* moves = window.findChild<MovesWidget*>();
     QListWidget* games = window.findChild<QListWidget*>();
-    QLineEdit* fenBox = window.findChild<QLineEdit*>();
+    QLineEdit* fenBox = window.findChild<QLineEdit*>("fen");
     bool flipped = false;
     QString folder;
 
@@ -191,6 +191,8 @@ struct Ui {
             if (label->text().contains(text)) return true;
         return false;
     }
+    // What the label with this name says.
+    QString label_text(const char* name) const { return window.findChild<QLabel*>(name)->text(); }
     // How many of the engine's rows have something in them.
     int rows_used() const {
         int used = 0;
@@ -436,6 +438,11 @@ int main(int argc, char* argv[]) {
         CHECK(wait_until([&] { return !broken.button("Engine")->isChecked(); }));
     }
 
+    // ---- 12b. Arrows on and off: the button and the menu say the same ----
+    CHECK(ui.button("Arrows")->isChecked() && ui.action("Show arrows")->isChecked());
+    ui.action("Show arrows")->trigger(); CHECK(!ui.button("Arrows")->isChecked() && !ui.action("Show arrows")->isChecked());
+    ui.button("Arrows")->click(); CHECK(ui.button("Arrows")->isChecked() && ui.action("Show arrows")->isChecked());
+
     // ---- 13. The move list ----
     ui.window.resize(1100, 860);
     ui.button("Starting position")->click(); CHECK(ui.move_text() == "");
@@ -443,7 +450,10 @@ int main(int argc, char* argv[]) {
     CHECK(ui.move_text() == "1. e4 e5 2. Nf3 Nc6");
     ui.back(2); ui.drag("f2", "f4"); ui.drag("e5", "f4");                                // 5 and 6
     CHECK(ui.move_text() == "1. e4 e5 2. Nf3\n2. f4 exf4\n2... Nc6");
-    ui.back(2); ui.forward(); CHECK(ui.fen().starts_with("rnbqkbnr/pppp1ppp/8/4p3/4PP2"));  // back into the same variation
+    ui.back(); ui.forward(); CHECK(ui.fen().starts_with("rnbqkbnr/pppp1ppp/8/8/4Pp2"));    // inside the variation: on in it
+    ui.back(2); ui.forward(); CHECK(ui.fen().starts_with("rnbqkbnr/pppp1ppp/8/4p3/4P3/5N2"));  // back where it began: on with the game
+    ui.forward(); CHECK(ui.fen().starts_with("r1bqkbnr/pppp1ppp/2n5"));
+    ui.click_move(6); ui.click_move(2); ui.forward(); CHECK(ui.fen().starts_with("rnbqkbnr/pppp1ppp/8/4p3/4P3/5N2"));  // also after a click
     ui.back(2); ui.drag("c7", "c5"); ui.back(); ui.drag("e7", "e5"); ui.drag("g1", "f3");   // 7; and two that are there already
     CHECK(ui.move_text() == "1. e4 e5\n1... c5\n2. Nf3\n2. f4 exf4\n2... Nc6");
     ui.click_move(7); CHECK_FEN("rnbqkbnr/pp1ppppp/8/2p5/4P3/8/PPPP1PPP/RNBQKBNR w KQkq c6 0 2");
@@ -584,13 +594,13 @@ int main(int argc, char* argv[]) {
     CHECK(ui.move_text().find("Ke7??\n2... ") != std::string::npos);  // with something better
     CHECK(ui.moves->text().contains("Ke7??")); CHECK(!ui.window.isWindowModified());  // no file
     CHECK_FEN("rnbqkbnr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNBQKBNR w KQkq e6 0 2");                  // still where it was
-    ui.click_move(4); CHECK(ui.shows("2... Ke7 is a blunder: from ")); CHECK(ui.shows(" to #1. Better was 2... ")); ui.picture("review_short");
+    ui.click_move(4); CHECK(ui.shows("2... Ke7 is a blunder")); CHECK(ui.shows("From ")); CHECK(ui.shows(" to #1. Better was 2... ")); ui.picture("review_short");
     // The graph: click a move, drag to another, and it knows the end of the game.
     CHECK(graph->place(5).y() == 0); CHECK(std::abs(graph->place(0).y() - graph->height() / 2.0) < graph->height() / 5.0);
     point_at(3, QEvent::MouseButtonPress, Qt::LeftButton); CHECK(ui.status() == "Black to move"); CHECK(ui.shows("2. Qh5"));
-    point_at(5, QEvent::MouseMove, Qt::LeftButton); CHECK(ui.status() == "Checkmate, White wins"); CHECK(ui.shows("3. Qxe5#: 1-0"));
+    point_at(5, QEvent::MouseMove, Qt::LeftButton); CHECK(ui.status() == "Checkmate, White wins"); CHECK(ui.shows("3. Qxe5# is the best move")); CHECK(ui.label_text("verdict") == "1-0");
     point_at(0, QEvent::MouseMove, Qt::NoButton); CHECK(ui.status() == "Checkmate, White wins");  // just looking
-    point_at(0, QEvent::MouseButtonPress, Qt::LeftButton); CHECK_FEN(START_FEN); CHECK(ui.shows("The start: "));
+    point_at(0, QEvent::MouseButtonPress, Qt::LeftButton); CHECK_FEN(START_FEN); CHECK(ui.shows("The start")); CHECK(ui.label_text("verdict").startsWith("+"));
     // Another review doesn't add things twice.
     reviewButton()->click(); CHECK(review_done()); CHECK(ui.moves->text().count("Ke7??") == 1); CHECK(!ui.moves->text().contains("????"));
     // Deleting a move: the part before it stays.

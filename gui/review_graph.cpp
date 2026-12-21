@@ -17,15 +17,15 @@ const QColor UNKNOWN(120, 120, 120);
 
 constexpr int MARGIN = 8;  // room at the sides for an icon on the first or last move
 
-// Only the moves worth finding get an icon on the graph: the bad ones (a
-// blunder's is the biggest), and the brilliant and great ones.
+// Only the moves worth finding get a mark on the graph, like on chessigma:
+// the brilliant and great ones, and the mistakes and blunders. (Inaccuracies
+// would crowd it.) All marks are the same size.
 double icon_radius(Grade grade) {
     switch (grade) {
-    case Grade::BRILLIANT: return 7.5;
-    case Grade::GREAT: return 6.5;
-    case Grade::BLUNDER: return 7.5;
-    case Grade::MISTAKE: return 6.5;
-    case Grade::INACCURACY: return 6;
+    case Grade::BRILLIANT:
+    case Grade::GREAT:
+    case Grade::MISTAKE:
+    case Grade::BLUNDER: return 6;
     default: return 0;
     }
 }
@@ -64,7 +64,7 @@ void ReviewGraph::paintEvent(QPaintEvent*) {
     QPainter painter(this);
     painter.setRenderHint(QPainter::Antialiasing);
     QPainterPath outline;  // round corners
-    outline.addRoundedRect(QRectF(rect()), 6, 6);
+    outline.addRoundedRect(QRectF(rect()), 8, 8);
     painter.setClipPath(outline);
     const Colors& c = colors();
     painter.fillRect(rect(), c.raised);
@@ -91,22 +91,44 @@ void ReviewGraph::paintEvent(QPaintEvent*) {
     }
     painter.fillRect(QRectF(0, height() / 2.0 - 0.5, width(), 1), QColor(128, 128, 128, 140));
 
-    // The move on the board, and the one you point at.
-    for (const int index : { hovered, current }) {
-        if (index < 0 || index >= int(points.size())) continue;
-        painter.fillRect(QRectF(place(index).x() - 1, 0, 2, height()), index == current ? c.accent : UNKNOWN);
-    }
+    // Where the mouse points: a faint line. The move on the board: a line in
+    // the accent color.
+    const auto inside = [&](int index) { return index >= 0 && index < int(points.size()); };
+    if (inside(hovered) && hovered != current) painter.fillRect(QRectF(place(hovered).x() - 0.5, 0, 1, height()), QColor(128, 128, 128, 160));
+    if (inside(current)) painter.fillRect(QRectF(place(current).x() - 1, 0, 2, height()), c.accent);
 
-    // Each icon gets a dark ring, to stand out from the white part too.
+    // A mark sits right on the curve, at the score after the move, with a
+    // soft shadow under it instead of an edge.
+    const auto mark_at = [&](int i, double radius) {
+        QPointF center = place(i);
+        center.setY(std::clamp(center.y(), radius + 1, height() - radius - 1));
+        return center;
+    };
     for (int i = 0; i < int(points.size()); ++i) {
         const double radius = icon_radius(points[i].grade);
-        if (radius == 0) continue;
-        QPointF center = place(i);
-        center.setY(std::clamp(center.y(), radius + 2, height() - radius - 2));
+        if (radius == 0 || i == current) continue;
+        const QPointF center = mark_at(i, radius);
         painter.setPen(Qt::NoPen);
-        painter.setBrush(c.evalBlack);
-        painter.drawEllipse(center, radius + 1.5, radius + 1.5);
+        painter.setBrush(QColor(0, 0, 0, 70));
+        painter.drawEllipse(center + QPointF(0, 1), radius + 0.8, radius + 0.8);
         draw_grade(painter, points[i].grade, QRectF(center.x() - radius, center.y() - radius, 2 * radius, 2 * radius));
+    }
+    // The move on the board last, on top: its mark a little bigger with a
+    // white ring, or if it has none, a dot on the curve.
+    if (inside(current) && points[current].points) {
+        const double radius = icon_radius(points[current].grade);
+        if (radius > 0) {
+            const QPointF center = mark_at(current, radius + 1.5);
+            painter.setPen(Qt::NoPen);
+            painter.setBrush(Qt::white);
+            painter.drawEllipse(center, radius + 3, radius + 3);
+            draw_grade(painter, points[current].grade, QRectF(center.x() - radius - 1.5, center.y() - radius - 1.5, 2 * radius + 3, 2 * radius + 3));
+        } else {
+            const QPointF center = mark_at(current, 5);
+            painter.setPen(QPen(Qt::white, 1.5));
+            painter.setBrush(c.accent);
+            painter.drawEllipse(center, 4, 4);
+        }
     }
 }
 

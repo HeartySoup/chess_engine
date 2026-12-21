@@ -5,8 +5,10 @@
 #include <QLineF>
 #include <QMouseEvent>
 #include <QPainter>
+#include <QPainterPath>
 #include <QPolygonF>
 #include <QRadialGradient>
+#include <QVariantAnimation>
 
 #include <algorithm>
 #include <cmath>
@@ -22,6 +24,7 @@ const QColor LAST_MOVE(255, 255, 50, 120);
 const QColor SELECTED(255, 255, 50, 150);
 const QColor CHECK(235, 40, 40, 230);
 const QColor TARGET(0, 0, 0, 40);
+const QColor HOVER(255, 255, 255, 190);  // the edge of the square under a dragged piece
 const QColor DIMMED(0, 0, 0, 120);
 const QColor BEST_ARROW(30, 100, 200, 185);
 const QColor OTHER_ARROW(30, 100, 200, 105);
@@ -31,37 +34,86 @@ bool is_dark(Square s) { return (file_of(s) + rank_of(s)) % 2 == 0; }
 
 }  // namespace
 
-BoardWidget::BoardWidget(QWidget* parent) : QWidget(parent), theme(board_themes()[0]) {}
+BoardWidget::BoardWidget(QWidget* parent) : QWidget(parent), theme(board_themes()[0]) {
+    setMouseTracking(true);  // mouse moves without a button too: for the hand over a piece
+    // An animation is a number that goes from 0 to 1 in this time, and says
+    // each time it changed. Slow at the end ("ease out"), like a piece put down.
+    slide = new QVariantAnimation(this);
+    slide->setStartValue(0.0);
+    slide->setEndValue(1.0);
+    slide->setDuration(130);
+    slide->setEasingCurve(QEasingCurve::OutCubic);
+    connect(slide, &QVariantAnimation::valueChanged, this, [this](const QVariant& value) {
+        const QRectF before = moving_rect();
+        slideAt = value.toDouble();
+        update(before.united(moving_rect()).toAlignedRect());
+    });
+    connect(slide, &QVariantAnimation::finished, this, [this] {
+        slideFrom = slideTo = NO_SQUARE;
+        redraw();
+    });
+}
 
 void BoardWidget::set_position(const Board& position) {
+    // One move forward or back? Then that move's piece slides.
+    slide->stop();
+    slideFrom = slideTo = NO_SQUARE;
+    if (position.moves_made() == board.moves_made() + 1 && position.last_move() != dropped) {
+        Board after = board;
+        const Move m = position.last_move();
+        for (Move legal : legalMoves)
+            if (legal == m) {
+                after.make_move(m);
+                if (after.fen() == position.fen()) slideFrom = m.from(), slideTo = m.to();
+                break;
+            }
+    } else if (position.moves_made() + 1 == board.moves_made()) {
+        Board before = board;
+        const Move m = board.last_move();
+        before.undo_move();
+        if (before.fen() == position.fen()) slideFrom = m.to(), slideTo = m.from();
+    }
+    dropped = Move();
+
     board = position;
     legalMoves = {};
     generate_legal_moves(board, legalMoves);
     arrows.clear();
     deselect();  // a half-made move belongs to the old position
+    if (slideTo != NO_SQUARE && isVisible()) {
+        slideAt = 0;
+        slide->start();
+    } else {
+        slideFrom = slideTo = NO_SQUARE;
+    }
 }
 
 void BoardWidget::set_arrows(const std::vector<Move>& moves) {
     if (moves == arrows) return;  // nothing to draw again
     arrows = moves;
-    update();
+    redraw();
 }
 
 void BoardWidget::flip() {
     flipped = !flipped;
-    update();  // asks Qt to call paintEvent soon
+    redraw();
 }
 
 void BoardWidget::set_theme(const BoardTheme& newTheme) {
     theme = newTheme;
-    update();
+    redraw();
+}
+
+void BoardWidget::redraw() {
+    stillReady = false;
+    update();  // asks Qt to call paintEvent soon
 }
 
 void BoardWidget::set_badge(Square square, Grade grade) {
     if (square == badgeSquare && grade == badge) return;
     badgeSquare = grade == Grade::NONE ? NO_SQUARE : square;
     badge = grade;
-    update();
+    redraw();
 }
 
 void BoardWidget::set_locked(bool nowLocked) {
@@ -115,8 +167,10 @@ void BoardWidget::select(Square s) {
     const bool canMove = !locked && piece != NO_PIECE && color_of(piece) == board.side_to_move();
     selected = canMove ? s : NO_SQUARE;
     buttonDown = dragging = selectedBefore = false;
+    hovered = NO_SQUARE;
     promotions.clear();
-    update();
+    unsetCursor();
+    redraw();
 }
 
 std::vector<Move> BoardWidget::moves_to(Square to) const {
@@ -133,9 +187,11 @@ bool BoardWidget::try_move_to(Square to) {
 
     if (moves.size() > 1) {  // a promotion: ask which piece before playing it
         buttonDown = dragging = false;
+        hovered = NO_SQUARE;
         promotions = moves;
-        update();
+        redraw();
     } else {
+        if (dragging) dropped = moves[0];  // it's there already: no need to slide
         deselect();
         Q_EMIT move_made(moves[0]);  // send the signal
     }
@@ -149,6 +205,11 @@ Square BoardWidget::promotion_square(int i) const {
 
 void BoardWidget::mousePressEvent(QMouseEvent* event) {
     const Square s = square_at(event->position());
+    if (slideTo != NO_SQUARE) {  // a piece still on its way is there now
+        slide->stop();
+        slideFrom = slideTo = NO_SQUARE;
+        redraw();
+    }
     if (event->button() != Qt::LeftButton) {  // any other button: never mind
         deselect();
         return;
@@ -172,18 +233,37 @@ void BoardWidget::mousePressEvent(QMouseEvent* event) {
     const bool again = s != NO_SQUARE && s == selected;
     select(s);
     if (selected == NO_SQUARE) return;
+    // The piece jumps to the mouse at once, like on the websites: it's in
+    // your hand from the moment you press.
     selectedBefore = again;
     buttonDown = true;
+    hovered = s;
     pressedAt = mouseAt = event->position();
+    setCursor(Qt::ClosedHandCursor);
 }
 
 void BoardWidget::mouseMoveEvent(QMouseEvent* event) {
-    if (!buttonDown) return;
+    if (!buttonDown) {  // just passing over: a hand on the pieces that can move
+        const Square s = square_at(event->position());
+        const Piece piece = s == NO_SQUARE ? NO_PIECE : board.piece_on(s);
+        const bool canMove = !locked && promotions.empty() && piece != NO_PIECE && color_of(piece) == board.side_to_move();
+        if (canMove) setCursor(Qt::OpenHandCursor);
+        else unsetCursor();
+        return;
+    }
+    // Only the piece's old and new place, and the squares it leaves and
+    // enters, are drawn again. The rest of the window stays as it is.
+    const QRectF before = moving_rect();
+    const Square hoveredBefore = hovered;
     mouseAt = event->position();
+    hovered = square_at(mouseAt);
     // A hand is never quite still, so a click moves the mouse a little too.
     // It only counts as a drag from a certain distance, which Qt knows.
     if ((mouseAt - pressedAt).manhattanLength() >= QApplication::startDragDistance()) dragging = true;
-    if (dragging) update();
+    QRectF changed = before.united(moving_rect());
+    for (Square s : { hoveredBefore, hovered })
+        if (s != NO_SQUARE) changed = changed.united(square_rect(s));
+    update(changed.toAlignedRect().adjusted(-1, -1, 1, 1));
 }
 
 void BoardWidget::mouseReleaseEvent(QMouseEvent* event) {
@@ -196,15 +276,85 @@ void BoardWidget::mouseReleaseEvent(QMouseEvent* event) {
     }
     // Not a move (yet): the piece goes back to its square and stays selected.
     buttonDown = dragging = false;
-    update();
+    hovered = NO_SQUARE;
+    setCursor(Qt::OpenHandCursor);
+    redraw();
 }
+
+void BoardWidget::leaveEvent(QEvent*) {
+    if (!buttonDown) unsetCursor();
+}
+
+void BoardWidget::resizeEvent(QResizeEvent*) { stillReady = false; }
 
 // ---------------------------------------------------------------------------
 // Drawing
 // ---------------------------------------------------------------------------
 
+const QPixmap& BoardWidget::piece_image(Piece piece) {
+    // Sharp on screens that Windows scales (by 125%, say): the picture gets
+    // the screen's real pixels, and Qt knows it's meant to look smaller.
+    const double ratio = devicePixelRatioF();
+    const int size = int(std::round(board_rect().width() / 8 * ratio));
+    if (size != pieceImagesSize) {
+        pieceImagesSize = size;
+        for (int p = 0; p < PIECE_NB; ++p) {
+            QPixmap image(size, size);
+            image.fill(Qt::transparent);
+            QPainter painter(&image);
+            painter.setRenderHint(QPainter::Antialiasing);
+            draw_piece(painter, Piece(p), QRectF(0, 0, size, size));
+            painter.end();
+            image.setDevicePixelRatio(ratio);
+            pieceImages[p] = image;
+        }
+    }
+    return pieceImages[piece];
+}
+
+Square BoardWidget::moving_square() const {
+    if (slideTo != NO_SQUARE) return slideTo;
+    return buttonDown ? selected : NO_SQUARE;
+}
+
+QRectF BoardWidget::moving_rect() const {
+    if (slideTo != NO_SQUARE) {
+        const QRectF from = square_rect(slideFrom), to = square_rect(slideTo);
+        return from.translated((to.topLeft() - from.topLeft()) * slideAt);
+    }
+    if (!buttonDown) return {};
+    QRectF square = square_rect(selected);
+    square.moveCenter(mouseAt);
+    return square;
+}
+
 void BoardWidget::paintEvent(QPaintEvent*) {
+    const double ratio = devicePixelRatioF();
+    if (!stillReady || still.size() != size() * ratio) draw_still();
+
     QPainter painter(this);
+    painter.drawPixmap(0, 0, still);
+    if (buttonDown && hovered != NO_SQUARE) {  // a frame around the square the piece would go to
+        const QRectF square = square_rect(hovered);
+        const double thickness = std::max(2.0, square.width() * 0.05);
+        painter.setPen(QPen(HOVER, thickness));
+        painter.setBrush(Qt::NoBrush);
+        painter.drawRect(square.adjusted(thickness / 2, thickness / 2, -thickness / 2, -thickness / 2));
+    }
+    // Last, so that it passes over the other pieces.
+    if (const Square s = moving_square(); s != NO_SQUARE) painter.drawPixmap(moving_rect().topLeft(), piece_image(board.piece_on(s)));
+    if (!promotions.empty()) {
+        painter.setRenderHint(QPainter::Antialiasing);
+        draw_promotion_choice(painter);
+    }
+}
+
+void BoardWidget::draw_still() {
+    const double ratio = devicePixelRatioF();
+    still = QPixmap(size() * ratio);
+    still.setDevicePixelRatio(ratio);
+    still.fill(Qt::transparent);
+    QPainter painter(&still);
 
     // Later drawing covers earlier drawing, so this goes from back to front.
     // Smooth edges (antialiasing) are only for the round things: on the
@@ -213,28 +363,30 @@ void BoardWidget::paintEvent(QPaintEvent*) {
     draw_squares(painter);
     draw_highlights(painter);
     painter.setRenderHint(QPainter::Antialiasing);
+    // Round corners: everything outside a rounded rectangle is cut away
+    // again. "DestinationOut" paints holes instead of color.
+    const QRectF all = board_rect();
+    const double radius = std::max(3.0, all.width() / 8 * 0.05);
+    QPainterPath corners;
+    corners.addRect(all);
+    QPainterPath inside;
+    inside.addRoundedRect(all, radius, radius);
+    painter.setCompositionMode(QPainter::CompositionMode_DestinationOut);
+    painter.fillPath(corners.subtracted(inside), Qt::black);
+    painter.setCompositionMode(QPainter::CompositionMode_SourceOver);
     draw_coordinates(painter);
     draw_targets(painter);
 
+    const Square moving = moving_square();
     for (int s = 0; s < SQUARE_NB; ++s) {
         const Piece piece = board.piece_on(Square(s));
-        if (piece == NO_PIECE) continue;
-        // The piece being dragged leaves a faint copy where it came from.
-        painter.setOpacity(dragging && s == selected ? 0.3 : 1.0);
-        draw_piece(painter, piece, square_rect(Square(s)));
+        if (piece == NO_PIECE || s == moving) continue;
+        painter.drawPixmap(square_rect(Square(s)).topLeft(), piece_image(piece));
     }
-    painter.setOpacity(1.0);
     // The most important arrow last, so it lies on top where they cross.
     for (int i = int(arrows.size()) - 1; i >= 0; --i) draw_arrow(painter, i);
-
-    draw_badge(painter);
-
-    if (dragging) {  // last, so it passes over the other pieces
-        QRectF square = square_rect(selected);
-        square.moveCenter(mouseAt);
-        draw_piece(painter, board.piece_on(selected), square);
-    }
-    if (!promotions.empty()) draw_promotion_choice(painter);
+    if (slideTo == NO_SQUARE) draw_badge(painter);  // after the piece has arrived
+    stillReady = true;
 }
 
 void BoardWidget::draw_squares(QPainter& painter) const {

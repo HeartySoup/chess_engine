@@ -25,7 +25,6 @@
 #include <QSettings>
 #include <QSignalBlocker>
 #include <QSpinBox>
-#include <QSplitter>
 #include <QStatusBar>
 #include <QStringDecoder>
 #include <QStyleHints>
@@ -70,6 +69,8 @@ public:
         for (QWidget* part : { (QWidget*)bar, (QWidget*)board, (QWidget*)upper, (QWidget*)lower }) part->setParent(this);
     }
     QSize sizeHint() const override { return board->sizeHint() + QSize(BAR_WIDTH + GAP, 2 * (PLAYER + GAP)); }
+    // How wide it wants to be at this height: just enough for the bar and the board.
+    static int width_for(int height) { return BAR_WIDTH + GAP + (height - 2 * (PLAYER + GAP)) / 8 * 8; }
     QSize minimumSizeHint() const override { return board->minimumSizeHint() + QSize(BAR_WIDTH + GAP, 2 * (PLAYER + GAP)); }
 
 protected:
@@ -89,6 +90,39 @@ private:
     EvalBar* bar;
     BoardWidget* board;
     PlayerBar *upper, *lower;
+};
+
+// The whole window under the menus: the board area and the panel side by
+// side, like on the websites. The board is as big as the height allows, the
+// panel gets the width that is left (within limits), and if there is still
+// some left, the two stay together in the middle instead of drifting apart.
+class Page : public QWidget {
+public:
+    Page(QWidget* boardArea, QWidget* sidePanel) : area(boardArea), panel(sidePanel) {
+        area->setParent(this);
+        panel->setParent(this);
+    }
+    QSize minimumSizeHint() const override {
+        const QSize a = area->minimumSizeHint(), p = panel->minimumSizeHint();
+        return { MARGINS.left() + a.width() + GAP + PANEL_MIN + MARGINS.right(),
+                 MARGINS.top() + std::max(a.height(), p.height()) + MARGINS.bottom() };
+    }
+
+protected:
+    void resizeEvent(QResizeEvent*) override {
+        const QRect inside = rect().marginsRemoved(MARGINS);
+        const int wanted = BoardArea::width_for(inside.height());
+        const int panelWidth = std::clamp(inside.width() - wanted - GAP, PANEL_MIN, PANEL_MAX);
+        const int areaWidth = std::min(wanted, inside.width() - GAP - panelWidth);
+        const int left = inside.left() + (inside.width() - areaWidth - GAP - panelWidth) / 2;
+        area->setGeometry(left, inside.top(), areaWidth, inside.height());
+        panel->setGeometry(left + areaWidth + GAP, inside.top(), panelWidth, inside.height());
+    }
+
+private:
+    static constexpr QMargins MARGINS{ 12, 8, 14, 12 };
+    static constexpr int GAP = 16, PANEL_MIN = 400, PANEL_MAX = 540;
+    QWidget *area, *panel;
 };
 
 // One line of text that ends in "..." when it doesn't fit. A normal label
@@ -196,6 +230,43 @@ QString verdict(const Review& review, int i) {
         .arg(move, what, QString::fromStdString(before.text), score, QString::fromStdString(before.bestText));
 }
 
+// The review card's two lines, like the websites': a headline with the
+// grade, "10. Nxb5 is brilliant", and under it the details, "+1.85", or for a
+// bad move "From -0.20 to +5.10. Better was 12... Nf6."
+QString headline(const Review& review, int i) {
+    const ReviewedPosition& position = review.at(i);
+    const QString move = i == 0 ? "The start" : QString::fromStdString(position.move);
+    const Grade grade = review.grade(i);
+    const char* what = nullptr;
+    switch (grade) {
+    case Grade::BRILLIANT: what = "brilliant"; break;
+    case Grade::GREAT: what = "a great move"; break;
+    case Grade::BEST: what = "the best move"; break;
+    case Grade::EXCELLENT: what = "excellent"; break;
+    case Grade::GOOD: what = "good"; break;
+    case Grade::BOOK: what = "a book move"; break;
+    case Grade::INACCURACY: what = "an inaccuracy"; break;
+    case Grade::MISTAKE: what = "a mistake"; break;
+    case Grade::BLUNDER: what = "a blunder"; break;
+    case Grade::NONE: return move;
+    }
+    return move + " is " + what;
+}
+
+QString details(const Review& review, int i) {
+    const ReviewedPosition& position = review.at(i);
+    if (!position.score) return QString();
+    const QString score = QString::fromStdString(position.score->text);
+    if (i == 0 || !review.at(i - 1).score) return score;
+    const PositionScore& before = *review.at(i - 1).score;
+    const QString best = QString::fromStdString(before.bestText);
+    if (review.judgment(i) != Judgment::FINE)
+        return QString("From %1 to %2. Better was %3.").arg(QString::fromStdString(before.text), score, best);
+    const Grade grade = review.grade(i);
+    const bool wasBest = grade == Grade::BRILLIANT || grade == Grade::GREAT || grade == Grade::BEST || grade == Grade::BOOK;
+    return wasBest || best.isEmpty() ? score : score + u" · Best was " + best;
+}
+
 // A score from White's view: "+0.35", or "#3" / "#-3" for a checkmate in 3
 // moves by White / Black. (The engine's own `analyze` command writes it the
 // same way.)
@@ -217,6 +288,9 @@ MainWindow::MainWindow(const QString& engineProgram) {
     engineButton->setCheckable(true);
     engineButton->setChecked(true);
     engineButton->setToolTip("The engine thinks along (E)");
+    arrowsButton = new QPushButton("Arrows");
+    arrowsButton->setCheckable(true);
+    arrowsButton->setToolTip("Arrows for the engine's best moves (A)");
     lineCountBox = new QSpinBox;
     lineCountBox->setRange(1, MAX_LINES);
     lineCountBox->setValue(QSettings().value("lines", 3).toInt());
@@ -226,6 +300,7 @@ MainWindow::MainWindow(const QString& engineProgram) {
     flipButton->setObjectName("icon");
     flipButton->setToolTip("Flip board");
     fenBox = new QLineEdit;
+    fenBox->setObjectName("fen");
     auto* showButton = new QPushButton("Show");
     auto* startButton = new QPushButton("Starting position");
     titleLabel = named_label("title");
@@ -245,18 +320,18 @@ MainWindow::MainWindow(const QString& engineProgram) {
     playButton = new QPushButton;
     reviewer = new Reviewer(engineProgram, this);
     reviewGraph = new ReviewGraph;
-    reviewGraph->setFixedHeight(110);
+    reviewGraph->setFixedHeight(84);
     reviewHint = named_label("hint", "Review the game to see the best moves, the mistakes, and how accurately each side played.");
     reviewHint->setWordWrap(true);
     reviewHint->setAlignment(Qt::AlignCenter);
     gradeIcon = new QLabel;
-    gradeIcon->setFixedSize(34, 34);
+    gradeIcon->setFixedSize(30, 30);
     gradeLabel = new QLabel;
     verdictLabel = new QLabel;
     verdictLabel->setWordWrap(true);
     verdictLabel->setAlignment(Qt::AlignLeft | Qt::AlignTop);
-    // Always room for two lines, so that nothing jumps while you step through.
-    verdictLabel->setMinimumHeight(2 * verdictLabel->fontMetrics().lineSpacing());
+    verdictLabel->setObjectName("verdict");
+
     reviewButton = new QPushButton;
     reviewButton->setObjectName("primary");
 
@@ -265,9 +340,10 @@ MainWindow::MainWindow(const QString& engineProgram) {
     // Layouts place widgets for you and move them when the window changes
     // size: rows (QHBoxLayout) inside columns (QVBoxLayout) inside rows...
 
-    // ---- The Analysis tab ----
+    // ---- The engine: a row of settings, and a row for each line ----
     auto* engineRow = new QHBoxLayout;
     engineRow->addWidget(engineButton);
+    engineRow->addWidget(arrowsButton);
     engineRow->addSpacing(6);
     engineRow->addWidget(named_label("muted", "Lines"));
     engineRow->addWidget(lineCountBox);
@@ -277,13 +353,19 @@ MainWindow::MainWindow(const QString& engineProgram) {
     // A grid, so that the moves start at the same place in every row.
     auto* lines = new QGridLayout;
     lines->setColumnStretch(1, 1);  // the moves take the spare width
-    lines->setHorizontalSpacing(8);
-    lines->setVerticalSpacing(5);
+    lines->setHorizontalSpacing(10);
+    lines->setVerticalSpacing(7);
+    // The style sheet makes these bigger than other text (#line, and the
+    // chips). The scores' room is measured in that bigger font.
+    QFont scoreFont = font();
+    scoreFont.setPointSizeF(10.5);
+    scoreFont.setBold(true);
     for (int i = 0; i < MAX_LINES; ++i) {
         scoreLabels[i] = new QLabel;
         scoreLabels[i]->setAlignment(Qt::AlignCenter);
-        scoreLabels[i]->setMinimumWidth(scoreLabels[i]->fontMetrics().horizontalAdvance("+00.00") + 12);
+        scoreLabels[i]->setMinimumWidth(QFontMetrics(scoreFont).horizontalAdvance("+00.00") + 16);
         moveLabels[i] = new CutLabel;
+        moveLabels[i]->setObjectName("line");
         lines->addWidget(scoreLabels[i], i, 0);
         lines->addWidget(moveLabels[i], i, 1);
     }
@@ -293,33 +375,49 @@ MainWindow::MainWindow(const QString& engineProgram) {
     fenRow->addWidget(fenBox, 1);  // 1: this one takes the spare width
     fenRow->addWidget(showButton);
 
-    auto* analysis = new QWidget;
-    auto* analysisColumn = new QVBoxLayout(analysis);
-    analysisColumn->setContentsMargins(0, 10, 0, 0);
-    analysisColumn->addLayout(engineRow);
-    analysisColumn->addLayout(lines);
-    analysisColumn->addSpacing(4);
-    analysisColumn->addWidget(openingLabel);
-    analysisColumn->addWidget(movesWidget, 1);  // the moves take the spare height
-    analysisColumn->addLayout(fenRow);
+    // The engine's part, at the top of the panel: always in sight, whichever
+    // tab is open.
+    auto* engineBox = new QFrame;
+    engineBox->setObjectName("engineBox");
+    auto* engineColumn = new QVBoxLayout(engineBox);
+    engineColumn->setContentsMargins(12, 10, 12, 12);
+    engineColumn->setSpacing(10);
+    engineColumn->addLayout(engineRow);
+    engineColumn->addLayout(lines);
 
-    // ---- The Review tab ----
-    // A card with what the review says about the move on the board.
+    // ---- The Moves tab ----
+    auto* movesPage = new QWidget;
+    auto* movesColumn = new QVBoxLayout(movesPage);
+    movesColumn->setContentsMargins(0, 8, 0, 0);
+    movesColumn->addWidget(openingLabel);
+    movesColumn->addWidget(movesWidget, 1);  // the moves take the spare height
+    movesColumn->addLayout(fenRow);
+
+    // ---- The review, under the engine: the graph, and a card with what the
+    // review says about the move on the board ----
     auto* card = new QFrame;
     card->setObjectName("card");
     auto* cardRow = new QHBoxLayout(card);
-    cardRow->setContentsMargins(10, 10, 10, 10);
+    cardRow->setContentsMargins(10, 8, 10, 8);
     cardRow->addWidget(gradeIcon, 0, Qt::AlignTop);
     auto* cardText = new QVBoxLayout;
-    cardText->setSpacing(2);
+    cardText->setSpacing(1);
     cardText->addWidget(gradeLabel);
     cardText->addWidget(verdictLabel);
     cardRow->addLayout(cardText, 1);
+    reviewTop = new QWidget;
+    auto* reviewTopColumn = new QVBoxLayout(reviewTop);
+    reviewTopColumn->setContentsMargins(0, 0, 0, 0);
+    reviewTopColumn->setSpacing(8);
+    reviewTopColumn->addWidget(reviewGraph);
+    reviewTopColumn->addWidget(card);
+
+    // ---- The Review tab: how well each side played ----
 
     // White's numbers on the left, Black's on the right, like on chessigma.
     auto* table = new QGridLayout;
     table->setHorizontalSpacing(10);
-    table->setVerticalSpacing(6);
+    table->setVerticalSpacing(3);
     table->setColumnStretch(0, 1);
     table->setColumnStretch(3, 1);
     for (int side = 0; side < 2; ++side) {
@@ -351,8 +449,6 @@ MainWindow::MainWindow(const QString& engineProgram) {
     auto* bodyColumn = new QVBoxLayout(reviewBody);
     bodyColumn->setContentsMargins(0, 0, 0, 0);
     bodyColumn->setSpacing(12);
-    bodyColumn->addWidget(card);
-    bodyColumn->addWidget(reviewGraph);
     bodyColumn->addLayout(table);
 
     auto* reviewPage = new QWidget;
@@ -371,7 +467,7 @@ MainWindow::MainWindow(const QString& engineProgram) {
 
     // ---- The panel: a title, the tabs, and buttons under them ----
     tabs = new QTabWidget;
-    tabs->addTab(analysis, "Analysis");
+    tabs->addTab(movesPage, "Moves");
     tabs->addTab(reviewScroll, "Review");
     auto* gamesPage = new QWidget;
     auto* gamesColumn = new QVBoxLayout(gamesPage);
@@ -404,30 +500,20 @@ MainWindow::MainWindow(const QString& engineProgram) {
 
     auto* panel = new QFrame;
     panel->setObjectName("panel");
-    panel->setMinimumWidth(360);
     auto* panelColumn = new QVBoxLayout(panel);
     panelColumn->setContentsMargins(14, 12, 14, 14);
     panelColumn->setSpacing(10);
     panelColumn->addWidget(titleLabel);
+    panelColumn->addWidget(engineBox);
+    panelColumn->addWidget(reviewTop);
     panelColumn->addWidget(tabs, 1);
     panelColumn->addLayout(buttons);
     panelColumn->addWidget(reviewButton);
     panelColumn->addLayout(actions);
 
-    // Side by side, with an edge between them that can be dragged. A
-    // QMainWindow has one widget in its middle, which holds the rest.
-    auto* sides = new QSplitter;
-    sides->setObjectName("page");
-    sides->addWidget(new BoardArea(evalBar, boardWidget, topBar, bottomBar));
-    sides->addWidget(panel);
-    sides->setStretchFactor(0, 1);  // a wider window gives its width to the board
-    sides->setChildrenCollapsible(false);
-    sides->setHandleWidth(14);
-    auto* page = new QWidget;
+    // Side by side. A QMainWindow has one widget in its middle, which holds the rest.
+    auto* page = new Page(new BoardArea(evalBar, boardWidget, topBar, bottomBar), panel);
     page->setObjectName("page");
-    auto* pageLayout = new QHBoxLayout(page);
-    pageLayout->setContentsMargins(12, 8, 14, 12);
-    pageLayout->addWidget(sides);
     setCentralWidget(page);
 
     // Signals and slots, Qt's way to react to things: "when this object sends
@@ -452,6 +538,7 @@ MainWindow::MainWindow(const QString& engineProgram) {
     connect(flipButton, &QPushButton::clicked, this, &MainWindow::flip_board);
 
     connect(engineButton, &QPushButton::toggled, this, &MainWindow::update_engine);
+    connect(arrowsButton, &QPushButton::toggled, this, &MainWindow::show_arrows);
     connect(lineCountBox, &QSpinBox::valueChanged, this, &MainWindow::change_line_count);
     connect(lineCountBox, &QSpinBox::valueChanged, this, &MainWindow::update_engine);  // after the one above
     connect(engine, &Engine::analysis_ready, this, &MainWindow::show_analysis);
@@ -486,6 +573,7 @@ MainWindow::MainWindow(const QString& engineProgram) {
     boardWidget->setFocus();
 
     change_line_count();
+    show_arrows(QSettings().value("arrows", true).toBool());
     resize(1280, 820);  // the first time; after that, where the window was last time
     restoreGeometry(QSettings().value("window").toByteArray());
     use_window_colors(windowColors);  // now that all widgets are there
@@ -538,6 +626,12 @@ void MainWindow::make_actions() {
             what();
         }
     };
+    // The arrows: on or off, in the menu and with the button by the engine.
+    arrowsAction = view->addAction("Show &arrows");
+    arrowsAction->setCheckable(true);
+    arrowsAction->setShortcut(QKeySequence("A"));
+    connect(arrowsAction, &QAction::toggled, this, &MainWindow::show_arrows);
+    view->addSeparator();
     QMenu* colors = view->addMenu("&Board colors");
     auto* colorGroup = new QActionGroup(this);
     // (Saved as "boardTheme": the old "boardColors" had Wood in it for everyone.)
@@ -666,8 +760,7 @@ void MainWindow::back() {
 }
 
 void MainWindow::forward() {
-    // Not simply the first child: after going back out of a variation,
-    // forward goes into it again.
+    // Along `line`: inside a variation, forward stays in it.
     const auto here = std::find(line.begin(), line.end(), current);
     if (here + 1 != line.end()) go_to(*(here + 1));
 }
@@ -702,7 +795,13 @@ void MainWindow::game_changed() {
 
 void MainWindow::go_to(int node) {
     current = node;
-    if (std::find(line.begin(), line.end(), node) == line.end()) line = game.line_through(node);
+    // The line to step along: the one we are in, as long as it goes through
+    // this move. But where it turns off into a variation, it's forgotten: back
+    // where the variation began, forward goes on with the game, the main
+    // continuation, like on the websites.
+    const auto here = std::find(line.begin(), line.end(), node);
+    const std::vector<int>& next = game.node(node).children;
+    if (here == line.end() || (here + 1 != line.end() && !next.empty() && *(here + 1) != next[0])) line = game.line_through(node);
     board = game.board_at(node);
 
     boardWidget->set_position(board);
@@ -1118,7 +1217,7 @@ void MainWindow::show_review() {
 
     const bool there = review.size() > 0;
     reviewBody->setVisible(there);
-    reviewGraph->setVisible(there);
+    reviewTop->setVisible(there);
     reviewHint->setVisible(!there);
     reviewButton->setText(reviewer->running() ? QString("Stop the review (%1%2 of %3)")
                                 .arg(reviewer->looking_closer() ? "closer look: " : "").arg(reviewer->done()).arg(reviewer->of()) : "Review game");
@@ -1129,12 +1228,15 @@ void MainWindow::show_review() {
 void MainWindow::show_verdict() {
     const int i = review.index_of(current);
     reviewGraph->set_current(i);
-    verdictLabel->setText(i < 0 ? QString() : verdict(review, i));
     const Grade grade = i < 0 ? Grade::NONE : review.grade(i);
-    gradeIcon->setPixmap(grade == Grade::NONE ? QPixmap() : grade_pixmap(grade, 34, this));
-    gradeLabel->setText(grade_name(grade));
-    gradeLabel->setStyleSheet(QString("color: %1; font-weight: 700; font-size: 11pt;").arg(grade_color(grade).name()));
-    gradeLabel->setVisible(grade != Grade::NONE);
+    gradeIcon->setPixmap(grade == Grade::NONE ? QPixmap() : grade_pixmap(grade, 30, this));
+    gradeIcon->setVisible(grade != Grade::NONE);
+    gradeLabel->setText(i < 0 ? QString() : headline(review, i));
+    // In the grade's color; without a grade, in the normal text color.
+    const QString color = grade == Grade::NONE ? QString() : QString("color: %1; ").arg(grade_color(grade).name());
+    gradeLabel->setStyleSheet(color + "font-weight: 700; font-size: 11pt;");
+    verdictLabel->setText(i < 0 ? QString() : details(review, i));
+    verdictLabel->setVisible(!verdictLabel->text().isEmpty());
     // And on the board, in the corner of the square the piece went to.
     boardWidget->set_badge(grade == Grade::NONE ? NO_SQUARE : review.at(i).played.to(), grade);
 }
@@ -1152,6 +1254,7 @@ void MainWindow::update_engine() {
         return;
     }
     engine->stop();
+    engineArrows.clear();
     boardWidget->set_arrows({});
     clear_lines();
     depthLabel->clear();
@@ -1178,7 +1281,19 @@ void MainWindow::show_analysis(const Analysis& a) {
         if (std::abs(expected_points(next) - expected_points(best)) <= 0.05) arrows.push_back(next.moves[0]);
     }
     clear_lines(count);  // the position may have fewer moves than there are rows
-    boardWidget->set_arrows(arrows);
+    engineArrows = arrows;
+    boardWidget->set_arrows(arrowsShown ? arrows : std::vector<Move>());
+}
+
+void MainWindow::show_arrows(bool shown) {
+    arrowsShown = shown;
+    QSettings().setValue("arrows", shown);
+    // The button and the menu say the same. (setChecked would call this
+    // again; the blockers keep them quiet meanwhile.)
+    const QSignalBlocker quietButton(arrowsButton), quietAction(arrowsAction);
+    arrowsButton->setChecked(shown);
+    arrowsAction->setChecked(shown);
+    boardWidget->set_arrows(shown ? engineArrows : std::vector<Move>());
 }
 
 void MainWindow::change_line_count() {

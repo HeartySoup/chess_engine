@@ -35,11 +35,13 @@ struct Analysis;
 // ---------------------------------------------------------------------------
 // The program's window, laid out like the chess websites: on the left the
 // board, with the evaluation bar next to it and a bar for each player above
-// and below it. On the right a panel with three tabs:
-//   Analysis: what the engine thinks, the opening, the moves of the game, and
-//             a box with the position as FEN, which you can edit
-//   Review:   the review of the game, with a graph, accuracy and mistakes
-//   Games:    the games of the file, if it has several
+// and below it. On the right a panel: at the top what the engine thinks, and
+// once the game is reviewed, the review's graph and what it says about the
+// move on the board. Those are always in sight. Under them three tabs:
+//   Moves:  the opening, the moves of the game, and a box with the position
+//           as FEN, which you can edit
+//   Review: how accurately each side played, and how many of each kind of move
+//   Games:  the games of the file or account
 // and under the tabs, buttons to step through the moves and to start things.
 //
 // The window owns the game (`game`) and knows which move you are looking at
@@ -155,6 +157,8 @@ private:
     void update_engine();
     // The engine found out more: show what it thinks now.
     void show_analysis(const Analysis& analysis);
+    // Arrows on the board for the engine's best moves, or none.
+    void show_arrows(bool shown);
     // Shows as many rows as there are lines to look for, and tells the engine.
     void change_line_count();
     // Empties the rows from this one on.
@@ -197,6 +201,9 @@ private:
     QTabWidget* tabs;
     QPushButton* flipButton;
     QPushButton* engineButton;  // stays down while the engine is on
+    QPushButton* arrowsButton;  // ... while the arrows are on
+    bool arrowsShown = true;
+    std::vector<Move> engineArrows;  // what the engine would draw, shown or not
     QSpinBox* lineCountBox;     // how many lines to look for
     QLabel* depthLabel;         // how deep and how fast it searches
     // One row for each line: its score, and the moves the engine expects.
@@ -211,9 +218,10 @@ private:
     QPushButton* accountButton;
     OnlineGames* online;
     MovesWidget* movesWidget;
-    // The Review tab. Until there is a review, only the hint shows.
+    // The review. Until there is one, only the hint in its tab shows.
     QLabel* reviewHint;
-    QWidget* reviewBody;
+    QWidget* reviewBody;        // in the tab: accuracy and the counts
+    QWidget* reviewTop;         // under the engine: the graph and the card
     ReviewGraph* reviewGraph;
     QLabel* gradeIcon;          // the review's icon for the move on the board,
     QLabel* gradeLabel;         // ... its name,
@@ -228,6 +236,7 @@ private:
 
     // Things you can do. An action has a name, its keys, and whether it's
     // possible now; menus and buttons both show the same ones.
+    QAction* arrowsAction;
     QAction *backAction, *forwardAction, *startAction, *endAction, *mainLineAction, *deleteAction;
     QMenu* movesMenu;
 };
