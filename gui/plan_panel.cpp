@@ -160,6 +160,17 @@ void PlanPanel::show_plan(const GamePlan& plan) {
     if (plan.ideas.empty() && plan.tactic.empty())
         add_text("No idea stands out: the good moves lead to different kinds of games. The best line is below.", "muted");
 
+    // What is weak on the board. The pawns are facts, so also those that
+    // nobody goes for are listed, but not too many.
+    int quiet = 0;
+    bool first = true;
+    for (const Weakness& w : plan.weaknesses) {
+        if (w.weight < WEAKNESS_LIKELY && ++quiet > 2) continue;
+        if (first) add_heading("Weak points");
+        first = false;
+        add_part(QString::fromStdString(w.text), square_bb(w.square), {});
+    }
+
     add_heading("How it could go");
     std::vector<Move> line = plan.line;
     Board from = plan.start;

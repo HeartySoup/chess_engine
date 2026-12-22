@@ -6,6 +6,7 @@
 //                                   about the suite's theme, there and in the other themes
 //   plan_check [FILE] --told        what the plan would tell: how often it's right
 //   plan_check [FILE] --features    one line per idea found, to fit choose_ideas' numbers with
+//   plan_check [FILE] --weak        one line per hole and weak pawn on the board, to fit weaknesses' numbers with
 //
 // For each kind of idea and each place it was found in:
 //   claimed   how often the line shows it
@@ -14,6 +15,7 @@
 //   by luck   how often the reference has an idea of this kind anyway
 
 #include <algorithm>
+#include <bit>
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
@@ -24,6 +26,7 @@
 #include "bitboard.h"
 #include "notation.h"
 #include "plan.h"
+#include "squares.h"
 
 namespace {
 
@@ -95,7 +98,8 @@ struct Theme { const char* name; std::vector<IdeaKind> ideas; };
 const std::vector<Theme> THEMES = {
     {"Undermine", {IdeaKind::PAWN_BREAK}},
     {"Open_Files_and_Diagonals", {IdeaKind::OPEN_FILE, IdeaKind::DIAGONAL}},
-    {"Knight_Outposts", {IdeaKind::OUTPOST, IdeaKind::KNIGHT_CENTER}},
+    {"Knight_Outposts", {IdeaKind::OUTPOST, IdeaKind::WEAK_SQUARE, IdeaKind::KNIGHT_CENTER}},
+    {"Square_Vacancy", {IdeaKind::OUTPOST, IdeaKind::WEAK_SQUARE, IdeaKind::INVADE, IdeaKind::SEVENTH_RANK}},
     {"Bishop_vs_Knight", {IdeaKind::BISHOP_PAIR}},
     {"Offer_of_Simplification", {IdeaKind::TRADE_QUEENS, IdeaKind::TRADE_PIECES}},
     {"Simplification", {IdeaKind::TRADE_QUEENS, IdeaKind::TRADE_PIECES}},
@@ -150,6 +154,59 @@ void check_suite(const std::vector<Case>& cases) {
     }
 }
 
+std::vector<Board> replay(const Board& b, const std::vector<Move>& line) {
+    std::vector<Board> at = {b};
+    for (Move m : to_quiet_end(b, line)) { at.push_back(at.back()); at.back().make_move(m); }
+    return at;
+}
+
+// Each hole and weak pawn on the board, in which lines the other side goes
+// for it, and whether it does so in the reference play.
+void list_weaknesses(const std::vector<Case>& cases) {
+    std::printf("position\tpawn\tused\texpected\tplayed\tthere\tminor\tguards\toutpost\tturn\n");
+    for (std::size_t n = 0; n < cases.size(); ++n) {
+        const Case& c = cases[n];
+        const Board& b = c.start;
+        const std::vector<Board> reference = replay(b, c.reference), first = replay(b, c.expected[0].moves);
+        std::vector<std::vector<Board>> plays = {replay(b, c.played[0].moves)};
+        for (const auto& moves : c.again) plays.push_back(replay(b, moves));
+        for (Color us : {WHITE, BLACK})
+            for (const bool pawn : {false, true})
+                for (Bitboard all = pawn ? weak_pawns(b, us) : holes(b, us); all;) {
+                    const Square s = pop_lsb(all);
+                    const Color them = opposite(us);
+                    int played = 0;
+                    for (const auto& play : plays) played += goes_for(play, us, s, pawn);
+                    const Bitboard hit = b.attackers_to(s), pieces = b.pieces(them) & ~b.pieces(them, PAWN) & ~b.pieces(them, KING);
+                    std::printf("%zu\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\n", n, pawn, goes_for(reference, us, s, pawn), goes_for(first, us, s, pawn), played,
+                                !pawn && (pieces & square_bb(s)), bool(hit & (b.pieces(them, KNIGHT) | b.pieces(them, BISHOP))),
+                                std::popcount(hit & b.pieces(us) & ~b.pieces(us, KING)), bool(pawn_attacks_of(b, them) & square_bb(s)), b.side_to_move() == them);
+                }
+    }
+}
+
+// How often the weaknesses that the plan calls likely are gone for.
+void check_weaknesses(const std::vector<Case>& cases) {
+    int number[2] = {}, right[2] = {}, with = 0;
+    for (const Case& c : cases) {
+        const std::vector<Board> reference = replay(c.start, c.reference);
+        PlanLines lines;
+        lines.expected = c.expected;
+        lines.played = {c.played[0].moves};
+        lines.played.insert(lines.played.end(), c.again.begin(), c.again.end());
+        bool any = false;
+        for (const Weakness& w : find_weaknesses(c.start, lines, c.start.side_to_move())) {
+            if (w.weight < WEAKNESS_LIKELY) continue;
+            any = true;
+            ++number[w.pawn];
+            right[w.pawn] += goes_for(reference, w.owner, w.square, w.pawn);
+        }
+        with += any;
+    }
+    std::printf("\nlikely weaknesses (in %.0f%% of the positions)\n", 100.0 * with / cases.size());
+    for (const bool pawn : {false, true}) std::printf("%-22s %8d %4.0f%%\n", pawn ? "weak pawns" : "weak squares", number[pawn], number[pawn] ? 100.0 * right[pawn] / number[pawn] : 0.0);
+}
+
 // How often what the plan tells is what the reference did.
 void check_told(const std::vector<Case>& cases) {
     int number[IDEA_NB + 1][2] = {}, right[IDEA_NB + 1][2] = {}, with = 0;
@@ -177,7 +234,7 @@ int main(int argc, char** argv) {
     init_attack_tables();
     std::string file = "data/plan_dev.txt", showKind, showWhat, half, missed;
     int showCount = 5;
-    bool features = false, suite = false, told = false;
+    bool features = false, suite = false, told = false, weak = false;
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i];
         if (a == "--show" && i + 2 < argc) {
@@ -189,6 +246,7 @@ int main(int argc, char** argv) {
         else if (a == "--missed" && i + 1 < argc) missed = argv[++i];
         else if (a == "--told") told = true;
         else if (a == "--features") features = true;
+        else if (a == "--weak") weak = true;
         else file = a;
     }
     std::vector<Case> cases = read(file);
@@ -197,7 +255,8 @@ int main(int argc, char** argv) {
     if (!half.empty()) std::erase_if(cases, [&](const Case& c) { return ((c.id.back() - '0') % 2 == 1) != (half == "odd"); });
     if (!missed.empty()) { show_missed(cases, missed); return 0; }
     if (suite) { check_suite(cases); return 0; }
-    if (told) { check_told(cases); return 0; }
+    if (weak) { list_weaknesses(cases); return 0; }
+    if (told) { check_told(cases); check_weaknesses(cases); return 0; }
     if (features) {
         // Which position, which idea, was it true, and what choose_ideas can
         // know: in which lines it is and how early, how close the other moves are.

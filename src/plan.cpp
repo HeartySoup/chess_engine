@@ -11,77 +11,17 @@
 #include "movegen.h"
 #include "notation.h"
 #include "search.h"
+#include "squares.h"
 
 namespace {
 
+// The 32 squares of the same color as s.
+constexpr Bitboard square_color(Square s) {
+    constexpr Bitboard DARK = 0xAA55AA55AA55AA55ULL;  // a1 is dark
+    return DARK >> s & 1 ? DARK : ~DARK;
+}
+
 constexpr int VALUE[] = {100, 300, 300, 500, 900, 0};  // by PieceType, as in explain.cpp
-
-constexpr Bitboard file_bb(int f) { return f < 0 || f > 7 ? 0 : FILE_A_BB << f; }
-// 0 = c's back rank, 7 = where c promotes.
-constexpr int relative_rank(Color c, Square s) { return c == WHITE ? rank_of(s) : 7 - rank_of(s); }
-
-// All squares on the ranks ahead of s, as c moves.
-Bitboard ahead_of(Color c, Square s) {
-    const int r = rank_of(s);
-    if (c == WHITE) return r == 7 ? 0 : ~Bitboard{0} << (8 * (r + 1));
-    return r == 0 ? 0 : ~Bitboard{0} >> (8 * (8 - r));
-}
-Bitboard neighbour_files(Square s) { return file_bb(file_of(s) - 1) | file_bb(file_of(s) + 1); }
-
-Bitboard pawn_attacks_of(const Board& b, Color c) {
-    const Bitboard p = b.pieces(c, PAWN);
-    return c == WHITE ? shift(p, NORTH_EAST) | shift(p, NORTH_WEST) : shift(p, SOUTH_EAST) | shift(p, SOUTH_WEST);
-}
-
-// Passed: no enemy pawn in front of it, on its file or the ones next to it.
-// Of two on one file, only the front one counts.
-bool is_passed(const Board& b, Color c, Square s) {
-    const Bitboard ahead = ahead_of(c, s);
-    return !(b.pieces(opposite(c), PAWN) & ahead & (file_bb(file_of(s)) | neighbour_files(s)))
-        && !(b.pieces(c, PAWN) & ahead & file_bb(file_of(s)));
-}
-Bitboard passed_pawns(const Board& b, Color c) {
-    Bitboard found = 0;
-    for (Bitboard p = b.pieces(c, PAWN); p;) {
-        const Square s = pop_lsb(p);
-        if (is_passed(b, c, s)) found |= square_bb(s);
-    }
-    return found;
-}
-
-bool is_isolated(const Board& b, Color c, Square s) { return !(b.pieces(c, PAWN) & neighbour_files(s)); }
-// Backward: its neighbours have all gone ahead of it, so none can protect it,
-// and an enemy pawn guards the square in front of it, so it can't follow.
-bool is_backward(const Board& b, Color c, Square s) {
-    const Bitboard ahead = ahead_of(c, s);
-    if (b.pieces(c, PAWN) & neighbour_files(s) & ~ahead) return false;
-    const Square next = Square(c == WHITE ? s + 8 : s - 8);
-    return (pawn_attacks_of(b, opposite(c)) & square_bb(next)) != 0;
-}
-// A pawn that no other pawn can protect, with nothing of the enemy's pawns in
-// front of it: pieces can attack it down the file.
-bool is_weak(const Board& b, Color c, Square s) {
-    if (is_passed(b, c, s)) return false;  // a strength at least as often
-    if (b.pieces(opposite(c), PAWN) & ahead_of(c, s) & file_bb(file_of(s))) return false;
-    return is_isolated(b, c, s) || is_backward(b, c, s);
-}
-Bitboard weak_pawns(const Board& b, Color c) {
-    Bitboard found = 0;
-    for (Bitboard p = b.pieces(c, PAWN); p;) {
-        const Square s = pop_lsb(p);
-        if (is_weak(b, c, s)) found |= square_bb(s);
-    }
-    return found;
-}
-
-// Where a pawn protects a piece and no enemy pawn can ever attack it, on the
-// fourth to sixth rank.
-bool is_outpost(const Board& b, Color c, Square s) {
-    const int r = relative_rank(c, s);
-    if (r < 3 || r > 5) return false;
-    if (!(pawn_attacks_of(b, c) & square_bb(s))) return false;
-    return !(b.pieces(opposite(c), PAWN) & ahead_of(c, s) & neighbour_files(s));
-}
 
 Bitboard attacks_from(const Board& b, Square s) {
     const Piece p = b.piece_on(s);
@@ -139,8 +79,8 @@ struct Journey {
 
 const char* idea_name(IdeaKind k) {
     static const char* const NAMES[IDEA_NB] = {
-        "Castle", "Develop", "Open file", "Diagonal", "Seventh rank", "Outpost", "Knight in the center", "Push the passed pawn", "Make a passed pawn",
-        "Stop the passed pawn", "Weak pawn", "Weaken the pawns", "Attack the king", "Pawn storm", "Trade queens",
+        "Castle", "Develop", "Open file", "Diagonal", "Seventh rank", "Outpost", "Weak square", "Invade", "Knight in the center", "Push the passed pawn", "Make a passed pawn",
+        "Stop the passed pawn", "Weak pawn", "Weaken the pawns", "Make a weak square", "Protect a weak pawn", "Get rid of a weak pawn", "Trade the guard", "Attack the king", "Pawn storm", "Trade queens",
         "Trade pieces", "Pawn break", "Center", "Wing pawns", "Bishop pair", "Active king", "Improve a piece", "Win material",
     };
     return NAMES[int(k)];
@@ -250,20 +190,36 @@ std::vector<Idea> find_ideas(const Board& start, const std::vector<Move>& line) 
         if (from) add(IdeaKind::DEVELOP, from, to, plies, std::string("Get your ") + (std::popcount(from) > 1 ? "pieces" : "last pieces") + " into the game");
     }
 
+    // Weak squares of the opponent's: the holes in its camp, and the square in
+    // front of a weak pawn.
+    auto weak_squares = [&](const Board& b) {
+        const Bitboard pawns = weak_pawns(b, them);
+        return holes(b, them) | (never_guarded(b, them) & (them == WHITE ? shift(pawns, NORTH) : shift(pawns, SOUTH)));
+    };
     std::vector<bool> told(journeys.size());  // this piece's moves already have a reason
     for (std::size_t k = 0; k < journeys.size(); ++k) {
         const Journey& j = journeys[k];
         // Each idea about this piece once, at its first move that does it.
-        bool onFile = false, onRank = false, onOutpost = false, onDiagonal = false, inCenter = false;
+        bool onFile = false, onRank = false, onOutpost = false, onHole = false, inCamp = false, onDiagonal = false, inCenter = false;
         for (std::size_t n = 0; n < j.plies.size(); ++n) {
             const int ply = j.plies[n];
             const Board& before = at[ply];
             const Board& after = at[ply + 1];
             const Square from = line[ply].from(), s = line[ply].to();
+            if (j.type == PAWN) break;
             const bool heavy = j.type == ROOK || j.type == QUEEN;
             const Bitboard file = file_bb(file_of(s)), rank = RANK_1_BB << (8 * rank_of(s));
 
-            if (heavy && !onFile && file_of(from) != file_of(s) && !(after.pieces(us, PAWN) & file) && lasts(j, n, file)) {
+            // Into their camp, on its third rank or its first (the second has
+            // an idea of its own), and staying in there.
+            const Bitboard camp = ahead_of(us, Square(us == WHITE ? 32 : 24));
+            if (heavy && !inCamp && !onRank && relative_rank(us, s) >= 5 && relative_rank(us, s) != 6 && !(square_bb(j.from) & camp)
+                && !(line[ply].is_capture() && type_of(before.piece_on(s)) != PAWN) && lasts(j, n, camp)) {
+                add(IdeaKind::INVADE, square_bb(j.from), square_bb(s), std::vector<int>(j.plies.begin(), j.plies.begin() + n + 1),
+                    std::string("Get the ") + piece_word(j.type) + " into " + (them == WHITE ? "White" : "Black") + "'s camp, to " + square_to_string(s));
+                inCamp = told[k] = true;
+            }
+            if (heavy && !onFile && !(inCamp && j.type == QUEEN) && file_of(from) != file_of(s) && !(after.pieces(us, PAWN) & file) && lasts(j, n, file)) {
                 const Bitboard theirs = after.pieces(them, PAWN) & file;
                 const Bitboard there = (before.pieces(us, ROOK) | before.pieces(us, QUEEN)) & file;
                 // A queen passes over many files; it counts on one that is
@@ -284,6 +240,8 @@ std::vector<Idea> find_ideas(const Board& start, const std::vector<Move>& line) 
                     onRank = told[k] = true;
                 }
             }
+            // Taking a piece is a reason of its own, wherever that happens.
+            const bool takesPiece = line[ply].is_capture() && type_of(before.piece_on(s)) != PAWN && line[ply].flag() != EP_CAPTURE;
             const Bitboard here = square_bb(s);
             const std::vector<int> way(j.plies.begin(), j.plies.begin() + n + 1);  // how it got there
             const Bitboard middle = (file_bb(2) | file_bb(3) | file_bb(4) | file_bb(5))
@@ -292,13 +250,22 @@ std::vector<Idea> find_ideas(const Board& start, const std::vector<Move>& line) 
                 add(IdeaKind::OUTPOST, here, here, way,
                     std::string("Put the ") + piece_word(j.type) + " on " + square_to_string(s) + ", where no pawn can chase it away");
                 onOutpost = told[k] = true;
-            } else if (j.type == KNIGHT && !inCenter && !onOutpost && (here & middle) && !(square_bb(j.from) & middle)
+            } else if (!onOutpost && !onHole && !onFile && !onRank && !inCamp && j.type != KING && !takesPiece && (weak_squares(after) & here)
+                       && !(weak_squares(before) & square_bb(from)) && lasts(j, n, here)) {
+                // In front of a weak pawn it also stops the pawn.
+                const Square front = Square(us == WHITE ? s + 8 : s - 8);
+                const bool blocks = weak_pawns(after, them) & square_bb(front);
+                add(IdeaKind::WEAK_SQUARE, here, blocks ? here | square_bb(front) : here, way,
+                    std::string("Settle the ") + piece_word(j.type) + " on " + square_to_string(s)
+                        + (blocks ? ", in front of the weak pawn on " + square_to_string(front) : ", a weak square that no pawn can ever guard"));
+                onHole = told[k] = true;
+            } else if (j.type == KNIGHT && !inCenter && !onHole && !onOutpost && (here & middle) && !(square_bb(j.from) & middle)
                        && !(pawn_attacks_of(after, them) & here) && lasts(j, n, middle)) {
                 add(IdeaKind::KNIGHT_CENTER, square_bb(j.from), here, way, "Bring the knight to the center, to " + square_to_string(s));
                 inCenter = told[k] = true;
             }
             const bool developed = phase >= 20 && relative_rank(us, j.from) == 0;  // told as such already
-            if (j.type == BISHOP && !onDiagonal && !onOutpost && !developed && lasts(j, n, bishop_attacks(s, 0) | here)) {
+            if (j.type == BISHOP && !onDiagonal && !onOutpost && !onHole && !developed && lasts(j, n, bishop_attacks(s, 0) | here)) {
                 const int was = room(start, j.from), is = room(after, s);
                 if (is >= was + 3) {
                     add(IdeaKind::DIAGONAL, square_bb(j.from), here | (attacks_from(after, s) & ~after.pieces(us)), way,
@@ -373,6 +340,68 @@ std::vector<Idea> find_ideas(const Board& start, const std::vector<Move>& line) 
     if (std::popcount(weak_pawns(end, them)) > std::popcount(weak_pawns(start, them)))
         add(IdeaKind::WEAKEN_PAWNS, newWeak, newWeak, {},
             "Leave " + std::string(them == WHITE ? "White" : "Black") + " with " + (std::popcount(newWeak) > 1 ? "weak pawns" : "a weak pawn") + " on " + squares_listed(newWeak));
+
+    // New holes, in the center, that are the side's to use: a knight or bishop
+    // looks at the square or is there already, and more of its pieces than
+    // the opponent's do. (Pawns move all the time and leave holes behind;
+    // one that nobody can use isn't worth a word.)
+    if (phase >= 8) {
+        const Bitboard center = file_bb(2) | file_bb(3) | file_bb(4) | file_bb(5);
+        const Bitboard minors = end.pieces(us, KNIGHT) | end.pieces(us, BISHOP);
+        Bitboard made = 0;
+        for (Bitboard b = holes(end, them) & ~never_guarded(start, them) & center; b;) {
+            const Square s = pop_lsb(b);
+            const Bitboard near = end.attackers_to(s) & ~end.pieces(them, KING);
+            const bool there = minors & square_bb(s);
+            if (there || ((near & minors) && std::popcount(near & end.pieces(us)) > std::popcount(near & end.pieces(them)))) made |= square_bb(s);
+        }
+        if (made)
+            add(IdeaKind::MAKE_HOLE, made, made, {},
+                "Leave " + std::string(them == WHITE ? "White" : "Black") + " with " + (std::popcount(made) > 1 ? "weak squares" : "a weak square") + " on " + squares_listed(made)
+                    + ", for your pieces to use");
+    }
+
+    // The side's own weak pawns: look after them, or get rid of them.
+    for (Bitboard b = weak_pawns(start, us); b;) {
+        const Square p = pop_lsb(b);
+        const std::string why = is_isolated(start, us, p) ? "no pawn can protect it" : "it's backward";
+        const auto j = std::find_if(journeys.begin(), journeys.end(), [&](const Journey& x) { return x.from == p; });
+        if (!j->plies.empty()) {
+            // It moved, and it's gone (for something) or not weak any more.
+            // Taking back a piece with it is no plan.
+            if (std::any_of(j->plies.begin(), j->plies.end(), [&](int i) {
+                    return line[i].is_capture() && line[i].flag() != EP_CAPTURE && type_of(at[i].piece_on(line[i].to())) != PAWN; })) continue;
+            const bool gone = j->now == NO_SQUARE, fine = !gone && !(weak_pawns(end, us) & square_bb(j->now));
+            if (fine || (gone && material(end, us) >= material(start, us)))
+                add(IdeaKind::FIX_PAWN, square_bb(p), square_bb(p) | square_bb(line[j->plies.back()].to()), j->plies,
+                    "Get rid of your weak pawn on " + square_to_string(p) + " (" + why + ")" + (gone ? ", by trading it" : ""));
+            continue;
+        }
+        if (j->now == NO_SQUARE) continue;
+        // More pieces protect it than before, and it needs that.
+        const Bitboard before = start.attackers_to(p) & start.pieces(us), after = end.attackers_to(p) & end.pieces(us);
+        if (std::popcount(after) <= std::popcount(before) || !(end.attackers_to(p) & end.pieces(them))) continue;
+        std::vector<int> plies;
+        for (const Journey& x : journeys)
+            if (x.now != NO_SQUARE && !x.plies.empty() && (after & square_bb(x.now)) && !(before & square_bb(x.from))) plies.push_back(x.plies.back());
+        if (!plies.empty()) add(IdeaKind::GUARD_PAWN, square_bb(p), square_bb(p), plies, "Protect your weak pawn on " + square_to_string(p) + " (" + why + ")");
+    }
+
+    // The bishop that guards the holes: without it, one color is weak. A
+    // knight or bishop goes for it (not just taking back), and is traded.
+    for (int i = 0; i < int(line.size()) && phase >= 8; ++i) {
+        const Move m = line[i];
+        if (at[i].side_to_move() != us || !m.is_capture() || type_of(at[i].piece_on(m.to())) != BISHOP) continue;
+        const PieceType with = type_of(at[i].piece_on(m.from()));
+        if ((with != KNIGHT && with != BISHOP) || (i > 0 && line[i - 1].is_capture() && line[i - 1].to() == m.to())) continue;
+        const Bitboard color = square_color(m.to());
+        const Bitboard weak = holes(at[i], them) & color & (file_bb(2) | file_bb(3) | file_bb(4) | file_bb(5));
+        const int won = material(end, us) - material(start, us);
+        if (at[i].pieces(them, BISHOP) & color & ~square_bb(m.to())) continue;  // there's another one
+        if (std::popcount(weak) < 2 || std::abs(won) >= 200) continue;
+        add(IdeaKind::TRADE_GUARD, color, weak, {i},
+            std::string("Trade off the bishop that guards the ") + (color & 1 ? "dark" : "light") + " squares: " + squares_listed(weak) + " are weak");
+    }
 
     for (int i = 0; i < int(line.size()); ++i) {
         const Move m = line[i];
@@ -519,41 +548,47 @@ std::string without_numbers(const std::string& text) {
 }  // namespace
 
 // How sure an idea is: a logistic regression on what the lines show, fitted
-// by tools/plan_fit.py to 800 positions from real games, against the engine
+// by tools/plan_fit.py to 1,600 positions from real games, against the engine
 // playing on from there with ten times the time per move. On positions left
-// out of the fit, ideas it gave 70-80% were right 74% of the time, and so on
-// down to those at 10% or less (10%).
+// out of the fit, ideas it gave 70-80% were right 76% of the time, and so on
+// down to those at 10% or less (9%).
 namespace {
-constexpr double SURE_BASE = -2.11;
-constexpr double SURE_EXPECTED = 0.69;  // in the line the engine expects at first sight
-constexpr double SURE_PLAYED = 2.61;    // the part of the best move's play-outs it is in: this counts most
-constexpr double SURE_ALL = 0.22;       // in every one of these
-constexpr double SURE_OTHERS = 0.87;    // the part of the other good moves' play-outs it is in
-constexpr double SURE_PLY = -0.052;     // for each ply before its first move, up to 12: later is less sure
+constexpr double SURE_BASE = -1.95;
+constexpr double SURE_EXPECTED = 0.56;  // in the line the engine expects at first sight
+constexpr double SURE_PLAYED = 2.51;    // the part of the best move's play-outs it is in: this counts most
+constexpr double SURE_ALL = 0.42;       // in every one of these
+constexpr double SURE_OTHERS = 0.89;    // the part of the other good moves' play-outs it is in
+constexpr double SURE_PLY = -0.055;     // for each ply before its first move, up to 12: later is less sure
 constexpr double SURE_KIND[IDEA_NB] = {
-    0.01,  // castle
+    -0.07, // castle
     0.75,  // develop
-    -0.12, // open file
-    0.02,  // diagonal
-    -0.2,  // seventh rank
-    -0.05, // outpost
-    -0.38, // knight in the center
-    0.1,   // push the passed pawn
-    -0.15, // make a passed pawn
-    -0.05, // stop the passed pawn
-    0.2,   // weak pawn
-    0.01,  // weaken the pawns
-    -0.06, // attack the king
-    0.03,  // pawn storm
-    0.06,  // trade queens
-    -0.1,  // trade pieces
-    -0.18, // pawn break
-    -0.05, // center
-    -0.48, // wing pawns
-    -0.05, // bishop pair
-    -0.02, // active king
+    -0.13, // open file
+    -0.27, // diagonal
+    -0.18, // seventh rank
+    -0.21, // outpost
+    -0.57, // weak square
+    -0.47, // invade
+    -0.51, // knight in the center
+    0.13,  // push the passed pawn
+    -0.1,  // make a passed pawn
+    -0.18, // stop the passed pawn
+    0.15,  // weak pawn
+    0.03,  // weaken the pawns
+    0.14,  // make a weak square
+    -0.06, // protect a weak pawn
+    0.01,  // get rid of a weak pawn
+    -0.07, // trade the guard
+    -0.2,  // attack the king
+    -0.29, // pawn storm
+    -0.01, // trade queens
+    0.06,  // trade pieces
+    -0.3,  // pawn break
+    0.02,  // center
+    -0.47, // wing pawns
+    0.1,   // bishop pair
+    0.11,  // active king
     -0.11, // improve a piece
-    0.25,  // win material
+    0.22,  // win material
 };
 }  // namespace
 
@@ -610,6 +645,92 @@ std::vector<Idea> choose_ideas(const Board& start, const PlanLines& lines) {
     }
     std::stable_sort(all.begin(), all.end(), [](const Idea& a, const Idea& b) { return a.weight > b.weight; });
     return all;
+}
+
+// ---------------------------------------------------------------------------
+// Weaknesses, and which of them matter.
+// ---------------------------------------------------------------------------
+bool goes_for(const std::vector<Board>& at, Color owner, Square s, bool pawn) {
+    const Color them = opposite(owner);
+    auto theirs = [&](Piece p) { return p != NO_PIECE && color_of(p) == them; };
+    auto settled = [&](Piece p) { return theirs(p) && type_of(p) != PAWN && type_of(p) != KING; };
+    const Piece first = at.front().piece_on(s), last = at.back().piece_on(s);
+    if (pawn) {
+        for (const Board& b : at) if (theirs(b.piece_on(s))) return true;
+        auto attackers = [&](const Board& b) { return std::popcount(b.attackers_to(s) & b.pieces(them)); };
+        return last == first && attackers(at.back()) > attackers(at.front());
+    }
+    for (std::size_t i = 1; i + 1 < at.size(); ++i)
+        if (settled(at[i].piece_on(s)) && at[i - 1].piece_on(s) != at[i].piece_on(s) && at[i + 1].piece_on(s) == at[i].piece_on(s)) return true;
+    return settled(last) && last == first;
+}
+
+// How likely a weakness is to matter: fitted by tools/weak_fit.py to the same
+// positions as the ideas above, in the same way.
+namespace {
+constexpr double WEAK_BASE = -4.04;
+constexpr double WEAK_EXPECTED = 1.24;  // the line the engine expects at first sight goes for it
+constexpr double WEAK_PLAYED = 4.22;    // the part of the best move's play-outs that do: this counts most
+constexpr double WEAK_ALL = -0.15;       // every one of these
+constexpr double WEAK_THERE = 1.29;     // a hole with a piece on it already
+constexpr double WEAK_PAWN = 1.01;      // a pawn, not a hole
+
+}
+const double WEAKNESS_LIKELY = 0.6;
+
+std::vector<Weakness> find_weaknesses(const Board& start, const PlanLines& lines, Color side) {
+    auto replay = [&](const std::vector<Move>& line) {
+        std::vector<Board> at = {start};
+        for (Move m : to_quiet_end(start, line)) {
+            at.push_back(at.back());
+            at.back().make_move(m);
+        }
+        return at;
+    };
+    std::vector<std::vector<Board>> played;
+    for (const auto& line : lines.played) played.push_back(replay(line));
+    std::vector<Board> expected = {start};
+    if (!lines.expected.empty()) expected = replay(lines.expected[0].moves);
+
+    std::vector<Weakness> found;
+    for (Color owner : {WHITE, BLACK})
+        for (const bool pawn : {true, false})
+            for (Bitboard all = pawn ? weak_pawns(start, owner) : holes(start, owner); all;) {
+                Weakness w;
+                w.owner = owner;
+                w.pawn = pawn;
+                w.square = pop_lsb(all);
+                auto useful = [&](Piece p) { return p != NO_PIECE && color_of(p) != owner && type_of(p) != PAWN && type_of(p) != KING; };
+                w.there = !pawn && useful(start.piece_on(w.square));
+                int in = 0;
+                const std::vector<Board>* shows = nullptr;  // a line where it happens
+                for (const auto& at : played)
+                    if (goes_for(at, owner, w.square, pawn)) { ++in; if (!shows) shows = &at; }
+                const bool first = goes_for(expected, owner, w.square, pawn);
+                if (first && !shows) shows = &expected;
+                const double part = played.empty() ? 0 : double(in) / played.size();
+                const double sum = WEAK_BASE + WEAK_EXPECTED * first + WEAK_PLAYED * part + WEAK_ALL * (first && part == 1) + WEAK_THERE * w.there + WEAK_PAWN * pawn;
+                w.weight = 1 / (1 + std::exp(-sum));
+                const bool likely = w.weight >= WEAKNESS_LIKELY;
+                if (!pawn && !likely) continue;
+
+                const std::string name = square_to_string(w.square), other = owner == WHITE ? "Black" : "White";
+                const bool yours = owner == side;
+                const std::string whose = yours ? "Your" : owner == WHITE ? "White's" : "Black's";
+                if (pawn) {
+                    w.text = whose + " pawn on " + name + (is_isolated(start, owner, w.square) ? " is isolated: no pawn can ever protect it" : " is backward: no pawn can protect it, and it can't safely move on")
+                        + (likely ? std::string(". ") + (yours ? other + " can go after it" : "You can go after it") : "") + ".";
+                } else {
+                    if (shows)
+                        for (const Board& b : *shows)
+                            if (useful(b.piece_on(w.square))) { w.piece = type_of(b.piece_on(w.square)); break; }
+                    const std::string user = (yours ? other + "'s " : "your ") + std::string(piece_word(w.piece));
+                    w.text = whose + " weak square " + name + ": no pawn can guard it, " + (w.there ? "and " + user + " is there already." : "so " + user + " can settle there.");
+                }
+                found.push_back(std::move(w));
+            }
+    std::stable_sort(found.begin(), found.end(), [](const Weakness& a, const Weakness& b) { return a.weight > b.weight; });
+    return found;
 }
 
 // ---------------------------------------------------------------------------
@@ -784,6 +905,15 @@ void PlanBuilder::finish() {
     // (With a tactic, what is won has been said already.)
     std::erase_if(result.ideas, [&](const Idea& i) {
         return i.weight < IDEA_POSSIBLE || (i.kind == IdeaKind::WIN_MATERIAL && !result.tactic.empty());
+    });
+    // What an idea is about needn't be said twice.
+    result.weaknesses = find_weaknesses(result.start, lines, result.side);
+    std::erase_if(result.weaknesses, [&](const Weakness& w) {
+        return std::any_of(result.ideas.begin(), result.ideas.end(), [&](const Idea& i) {
+            const bool target = w.owner != result.side && (i.kind == IdeaKind::TARGET_PAWN || i.kind == IdeaKind::WEAK_SQUARE || i.kind == IdeaKind::OUTPOST);
+            const bool care = w.owner == result.side && (i.kind == IdeaKind::GUARD_PAWN || i.kind == IdeaKind::FIX_PAWN);
+            return (target || care) && (i.about & square_bb(w.square));
+        });
     });
     Board end = result.start;
     for (Move m : to_quiet_end(result.start, plays[0].moves)) end.make_move(m);

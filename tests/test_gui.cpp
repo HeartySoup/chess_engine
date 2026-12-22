@@ -324,6 +324,23 @@ static void plan_test(Ui& ui) {
     ui.back(); ui.button("Plan for White")->click(); run_for(100); CHECK(planner->running());
     ui.back(); CHECK(!planner->running()); run_for(300); CHECK(headline().isEmpty());
     ui.button("Plan for Black")->click(); run_for(50); ui.button("Plan for White")->click(); CHECK(planned()); CHECK(!headline().isEmpty());
+    // Black's pawn on d6 is backward, and d5 a hole. Both sides are told so,
+    // as an idea or as a weak point, and a click marks the square.
+    ui.load("r1bqk2r/5ppp/p1np1b2/1p1Np3/4P3/N1P5/PP3PPP/R2QKB1R b KQkq - 0 11");
+    for (const char* side : {"Plan for Black", "Plan for White"}) {
+        ui.button(side)->click(); CHECK(planned());
+        std::printf("Sveshnikov, %s\n", side);
+        int about = -1, n = 0;
+        for (QLabel* l : parts()) {
+            std::printf("  %s\n", l->text().toStdString().c_str());
+            if (l->text().contains("weak point") || l->text().contains("d6") || l->text().contains("d5")) about = n;
+            ++n;
+        }
+        CHECK(about >= 0);
+        const QImage plain = ui.board->grab().toImage();
+        if (about >= 0) { press(parts()[about], QPointF(5, 5)); CHECK(ui.board->grab().toImage() != plain); }
+        ui.picture(side == std::string("Plan for Black") ? "plan_weak_black" : "plan_weak_white");
+    }
     // Nothing to plan when the game is over.
     ui.load("R5k1/5ppp/8/8/8/8/8/6K1 b - - 0 1"); ui.button("Plan for White")->click(); CHECK(planned()); CHECK(ui.shows("there's nothing to plan"));
     // Without an engine it says so, and the next one works.

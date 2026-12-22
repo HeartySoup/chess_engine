@@ -32,13 +32,14 @@
 // engine found the best move, the plan named the suite's idea this often (and
 // in brackets, how often it says the same in positions about something else):
 //
-//   undermining pawns 96% (15%), open files and diagonals 82% (38%),
-//   pawn play in the center 81% (24%), knight outposts 79% (16%),
-//   seventh rank 73% (2%), advancing the a-, b- and c-pawns 68% (32%),
-//   the f-, g- and h-pawns 62% (27%), simplification 57% (12%)
-//   weak: center control 32% (39%), king activity 22% (0%: only the
+//   undermining pawns 96% (14%), open files and diagonals 82% (38%),
+//   pawn play in the center 81% (23%), knight outposts 75% (22%),
+//   seventh rank 73% (2%), advancing the a-, b- and c-pawns 64% (31%),
+//   the f-, g- and h-pawns 62% (25%), simplification 57% (12%),
+//   square vacancy (weak squares) 50% (23%)
+//   weak: center control 32% (38%), king activity 22% (0%: only the
 //   endgame's king walks are known), offers to trade 13% (15%: only told when
-//   ahead), bishop against knight 8% (2%)
+//   ahead), bishop against knight 12% (2%)
 // ---------------------------------------------------------------------------
 
 enum class IdeaKind : int {
@@ -48,12 +49,18 @@ enum class IdeaKind : int {
     DIAGONAL,        // a bishop on a diagonal where it does much more
     SEVENTH_RANK,    // a rook or queen on the opponent's second rank
     OUTPOST,         // a knight or bishop where a pawn protects it and no enemy pawn can ever chase it
+    WEAK_SQUARE,     // a piece settles on a square of theirs that no pawn can guard any more
+    INVADE,          // a rook or queen gets into the opponent's camp and stays there
     KNIGHT_CENTER,   // a knight in the middle of the board
     PUSH_PASSED,     // a passed pawn moves on
     MAKE_PASSED,     // a new passed pawn
     STOP_PASSED,     // a piece right in front of the opponent's passed pawn
     TARGET_PAWN,     // pressure on a weak pawn, or taking it
     WEAKEN_PAWNS,    // the opponent is left with a new weak pawn
+    MAKE_HOLE,       // ... or with a new square no pawn can guard
+    GUARD_PAWN,      // looks after a weak pawn of its own
+    FIX_PAWN,        // ... or gets rid of it, by pushing or trading it
+    TRADE_GUARD,     // trades the bishop that guards the weak squares of its color
     ATTACK_KING,     // more pieces aimed at the king
     PAWN_STORM,      // pawns run at the king
     TRADE_QUEENS,
@@ -116,10 +123,33 @@ struct PlanLines {
 std::vector<Idea> choose_ideas(const Board& start, const PlanLines& lines);
 // From IDEA_LIKELY on, an idea is told as the plan; from IDEA_POSSIBLE on, as
 // something that may come up. Below that it isn't told. On 400 game positions
-// that weren't used for anything else, the likely ones were right 80% of the
-// time (465 ideas, at least one in 71% of the positions), the possible ones
-// 44% (227 ideas).
+// that weren't used for anything else, the likely ones were right 82% of the
+// time (555 ideas, at least one in 74% of the positions), the possible ones
+// 47% (261 ideas).
 extern const double IDEA_LIKELY, IDEA_POSSIBLE;
+
+// A weak pawn, or a weak square: a hole (see squares.h).
+struct Weakness {
+    Color owner = WHITE;
+    bool pawn = false;
+    Square square = NO_SQUARE;
+    PieceType piece = KNIGHT;  // a hole: what the other side puts there ...
+    bool there = false;        // ... or has there already
+    double weight = 0;         // how likely the other side is to go for it
+    std::string text;
+};
+// The weaknesses of both sides, those that matter most first: all weak pawns,
+// and the holes that the other side is likely to use (WEAKNESS_LIKELY).
+// `side` is the one the text calls "you".
+std::vector<Weakness> find_weaknesses(const Board& start, const PlanLines& lines, Color side);
+// On the same 400 positions as above, the other side did go for 82% of the
+// likely holes (179) and 68% of the likely pawns (57).
+extern const double WEAKNESS_LIKELY;
+// Does the other side go for this weakness of `owner`? `at` is the position
+// and the ones after each move of a line. It puts a piece on the hole that
+// stays there for a move at least; it takes the pawn, or attacks it with more
+// pieces in the end.
+bool goes_for(const std::vector<Board>& at, Color owner, Square s, bool pawn);
 
 // The whole plan for one side.
 struct GamePlan {
@@ -138,6 +168,7 @@ struct GamePlan {
     Board passed;                 // ... in this position
     std::vector<Move> threatLine;
     std::vector<Idea> ideas;      // the surest first, only those worth telling
+    std::vector<Weakness> weaknesses;  // of both sides, without the ones that the ideas are about already
     // What the evaluation gains by the end of the line, per part ("Mobility",
     // 35 centipawns), biggest first. Losses are negative.
     std::vector<std::pair<std::string, int>> gains;

@@ -142,6 +142,61 @@ int main() {
         CHECK(to_quiet_end(b, moves(b, "Rxd8")).size() == 1);        // never quiet: all of it
     }
 
+    // ---- Weak squares ----
+    // Black's pawns have gone past d5. A pawn protects the knight there: an
+    // outpost. Without the pawn it's a weak square; with a pawn on c7, none.
+    CHECK_TEXT(idea("6k1/pp3ppp/3p4/2p1p3/4P3/2N5/PP3PPP/6K1 w - - 0 20", "Nd5 Kf8", K::OUTPOST), "Put the knight on d5, where no pawn can chase it away: 20. Nd5.");
+    const char* hole = "6k1/pp3ppp/3p4/2p1p3/8/2N5/PP3PPP/6K1 w - - 0 20";
+    CHECK_TEXT(idea(hole, "Nd5 Kf8", K::WEAK_SQUARE), "Settle the knight on d5, a weak square that no pawn can ever guard: 20. Nd5.");
+    CHECK_TEXT(idea(hole, "Nd5 Kf8", K::KNIGHT_CENTER), "");  // said once
+    CHECK_TEXT(idea("6k1/ppp2ppp/3p4/4p3/8/2N5/PP3PPP/6K1 w - - 0 20", "Nd5 Kf8", K::WEAK_SQUARE), "");
+    CHECK_TEXT(idea(hole, "Nd5 Kf8 Nc3 Ke8", K::WEAK_SQUARE), "");  // it doesn't stay
+    CHECK_TEXT(idea("6k1/pp3ppp/8/3p4/8/4PN2/PP3PPP/6K1 w - - 0 20", "Nd4 Kf8", K::OUTPOST), "Put the knight on d4, where no pawn can chase it away: 20. Nd4.");
+    CHECK_TEXT(idea("6k1/pp3ppp/8/3p4/8/5NP1/PP2PP1P/6K1 w - - 0 20", "Nd4 Kf8", K::WEAK_SQUARE), "Settle the knight on d4, in front of the weak pawn on d5: 20. Nd4.");
+    // Taking a piece there is something else.
+    CHECK_TEXT(idea("6k1/pp3ppp/3p4/2pnp3/8/2N5/PP3PPP/6K1 w - - 0 20", "Nxd5 Kf8", K::WEAK_SQUARE), "");
+
+    // Into their camp, and out again.
+    CHECK_TEXT(idea("7k/p4ppp/8/8/8/8/P4PPP/2Q3K1 w - - 0 20", "Qc6 g6", K::INVADE), "Get the queen into Black's camp, to c6: 20. Qc6.");
+    CHECK_TEXT(idea("7k/p4ppp/8/8/8/8/P4PPP/2Q3K1 w - - 0 20", "Qc6 g6 Qc1 h6", K::INVADE), "");
+
+    // The bishop that guards the dark squares; but not when there's another
+    // reason to take it: taking back.
+    const char* guard = "r3rbk1/pp3p1p/4p1p1/3pP3/3P4/4B3/PP3PPP/R3R1K1 w - - 0 20";
+    CHECK_TEXT(idea(guard, "Bh6 Rec8 Bxf8 Kxf8", K::TRADE_GUARD), "Trade off the bishop that guards the dark squares: d6 and f6 are weak: 21. Bxf8.");
+    CHECK_TEXT(idea("r3rbk1/pp3p1p/4p1p1/3p4/3PP3/8/PP1B1PPP/R3R1K1 b - - 0 20", "Bb4 Bxb4 a5", K::TRADE_GUARD), "");  // that's White's trade
+
+    // One's own weak pawn: gone, or looked after.
+    const char* mine = "3r2k1/pp3ppp/3p4/2p1p3/2P1P3/8/PP1R1PPP/6K1 b - - 0 20";
+    CHECK_TEXT(idea("3r2k1/pp3ppp/3p4/2p1p3/4P3/8/PP3PPP/6K1 b - - 0 20", "d5 exd5 Rxd5", K::FIX_PAWN), "Get rid of your weak pawn on d6 (it's backward), by trading it: 20... d5.");
+    CHECK_TEXT(idea("r5k1/pp3ppp/3p4/2p1p3/2P1P3/8/PP3PPP/3R2K1 b - - 0 20", "Rd8 f3 Kf8", K::GUARD_PAWN), "Protect your weak pawn on d6 (it's backward): 20... Rd8.");
+    CHECK_TEXT(idea(mine, "Kf8 f3 Ke7", K::FIX_PAWN), "");
+
+    // A hole that comes with a pawn move, and that a knight looks at. On the
+    // other side of the board it isn't worth a word.
+    CHECK_TEXT(idea("r2qr1k1/pp3ppp/2pp4/4p3/4P3/2N5/PP3PPP/R2QR1K1 w - - 0 20", "f3 c5 Kf2 h6", K::MAKE_HOLE), "Leave Black with a weak square on d5, for your pieces to use.");
+    CHECK_TEXT(idea("r2qr1k1/pp3ppp/2pp4/4p3/4P3/6N1/PP3PPP/R2QR1K1 w - - 0 20", "f3 c5 Kf2 h6", K::MAKE_HOLE), "");
+
+    // ---- Weak points: which of them matter ----
+    {
+        const Board b = position("6k1/pp3ppp/3p4/2p1p3/4P3/2N5/PP3PPP/6K1 w - - 0 20");
+        PlanLines lines;
+        lines.expected = {{LineScore{50, 0}, moves(b, "Nd5 Kf8 Kf1 Ke8")}};
+        lines.played = {moves(b, "Nd5 h6 Kf1"), moves(b, "Nd5 g6 g4 Kf8 h4"), moves(b, "Nd5 Kf8 g3")};
+        std::vector<Weakness> found = find_weaknesses(b, lines, WHITE);
+        CHECK(found.size() == 2);
+        CHECK(!found[0].pawn && found[0].square == D5 && found[0].owner == BLACK && found[0].weight >= WEAKNESS_LIKELY);
+        CHECK_TEXT(found[0].text, "Black's weak square d5: no pawn can guard it, so your knight can settle there.");
+        CHECK(found[1].pawn && found[1].square == D6 && found[1].weight < WEAKNESS_LIKELY);
+        CHECK_TEXT(found[1].text, "Black's pawn on d6 is backward: no pawn can protect it, and it can't safely move on.");
+        CHECK_TEXT(find_weaknesses(b, lines, BLACK)[0].text, "Your weak square d5: no pawn can guard it, so White's knight can settle there.");
+        // If no line goes there, only the pawn is left: that's a fact.
+        lines.expected[0].moves = moves(b, "Kf1 h6");
+        for (auto& line : lines.played) line = moves(b, "Kf1 h6");
+        found = find_weaknesses(b, lines, WHITE);
+        CHECK(found.size() == 1 && found[0].pawn);
+    }
+
     // ---- Choosing: what more lines show is surer, and comes first ----
     {
         const Board b = position("6k1/pp3ppp/8/8/8/8/PP3PPP/R5K1 w - - 0 20");

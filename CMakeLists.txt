@@ -45,6 +45,7 @@ set(CORE_FILES
     src/tactics.cpp
     src/explain.cpp
     src/plan.cpp
+    src/squares.cpp
     src/setup.cpp
 )
 add_library(chess_core STATIC ${CORE_FILES})
@@ -103,6 +104,9 @@ add_test(NAME explain COMMAND test_explain)
 add_executable(test_plan tests/test_plan.cpp)
 target_link_libraries(test_plan PRIVATE chess_core)
 add_test(NAME plan COMMAND test_plan)
+add_executable(test_squares tests/test_squares.cpp)
+target_link_libraries(test_squares PRIVATE chess_core)
+add_test(NAME squares COMMAND test_squares)
 add_executable(test_setup tests/test_setup.cpp)
 target_link_libraries(test_setup PRIVATE chess_core)
 add_test(NAME setup COMMAND test_setup)
