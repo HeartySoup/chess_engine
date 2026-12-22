@@ -77,6 +77,12 @@ enum class IdeaKind : int {
 constexpr int IDEA_NB = int(IdeaKind::COUNT);
 const char* idea_name(IdeaKind k);  // "Open file"
 
+// Why an idea fits the position: see reasons.h.
+struct Reason {
+    std::string text;      // "Your knight on f3 can reach an outpost in one move"
+    Bitboard squares = 0;  // to show on the board
+};
+
 struct Idea {
     IdeaKind kind;
     // What it's about: the file, the outpost, the weak pawn. Two lines that
@@ -87,6 +93,9 @@ struct Idea {
     std::vector<Move> moves;    // the side's moves that carry it out
     std::string text;           // "Put a rook on the open d-file: 15. Rd1."
     double weight = 0;          // how sure: see choose_ideas
+    std::string goal, how;      // the two parts of the text: "Put a rook on the open d-file", "15. Rd1"
+    Bitboard actors = 0;        // the pieces that make the moves, where they stand at the start
+    std::vector<Reason> because;  // only in a finished plan; may be empty
 };
 bool same_idea(const Idea& a, const Idea& b);
 

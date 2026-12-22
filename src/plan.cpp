@@ -10,6 +10,7 @@
 #include "bitboard.h"
 #include "movegen.h"
 #include "notation.h"
+#include "reasons.h"
 #include "search.h"
 #include "squares.h"
 
@@ -166,8 +167,18 @@ std::vector<Idea> find_ideas(const Board& start, const std::vector<Move>& line) 
     auto add = [&](IdeaKind kind, Bitboard about, Bitboard squares, std::vector<int> plies, const std::string& text) {
         std::sort(plies.begin(), plies.end());
         plies.erase(std::unique(plies.begin(), plies.end()), plies.end());
-        Idea idea{kind, about, squares, {}, text + (plies.empty() ? "" : ": " + sans(plies)) + ".", 0};
-        for (int p : plies) idea.moves.push_back(line[p]);
+        Idea idea;
+        idea.kind = kind;
+        idea.about = about;
+        idea.squares = squares;
+        idea.goal = text;
+        if (!plies.empty()) idea.how = sans(plies);
+        idea.text = text + (plies.empty() ? "" : ": " + idea.how) + ".";
+        for (int p : plies) {
+            idea.moves.push_back(line[p]);
+            for (const Journey& j : journeys)
+                if (std::find(j.plies.begin(), j.plies.end(), p) != j.plies.end()) idea.actors |= square_bb(j.from);
+        }
         ideas.push_back(std::move(idea));
     };
 
@@ -615,7 +626,9 @@ std::vector<Idea> choose_ideas(const Board& start, const PlanLines& lines) {
         for (const Idea& idea : ideas) {
             if (known(all, idea)) continue;
             all.push_back(idea);
-            if (!shown) all.back().text = without_numbers(idea.text);
+            if (shown) continue;
+            all.back().text = without_numbers(idea.text);
+            if (!idea.how.empty()) all.back().how = all.back().text.substr(idea.goal.size() + 2, all.back().text.size() - idea.goal.size() - 3);
         }
     };
     if (!played.empty()) take(played[0], true);
@@ -906,6 +919,7 @@ void PlanBuilder::finish() {
     std::erase_if(result.ideas, [&](const Idea& i) {
         return i.weight < IDEA_POSSIBLE || (i.kind == IdeaKind::WIN_MATERIAL && !result.tactic.empty());
     });
+    for (Idea& idea : result.ideas) idea.because = find_reasons(result.start, idea);
     // What an idea is about needn't be said twice.
     result.weaknesses = find_weaknesses(result.start, lines, result.side);
     std::erase_if(result.weaknesses, [&](const Weakness& w) {

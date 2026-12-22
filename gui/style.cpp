@@ -116,9 +116,12 @@ QLabel#line { font-size: 10.5pt; }
 #card, #engineBox { background: @sunken; border-radius: 8px; }
 #verdict { color: @muted; }
 #planHeadline { font-size: 11pt; font-weight: 700; }
-QLabel#planPart { background: @sunken; border: 1px solid @sunken; border-radius: 6px; padding: 7px 9px; }
-QLabel#planPart:hover { background: @hover; }
-QLabel#planPart[chosen="true"] { border-color: #e1781a; }
+#planPart { background: @sunken; border: 1px solid @sunken; border-radius: 6px; }
+QLabel#planPart { padding: 7px 9px; }
+#planPart:hover { background: @hover; }
+#planPart[chosen="true"] { border-color: #e1781a; }
+#cardTag { color: @muted; font-weight: 600; }
+#cardSo { font-weight: 700; }
 QLabel#accuracy { background: @sunken; border-radius: 6px; font-size: 15pt; font-weight: 700; padding: 6px; }
 QLabel#accuracy[side="white"] { background: #f5f5f5; color: #312e2b; }
 QLabel#accuracy[side="black"] { background: #403d39; color: #f5f5f5; }

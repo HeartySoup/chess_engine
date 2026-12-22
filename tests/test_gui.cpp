@@ -261,9 +261,16 @@ static void plan_test(Ui& ui) {
     auto* planner = ui.window.findChild<Planner*>();
     auto* tabs = ui.window.findChild<QTabWidget*>();
     const auto parts = [&] {
-        std::vector<QLabel*> found;
-        for (QLabel* l : ui.window.findChildren<QLabel*>("planPart")) if (!l->isHidden()) found.push_back(l);
+        std::vector<QWidget*> found;
+        for (QWidget* w : ui.window.findChildren<QWidget*>("planPart")) if (!w->isHidden()) found.push_back(w);
         return found;
+    };
+    // What a part says: its own text, or that of a card's rows.
+    const auto said = [](QWidget* part) {
+        if (auto* label = qobject_cast<QLabel*>(part)) return label->text();
+        QStringList rows;
+        for (QLabel* l : part->findChildren<QLabel*>()) rows << l->text();
+        return rows.join(" ");
     };
     const auto visible = [&](const char* text) {
         for (QLabel* l : ui.window.findChildren<QLabel*>()) if (!l->isHidden() && l->text().contains(text)) return true;
@@ -310,7 +317,29 @@ static void plan_test(Ui& ui) {
     CHECK(!headline().isEmpty()); ui.picture("plan_black");
     ui.button("Plan for White")->click(); CHECK(planned()); CHECK(!visible("It's White's turn")); ui.picture("plan_white");
     std::printf("Ruy Lopez, White: %s\n", headline().toStdString().c_str());
-    for (QLabel* l : parts()) std::printf("  %s\n", l->text().toStdString().c_str());
+    for (QWidget* w : parts()) std::printf("  %s\n", said(w).toStdString().c_str());
+    // Ideas are cards, with a reason where there is a proven one: always the
+    // reason first, then the idea, then the moves.
+    int cards = 0, reasons = 0;
+    for (QWidget* w : parts()) {
+        if (qobject_cast<QLabel*>(w)) continue;
+        ++cards;
+        const bool because = w->findChild<QLabel*>("cardBecause");
+        reasons += because;
+        CHECK(w->findChildren<QLabel*>("cardSo").size() == 1);
+        CHECK(w->findChildren<QLabel*>("cardTag")[0]->text() == (because ? "Because" : "Aim"));
+        CHECK(w->findChildren<QLabel*>("cardBecause").size() <= 2);
+    }
+    CHECK(cards > 0); CHECK(reasons > 0);
+    // A click on a label inside a card is a click on the card.
+    for (QWidget* w : parts())
+        if (auto* inside = w->findChild<QLabel*>("cardSo")) {
+            const QImage plain = ui.board->grab().toImage();
+            press(inside, QPointF(5, 5)); CHECK(ui.board->grab().toImage() != plain); CHECK(w->property("chosen").toBool());
+            ui.picture("plan_card");
+            press(inside, QPointF(5, 5)); CHECK(ui.board->grab().toImage() == plain);
+            break;
+        }
     // The line can be played: its first move.
     const std::string at = ui.fen();
     for (QLabel* l : ui.window.findChildren<QLabel*>("line"))
@@ -331,9 +360,10 @@ static void plan_test(Ui& ui) {
         ui.button(side)->click(); CHECK(planned());
         std::printf("Sveshnikov, %s\n", side);
         int about = -1, n = 0;
-        for (QLabel* l : parts()) {
-            std::printf("  %s\n", l->text().toStdString().c_str());
-            if (l->text().contains("weak point") || l->text().contains("d6") || l->text().contains("d5")) about = n;
+        for (QWidget* w : parts()) {
+            const QString text = said(w);
+            std::printf("  %s\n", text.toStdString().c_str());
+            if (text.contains("weak point") || text.contains("d6") || text.contains("d5")) about = n;
             ++n;
         }
         CHECK(about >= 0);

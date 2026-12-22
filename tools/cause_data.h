@@ -20,6 +20,7 @@
 #include "movegen.h"
 #include "notation.h"
 #include "plan.h"
+#include "reasons.h"
 #include "tactics.h"
 
 // Everything a cause may lead to: the plan's ideas (plan.h), the same ideas
@@ -73,19 +74,12 @@ inline Row make_row(const Board& start, const std::vector<Move>& whole) {
     // An idea is about the pieces that carry it out, for the side that does,
     // and for everything else about the squares it aims at or goes to.
     auto put_ideas = [&](Color side, const Board& from, std::size_t skip, int first) {
-        const Bitboard pieces = start.pieces(side) & ~start.pieces(side, PAWN), pawns = start.pieces(side, PAWN);
         const std::vector<Move> rest(line.begin() + skip, line.end());
         for (const Idea& idea : find_ideas(from, to_quiet_end(from, rest))) {
-            Bitboard starts = 0, to = 0;
-            std::size_t k = skip;
-            for (Move m : idea.moves) {
-                while (k < line.size() && !(line[k] == m)) ++k;
-                if (k == line.size()) break;
-                if (trace.origin[k] != NO_SQUARE) starts |= square_bb(trace.origin[k]);
-                to |= square_bb(m.to());
-            }
+            Bitboard to = 0;
+            for (Move m : idea.moves) to |= square_bb(m.to());
             const int e = first + int(idea.kind);
-            row.where[e] |= (starts & pieces) | ((starts | idea.about) & pawns) | ((idea.about | idea.squares | to) & ~pieces & ~pawns);
+            row.where[e] |= idea_where(start, side, idea);
             row.files[e] |= files_in(idea.about ? idea.about : to);
             row.any.set(e);
         }

@@ -1,5 +1,6 @@
 #include "plan_panel.h"
 
+#include <QGridLayout>
 #include <QHBoxLayout>
 #include <QMouseEvent>
 #include <QPushButton>
@@ -22,13 +23,6 @@ public:
         setObjectName("planPart");
         setWordWrap(true);
         setTextFormat(Qt::PlainText);
-        setCursor(Qt::PointingHandCursor);
-        setToolTip("Click to see it on the board");
-    }
-    void set_chosen(bool chosen) {
-        setProperty("chosen", chosen);
-        style()->unpolish(this);  // the style sheet looks at it again
-        style()->polish(this);
     }
 
 protected:
@@ -36,6 +30,48 @@ protected:
         if (event->button() == Qt::LeftButton && clicked) clicked();
     }
 };
+
+// An idea, in up to three rows with a small word in front of each. Clicks on
+// the labels inside come through to the card, as labels don't use them.
+class IdeaCard : public QFrame {
+public:
+    std::function<void()> clicked;
+
+    IdeaCard() {
+        setObjectName("planPart");
+        rows = new QGridLayout(this);
+        rows->setContentsMargins(9, 7, 9, 7);
+        rows->setHorizontalSpacing(8);
+        rows->setVerticalSpacing(4);
+        rows->setColumnStretch(1, 1);
+        rows->setColumnMinimumWidth(0, 58);  // so that the texts of all cards line up
+    }
+    void add_row(const char* word, const QString& text, const char* name) {
+        auto* tag = new QLabel(word);
+        tag->setObjectName("cardTag");
+        auto* label = new QLabel(text);
+        label->setObjectName(name);
+        label->setWordWrap(true);
+        label->setTextFormat(Qt::PlainText);
+        const int row = rows->rowCount();
+        rows->addWidget(tag, row, 0, Qt::AlignTop);
+        rows->addWidget(label, row, 1);
+    }
+
+protected:
+    void mousePressEvent(QMouseEvent* event) override {
+        if (event->button() == Qt::LeftButton && clicked) clicked();
+    }
+
+private:
+    QGridLayout* rows;
+};
+
+void set_chosen(QWidget* part, bool chosen) {
+    part->setProperty("chosen", chosen);
+    part->style()->unpolish(part);  // the style sheet looks at it again
+    part->style()->polish(part);
+}
 
 // Where these moves go.
 Bitboard squares_of(const std::vector<Move>& moves) {
@@ -114,19 +150,38 @@ void PlanPanel::add_text(const QString& text, const char* name) {
     rows->addWidget(label);
 }
 
-void PlanPanel::add_part(const QString& text, Bitboard squares, const std::vector<Move>& moves) {
-    auto* part = new PartLabel(text);
+void PlanPanel::make_clickable(QWidget* part, std::function<void()>& clicked, Bitboard squares, const std::vector<Move>& moves) {
     const int index = int(parts.size());
     parts.push_back(part);
-    part->clicked = [this, index, squares, moves] {
+    part->setCursor(Qt::PointingHandCursor);
+    part->setToolTip("Click to see it on the board");
+    clicked = [this, index, squares, moves] {
         const int before = chosen;
-        if (before >= 0) static_cast<PartLabel*>(parts[before])->set_chosen(false);
+        if (before >= 0) set_chosen(parts[before], false);
         chosen = before == index ? -1 : index;  // a second click takes it away again
-        if (chosen >= 0) static_cast<PartLabel*>(parts[index])->set_chosen(true);
+        if (chosen >= 0) set_chosen(parts[index], true);
         if (chosen >= 0) Q_EMIT marks_wanted(squares, moves);
         else Q_EMIT marks_wanted(0, {});
     };
     rows->addWidget(part);
+}
+
+void PlanPanel::add_part(const QString& text, Bitboard squares, const std::vector<Move>& moves) {
+    auto* part = new PartLabel(text);
+    make_clickable(part, part->clicked, squares, moves);
+}
+
+void PlanPanel::add_card(const Idea& idea) {
+    auto* card = new IdeaCard;
+    Bitboard squares = idea.squares;
+    for (std::size_t i = 0; i < idea.because.size(); ++i) {
+        card->add_row(i == 0 ? "Because" : "and", QString::fromStdString(idea.because[i].text) + ".", "cardBecause");
+        squares |= idea.because[i].squares;
+    }
+    // Without a proven reason it doesn't make one up.
+    card->add_row(idea.because.empty() ? "Aim" : "So", QString::fromStdString(idea.goal) + ".", "cardSo");
+    if (!idea.how.empty()) card->add_row("How", QString::fromStdString(idea.how), "cardHow");
+    make_clickable(card, card->clicked, squares, idea.moves);
 }
 
 void PlanPanel::show_plan(const GamePlan& plan) {
@@ -154,7 +209,7 @@ void PlanPanel::show_plan(const GamePlan& plan) {
             if ((idea.weight >= IDEA_LIKELY) != likely) continue;
             if (first) add_heading(likely ? "What to aim for" : "May come up too");
             first = false;
-            add_part(QString::fromStdString(idea.text), idea.squares, idea.moves);
+            add_card(idea);
         }
     }
     if (plan.ideas.empty() && plan.tactic.empty())
