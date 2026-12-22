@@ -316,7 +316,7 @@ static void plan_test(Ui& ui) {
     for (QLabel* l : ui.window.findChildren<QLabel*>("line"))
         if (!l->isHidden() && l->text().startsWith("6. ") && tabs->currentWidget()->isAncestorOf(l)) {
             l->grab();
-            press(l, QPointF(l->fontMetrics().horizontalAdvance("6. ") + 5, l->height() / 2.0));
+            press(l, QPointF(l->fontMetrics().horizontalAdvance("6. ") + 5, l->fontMetrics().height() / 2.0));
             break;
         }
     CHECK(ui.fen() != at); ui.back(); CHECK(ui.fen() == at);
@@ -351,6 +351,63 @@ static void plan_test(Ui& ui) {
     tabs->setCurrentIndex(0);
 }
 
+// Is all text in the panel shown whole, at several window sizes? Also on its
+// own: test_gui --layout [folder for pictures]
+static void layout_test(Ui& ui) {
+    auto* tabs = ui.window.findChild<QTabWidget*>();
+    auto* panel = ui.window.findChild<QFrame*>("panel");
+    const QSize old = ui.window.size();
+    // Everything in the panel gets the height its text needs, and stays inside
+    // what it's in. (What is scrolled away is inside its scrolled page.)
+    const auto check = [&](const char* name) {
+        for (const QSize size : {QSize(1280, 820), QSize(1920, 1000), QSize(1000, 680), QSize(700, 400)}) {
+            ui.window.resize(size); run_for(80);
+            const std::string at = std::string(name) + "_" + std::to_string(size.width());
+            for (QWidget* w : panel->findChildren<QWidget*>()) {
+                if (!w->isVisible()) continue;
+                auto* label = qobject_cast<QLabel*>(w);
+                const bool text = label && !label->text().isEmpty(), button = qobject_cast<QPushButton*>(w);
+                if (!text && !button && w->objectName() != "paste") continue;
+                const int needs = text && label->wordWrap() ? label->heightForWidth(w->width()) : w->minimumSizeHint().height();
+                const bool low = (text || button) && w->height() < needs;
+                const bool outside = !w->parentWidget()->rect().contains(w->geometry());
+                const bool narrow = (button || (text && w->objectName() == "depth")) && w->width() < w->minimumSizeHint().width();
+                if (low || outside || narrow) {
+                    std::printf("FAIL %s: %s \"%.50s\" is %dx%d, needs height %d%s\n", at.c_str(), w->objectName().toStdString().c_str(),
+                                text ? label->text().toStdString().c_str() : "", w->width(), w->height(), needs, outside ? ", sticks out" : "");
+                    ++failures;
+                }
+            }
+            if (panel->height() < panel->minimumSizeHint().height()) {
+                std::printf("FAIL %s: the panel is %d high, needs %d\n", at.c_str(), panel->height(), panel->minimumSizeHint().height()); ++failures;
+            }
+            if (!panel->parentWidget()->rect().contains(panel->geometry())) { std::printf("FAIL %s: the panel sticks out\n", at.c_str()); ++failures; }
+            ui.picture(("layout_" + at).c_str());
+        }
+        ui.window.resize(old); run_for(50);
+    };
+    tabs->setCurrentIndex(2); check("paste");
+    ui.window.findChild<QPlainTextEdit*>("paste")->setPlainText("hello"); ui.button("Analyze")->click(); check("paste_wrong");
+    ui.window.findChild<QPlainTextEdit*>("paste")->clear();
+    // The review card with an explanation, on each tab.
+    CHECK(ui.window.open_text("1. e4 e5 2. Nf3 Nc6 3. Bc4 Nd4 4. Nxe5 Qg5 5. Nxf7 Qxg2 6. Rf1 Qxe4+ 7. Be2 Nf3# 0-1"));
+    ui.window.findChild<QPushButton*>("primary")->click();
+    CHECK(wait_until([&] { return !ui.window.findChild<Reviewer*>()->running(); }, 120000));
+    ui.click_move(9);
+    CHECK(wait_until([&] { return ui.label_text("explanation").startsWith("Black"); }, 30000));
+    run_for(1500);
+    for (int tab = 0; tab < 4; ++tab) { tabs->setCurrentIndex(tab); check(("explained_" + std::to_string(tab)).c_str()); }
+    // The plan.
+    ui.button("Plan for White")->click();
+    CHECK(wait_until([&] { return !ui.window.findChild<Planner*>()->running(); }, 60000)); run_for(50);
+    check("plan_explained");
+    ui.load("r1bqk2r/5ppp/p1np1b2/1p1Np3/4P3/N1P5/PP3PPP/R2QKB1R b KQkq - 0 11");
+    ui.button("Plan for White")->click();
+    CHECK(wait_until([&] { return !ui.window.findChild<Planner*>()->running(); }, 60000)); run_for(50);
+    check("plan");
+    tabs->setCurrentIndex(0);
+}
+
 int main(int argc, char* argv[]) {
     std::setvbuf(stdout, nullptr, _IONBF, 0);  // if it hangs, what it said before is still there
     init_attack_tables();
@@ -370,6 +427,12 @@ int main(int argc, char* argv[]) {
     if (argc > 1 && std::string(argv[1]) == "--plan") {
         if (argc > 2) ui.folder = argv[2];
         plan_test(ui);
+        std::printf(failures ? "%d FAILURES\n" : "all checks passed\n", failures);
+        return failures != 0;
+    }
+    if (argc > 1 && std::string(argv[1]) == "--layout") {
+        if (argc > 2) ui.folder = argv[2];
+        layout_test(ui);
         std::printf(failures ? "%d FAILURES\n" : "all checks passed\n", failures);
         return failures != 0;
     }
@@ -1054,6 +1117,7 @@ int main(int argc, char* argv[]) {
 
     // ---- 18. The game plan ----
     plan_test(ui);
+    layout_test(ui);
 
     // ---- 19. Looks ----
     const auto corner = [](Ui& of) { return of.board->grab().toImage().pixelColor(of.center("d4").toPoint() - QPoint(0, of.board->height() / 8 * 3 / 8)); };

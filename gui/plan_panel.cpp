@@ -178,7 +178,7 @@ void PlanPanel::show_plan(const GamePlan& plan) {
         line.insert(line.begin(), plan.reply);
         from.undo_move();
     }
-    auto* moves = new LineLabel;
+    auto* moves = new LineLabel(4);
     moves->setObjectName("line");
     moves->setText(QString::fromStdString(line_to_san(from, line)));
     moves->clicked = [this, line](int count) { Q_EMIT line_clicked(line, count); };

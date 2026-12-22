@@ -22,6 +22,7 @@ class Engine;
 class Explainer;
 class EvalBar;
 class LineLabel;
+class QScrollArea;
 class QFrame;
 class PlanPanel;
 class Planner;
@@ -163,6 +164,8 @@ private:
     // `grade` is what the card shows for the move; `answer` is the engine's
     // line after it, from the review (shown if no line stands out).
     void show_explanation(int node, Grade grade, const std::vector<Move>& answer);
+    // The graph and the card, on the tabs where they belong.
+    void show_review_top();
     void ask_explanations(int node, Grade grade, bool urgent);
     // The icons in the list of moves: the review's, and quick ones.
     void update_grades();
@@ -281,6 +284,7 @@ private:
     QWidget* reviewBody;        // in the tab: accuracy and the counts
     QWidget* reviewTop;         // under the engine: the graph and the card
     QFrame* reviewCard;
+    QScrollArea* cardScroll;    // around the card: a long explanation scrolls when the window is low
     ReviewGraph* reviewGraph;
     QLabel* gradeIcon;          // the review's icon for the move on the board,
     QLabel* gradeLabel;         // ... its name,

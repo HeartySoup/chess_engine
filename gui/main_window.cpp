@@ -22,6 +22,7 @@
 #include <QPushButton>
 #include <QSaveFile>
 #include <QScrollArea>
+#include <QScrollBar>
 #include <QThread>
 #include <QTimer>
 #include <QSettings>
@@ -115,6 +116,12 @@ public:
     }
 
 protected:
+    // The panel needs another height than before (the review appeared, more
+    // engine lines, ...): so does this, and the window should know.
+    bool event(QEvent* event) override {
+        if (event->type() == QEvent::LayoutRequest) updateGeometry();
+        return QWidget::event(event);
+    }
     void resizeEvent(QResizeEvent*) override {
         const QRect inside = rect().marginsRemoved(MARGINS);
         const int wanted = BoardArea::width_for(inside.height());
@@ -127,8 +134,42 @@ protected:
 
 private:
     static constexpr QMargins MARGINS{ 12, 8, 14, 12 };
-    static constexpr int GAP = 16, PANEL_MIN = 400, PANEL_MAX = 540;
+    static constexpr int GAP = 16, PANEL_MIN = 444, PANEL_MAX = 540;
     QWidget *area, *panel;
+};
+
+// Scrolls what's in it, but only if there isn't enough height: it asks for
+// exactly what its contents need. (A QScrollArea on its own asks for some
+// size that has nothing to do with them, and labels without one are squashed.)
+class FitScroll : public QScrollArea {
+public:
+    explicit FitScroll(QWidget* contents) {
+        setWidget(contents);
+        setWidgetResizable(true);  // as wide as this
+        setFrameShape(QFrame::NoFrame);
+        setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+        setFocusPolicy(Qt::NoFocus);  // the arrow keys stay the board's
+        setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Maximum);
+        contents->installEventFilter(this);
+    }
+    QSize sizeHint() const override {
+        const int needed = widget()->heightForWidth(width());
+        return { 200, needed >= 0 ? needed : widget()->sizeHint().height() };
+    }
+    QSize minimumSizeHint() const override { return { 0, std::min(LOWEST, sizeHint().height()) }; }
+
+protected:
+    void resizeEvent(QResizeEvent* event) override {
+        QScrollArea::resizeEvent(event);
+        if (event->size().width() != event->oldSize().width()) updateGeometry();  // the text wraps differently
+    }
+    bool eventFilter(QObject* object, QEvent* event) override {
+        if (object == widget() && event->type() == QEvent::LayoutRequest) updateGeometry();  // another text
+        return QScrollArea::eventFilter(object, event);
+    }
+
+private:
+    static constexpr int LOWEST = 64;
 };
 
 // One line of text that ends in "..." when it doesn't fit. A normal label
@@ -376,8 +417,8 @@ MainWindow::MainWindow(const QString& engineProgram) {
     }
     punishLabel->setObjectName("explanation");      // (names for the tests)
     bestLabel->setObjectName("bestExplanation");
-    punishLine = new LineLabel;
-    bestLine = new LineLabel;
+    punishLine = new LineLabel(2);
+    bestLine = new LineLabel(2);
     punishLine->setObjectName("line");
     bestLine->setObjectName("line");
     punishLine->clicked = [this](int count) { play_moves(punishMoves.from, punishMoves.moves, count); };
@@ -469,6 +510,7 @@ MainWindow::MainWindow(const QString& engineProgram) {
     cardText->addSpacing(4);
     cardText->addWidget(punishLabel);
     cardText->addWidget(punishLine);
+    cardText->addSpacing(2);
     cardText->addWidget(bestLabel);
     cardText->addWidget(bestLine);
     cardRow->addLayout(cardText, 1);
@@ -477,7 +519,8 @@ MainWindow::MainWindow(const QString& engineProgram) {
     reviewTopColumn->setContentsMargins(0, 0, 0, 0);
     reviewTopColumn->setSpacing(8);
     reviewTopColumn->addWidget(reviewGraph);
-    reviewTopColumn->addWidget(reviewCard);
+    cardScroll = new FitScroll(reviewCard);
+    reviewTopColumn->addWidget(cardScroll);
 
     // ---- The Review tab: how well each side played ----
 
@@ -538,7 +581,7 @@ MainWindow::MainWindow(const QString& engineProgram) {
     tabs->addTab(reviewScroll, "Review");
     auto* gamesPage = new QWidget;
     auto* gamesColumn = new QVBoxLayout(gamesPage);
-    gamesColumn->setContentsMargins(0, 12, 0, 0);
+    gamesColumn->setContentsMargins(0, 12, 6, 0);
     gamesColumn->addWidget(named_label("heading", "Paste a game"));
     gamesColumn->addWidget(pasteBox);
     auto* pasteRow = new QHBoxLayout;
@@ -552,7 +595,13 @@ MainWindow::MainWindow(const QString& engineProgram) {
     gamesColumn->addWidget(gamesHint);
     gamesColumn->addWidget(gameList, 1);
     gamesColumn->addStretch(0);
-    tabs->addTab(gamesPage, "Games");
+    gameList->setMinimumHeight(120);  // a few games, however low the window is
+    auto* gamesScroll = new QScrollArea;
+    gamesScroll->setWidget(gamesPage);
+    gamesScroll->setWidgetResizable(true);
+    gamesScroll->setFrameShape(QFrame::NoFrame);
+    gamesScroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    tabs->addTab(gamesScroll, "Games");
     tabs->addTab(planPanel, "Plan");
 
     auto* buttons = new QHBoxLayout;
@@ -587,6 +636,10 @@ MainWindow::MainWindow(const QString& engineProgram) {
     panelColumn->addLayout(buttons);
     panelColumn->addWidget(reviewButton);
     panelColumn->addLayout(actions);
+
+    // The Games tab is about other games, and the Plan tab about what comes
+    // next: there the room goes to them instead of to the review.
+    connect(tabs, &QTabWidget::currentChanged, this, &MainWindow::show_review_top);
 
     // Side by side. A QMainWindow has one widget in its middle, which holds the rest.
     auto* page = new Page(new BoardArea(evalBar, boardWidget, topBar, bottomBar), panel);
@@ -1339,6 +1392,7 @@ void MainWindow::show_verdict() {
         gradeIcon->setPixmap(grade == Grade::NONE ? QPixmap() : grade_pixmap(grade, 30, this));
     }
     gradeIcon->setVisible(grade != Grade::NONE);
+    if (gradeLabel->text() != head) cardScroll->verticalScrollBar()->setValue(0);  // another move: from the top
     gradeLabel->setText(head);
     // In the grade's color; without a grade, in the normal text color.
     const QString color = grade == Grade::NONE ? QString() : QString("color: %1; ").arg(grade_color(grade).name());
@@ -1348,9 +1402,15 @@ void MainWindow::show_verdict() {
     verdictLabel->setVisible(!more.isEmpty());
     show_explanation(i > 0 || grade != Grade::NONE ? current : Game::ROOT, grade, answer);
     reviewCard->setVisible(!head.isEmpty());
-    reviewTop->setVisible(!reviewCard->isHidden() || !reviewGraph->isHidden());
+    show_review_top();
     // And on the board, in the corner of the square the piece went to.
     boardWidget->set_badge(grade == Grade::NONE ? NO_SQUARE : square, grade);
+}
+
+void MainWindow::show_review_top() {
+    const bool onGames = tabs->currentIndex() == 2, onPlan = tabs->currentWidget() == planPanel;
+    cardScroll->setVisible(!reviewCard->isHidden() && !onPlan);
+    reviewTop->setVisible(!onGames && (!cardScroll->isHidden() || !reviewGraph->isHidden()));
 }
 
 namespace {
