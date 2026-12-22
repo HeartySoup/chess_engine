@@ -46,6 +46,7 @@ set(CORE_FILES
     src/explain.cpp
     src/plan.cpp
     src/squares.cpp
+    src/causes.cpp
     src/setup.cpp
 )
 add_library(chess_core STATIC ${CORE_FILES})
@@ -107,6 +108,9 @@ add_test(NAME plan COMMAND test_plan)
 add_executable(test_squares tests/test_squares.cpp)
 target_link_libraries(test_squares PRIVATE chess_core)
 add_test(NAME squares COMMAND test_squares)
+add_executable(test_causes tests/test_causes.cpp)
+target_link_libraries(test_causes PRIVATE chess_core)
+add_test(NAME causes COMMAND test_causes)
 add_executable(test_setup tests/test_setup.cpp)
 target_link_libraries(test_setup PRIVATE chess_core)
 add_test(NAME setup COMMAND test_setup)
@@ -129,6 +133,10 @@ add_fast_program(explain_check tools/explain_check.cpp)
 # positions out (slow), plan_check compares the plans with that.
 add_fast_program(plan_lines tools/plan_lines.cpp)
 add_fast_program(plan_check tools/plan_check.cpp)
+# ... and which patterns on the board (src/causes.h) go with which ideas.
+add_fast_program(cause_study tools/cause_study.cpp)
+add_fast_program(cause_model tools/cause_model.cpp)
+add_fast_program(cause_test tools/cause_test.cpp)
 
 # Plays two engines against each other, to measure whether a change helps.
 # Windows only: it starts the engines as separate programs. It reads its
