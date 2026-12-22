@@ -58,6 +58,61 @@ static Bitboard upside_down(Bitboard b) {
 int main() {
     init_attack_tables();
 
+    // Where things are heading. A king in the endgame: from d4 (and on) it
+    // would attack the pawn on d5, which no pawn protects.
+    const char* const KINGS = "4k3/5ppp/8/3p4/8/8/5PPP/5K2 w - - 0 1";
+    CHECK_CAUSE(KINGS, "your.king.way_to_center", "yes");
+    CHECK_CAUSE(KINGS, "your.king.pawn_in_reach", "yes");
+    CHECK_CAUSE(KINGS, "your.king_walk.hits_pawn", "d4 c5 e5");
+    CHECK_CAUSE(KINGS, "your.king_walk.center", "c3 d3 e3 f3 d4 f4 c5 e5 f5");
+    CHECK_CAUSE(KINGS, "your.king_walk.stops_passer", "d1 d2 d3 d4");
+    CHECK_CAUSE(KINGS, "their.king_walk.helps_passer", "c4 d4 e4 c5 e5 c6 d6 e6");
+    CHECK_CAUSE(KINGS, "your.king.on_edge", "yes");
+    CHECK_CAUSE(KINGS, "your.king.left_alone", "yes");
+    CHECK_CAUSE(KINGS, "your.king.nothing_to_fear", "yes");
+    CHECK_CAUSE("4k3/5ppp/8/8/3r4/8/5PPP/5K2 w - - 0 1", "your.king.way_to_center", "yes");
+    CHECK_CAUSE("3rk3/5ppp/8/8/8/8/3r1PPP/6K1 w - - 0 1", "your.king.way_to_center", "");
+    CHECK_CAUSE("3rk3/5ppp/8/8/8/8/3r1PPP/6K1 w - - 0 1", "your.king.nothing_to_fear", "");
+    // Castled on opposite sides: the pawns on the g- and h-file can run, and
+    // the pawn on h6 is something to run at.
+    const char* const STORM = "r1bq1rk1/ppp2pp1/2np1n1p/8/8/2N1BP2/PPPQ2PP/2KR1B1R w - - 0 1";
+    CHECK_CAUSE(STORM, "your.pawn.runner", "g2 h2 f3");
+    CHECK_CAUSE(STORM, "your.pawn.runner_free", "g2 h2 f3");
+    CHECK_CAUSE(STORM, "your.pawn.runner_rook", "h2");
+    CHECK_CAUSE(STORM, "your.pawn.runner_two_from_hit", "");
+    CHECK_CAUSE("r1bq1rk1/ppp2pp1/2np1n1p/8/6P1/2N1BP2/PPPQ3P/2KR1B1R w - - 0 1", "your.pawn.runner_ahead", "g4");
+    CHECK_CAUSE(STORM, "their.pawn.hook", "h6");
+    CHECK_CAUSE(STORM, "their.king.pawns_moved", "yes");
+    // e4-e5 attacks the knight on f6, with the pawn on d4 to protect it.
+    const char* const STEP = "r1bqkb1r/ppp1pppp/2n2n2/8/3PP3/8/PPP2PPP/RNBQKBNR w KQkq - 0 1";
+    CHECK_CAUSE(STEP, "your.pawn_step.hits_piece", "d5 e5");
+    CHECK_CAUSE(STEP, "your.pawn_step.guarded", "a3 b3 c3 f3 g3 h3 d5 e5");
+    CHECK_CAUSE(STEP, "your.pawn.can_step_hits_piece", "d4 e4");
+    CHECK_CAUSE(STEP, "their.pawn.center_at_home", "e7");
+    // Only the b-pawn can guard c5, and only the e-pawn d5, which the pawn on
+    // d4 can challenge.
+    const char* const GUARDS = "r2q2k1/1p3ppp/4p3/8/2PP4/2N5/5PPP/R2Q2K1 w - - 0 1";
+    CHECK_CAUSE(GUARDS, "their.one_guard.any", "c4 d4 e4 c5 d5 e5 c6 e6 f6");
+    CHECK_CAUSE(GUARDS, "their.one_guard.can_be_hit", "d4 d5");
+    CHECK_CAUSE(GUARDS, "their.one_guard.minor_looks", "e4 d5");
+    // If the bishop takes on c6, only the b-pawn takes back.
+    const char* const SPANISH = "r1bqkbnr/1ppp1ppp/p1n5/1B2p3/4P3/5N2/PPPP1PPP/RNBQK2R w KQkq - 0 1";
+    CHECK_CAUSE("r1bqkbnr/ppp2ppp/2n5/1B2p3/4P3/5N2/PPPP1PPP/RNBQK2R w KQkq - 0 1", "their.only_pawn_takes_back", "c6");
+    CHECK_CAUSE(SPANISH, "their.only_pawn_takes_back", "");  // (two pawns can)
+    // Queens on d1 and d8 with one pawn, or two, between them.
+    CHECK_CAUSE("3qk3/8/8/8/3P4/8/8/3QK3 w - - 0 1", "queens.one_between", "yes");
+    CHECK_CAUSE("3qk3/3p4/8/8/3P4/8/8/3QK3 w - - 0 1", "queens.one_between", "");
+    CHECK_CAUSE("3qk3/3p4/8/8/3P4/8/8/3QK3 w - - 0 1", "queens.facing", "yes");
+    CHECK_CAUSE("4k3/2q5/8/8/8/8/8/3QK3 w - - 0 1", "queens.facing", "");
+    CHECK_CAUSE("4k3/2q5/8/8/8/8/8/1K1Q4 w - - 0 1", "your.queens.can_offer", "yes");
+    CHECK_CAUSE("4k3/2q5/8/8/8/1P6/8/3QK3 w - - 0 1", "queens.one_between", "");
+    // Knights: to the center, or at a bishop.
+    CHECK_CAUSE("4k3/8/3b4/8/3P4/2N5/8/4K3 w - - 0 1", "your.knight_can_hit_bishop", "c3");
+    CHECK_CAUSE("4k3/8/3b4/5N2/3P4/8/8/4K3 w - - 0 1", "your.knight_takes_bishop", "f5");
+    CHECK_CAUSE("4k3/8/3b4/5N2/3P4/8/8/4K3 w - - 0 1", "their.bishop_by_knight", "d6");
+    CHECK_CAUSE("4k3/8/8/8/3P4/1N6/8/4K3 w - - 0 1", "your.knight_to.pawn_guards", "c5");
+    CHECK_CAUSE("4k3/2p5/8/8/8/5N2/8/4K3 w - - 0 1", "your.knight_to.no_kick", "e5");
+
     // Names are what the study and the plan know causes by.
     std::set<std::string> keys;
     for (const Cause& c : all_causes()) {

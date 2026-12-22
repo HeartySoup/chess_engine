@@ -163,23 +163,23 @@ Bitboard idea_where(const Board& start, Color side, const Idea& idea) {
     return (idea.actors & pieces) | ((idea.actors | idea.about) & pawns) | ((idea.about | idea.squares | to) & ~pieces & ~pawns);
 }
 
-std::vector<Reason> find_reasons(const Board& start, const Idea& idea, int most) {
+std::vector<Match> match_rules(const Board& start, const Idea& idea) {
     // The rules with their causes, looked up once.
-    static const std::vector<std::pair<ReasonRule, const Cause*>> rules = [] {
+    static const std::vector<std::pair<const ReasonRule*, const Cause*>> rules = [] {
         std::map<std::string, const Cause*> byKey;
         for (const Cause& c : all_causes()) byKey[c.key] = &c;
-        std::vector<std::pair<ReasonRule, const Cause*>> all;
-        for (const ReasonRule& r : reason_rules()) all.push_back({r, byKey.count(r.cause) ? byKey[r.cause] : nullptr});
+        std::vector<std::pair<const ReasonRule*, const Cause*>> all;
+        for (const ReasonRule& r : reason_rules()) all.push_back({&r, byKey.count(r.cause) ? byKey[r.cause] : nullptr});
         return all;
     }();
     const Color us = start.side_to_move();
     const Bitboard where = idea_where(start, us, idea);
     const Scene scene(start);
 
-    std::vector<Reason> found;
+    std::vector<Match> found;
     std::vector<int> told;
-    for (const auto& [rule, cause] : rules) {
-        if (int(found.size()) >= most) break;
+    for (const auto& [line, cause] : rules) {
+        const ReasonRule& rule = *line;
         if (rule.idea != idea.kind || !cause || std::find(told.begin(), told.end(), rule.group) != told.end()) continue;
         const Bitboard there = cause->find(scene);
         Bitboard kinds = 0;
@@ -204,16 +204,27 @@ std::vector<Reason> find_reasons(const Board& start, const Idea& idea, int most)
         // else one of the pieces that carry it out.
         if (at & idea.squares) at &= idea.squares;
         else if (at & idea.actors) at &= idea.actors;
-        const Square s = Square(std::countr_zero(at));
-        Reason reason{rule.text, onSquares ? square_bb(s) : 0};
+        found.push_back({line, cause, cause->unit == Unit::BOARD ? NO_SQUARE : Square(std::countr_zero(at))});
+        told.push_back(rule.group);
+    }
+    return found;
+}
+
+std::vector<Reason> find_reasons(const Board& start, const Idea& idea, int most) {
+    std::vector<Reason> found;
+    for (const Match& m : match_rules(start, idea)) {
+        if (int(found.size()) >= most) break;
+        const bool onSquares = m.cause->unit == Unit::PIECE || m.cause->unit == Unit::SQUARE;
+        Reason reason{m.rule->text, onSquares ? square_bb(m.at) : 0};
         auto fill = [&](const std::string& slot, const std::string& with) {
             const std::size_t k = reason.text.find(slot);
             if (k != std::string::npos) reason.text.replace(k, slot.size(), with);
         };
-        fill("{at}", square_to_string(s));
-        fill("{file}", std::string(1, char('a' + file_of(s))));
+        if (m.at != NO_SQUARE) {
+            fill("{at}", square_to_string(m.at));
+            fill("{file}", std::string(1, char('a' + file_of(m.at))));
+        }
         found.push_back(std::move(reason));
-        told.push_back(rule.group);
     }
     return found;
 }

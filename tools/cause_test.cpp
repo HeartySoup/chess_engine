@@ -3,9 +3,10 @@
 // engine play it out again. If the cause matters, the idea should go too.
 //
 // But any change disturbs the play. So each position is changed a few times
-// (a pawn or piece moved a little, a pawn added or taken away), and for every
+// (a king, piece or pawn moved a little, a pawn added or taken away), and for every
 // link the changes that took the cause away are held against those in the same
-// position that left it. What counts is the difference between the two:
+// position that left it. A king's move is only held against other moves of a
+// king. What counts is the difference between the two:
 //
 //   kept   how often the idea was still there after a change that left the cause
 //   gone   ... and after one that took it away
@@ -19,12 +20,14 @@
 // second cause that has to be there too (as in cause_model's output).
 // POSITIONS was written by "plan_lines --only-ref".
 
+#include <array>
 #include <cmath>
 #include <cstdio>
 #include <map>
 #include <mutex>
 #include <random>
 
+#include "board_change.h"
 #include "cause_data.h"
 #include "play_out.h"
 
@@ -40,56 +43,6 @@ int kind_of(const Board& b, Square s) {
     return p == NO_PIECE ? 3 : color_of(p) != b.side_to_move() ? 2 : type_of(p) == PAWN ? 1 : 0;
 }
 
-// One change: the piece on `from` goes to `to`; without a `from` a pawn is
-// added, without a `to` one is taken away.
-struct Change { Piece piece; Square from, to; };
-std::string apply(const Board& b, const Change& c) {
-    Piece at[64];
-    for (int s = 0; s < 64; ++s) at[s] = b.piece_on(Square(s));
-    if (c.from != NO_SQUARE) at[c.from] = NO_PIECE;
-    if (c.to != NO_SQUARE) at[c.to] = c.piece;
-    std::string fen;
-    for (int r = 7; r >= 0; --r) {
-        int empty = 0;
-        for (int f = 0; f < 8; ++f) {
-            const Piece p = at[r * 8 + f];
-            if (p == NO_PIECE) { ++empty; continue; }
-            if (empty) fen += char('0' + empty);
-            empty = 0;
-            fen += "PNBRQKpnbrqk"[p];
-        }
-        if (empty) fen += char('0' + empty);
-        if (r) fen += '/';
-    }
-    // Castling stays possible if the king and rook are where they were.
-    std::string rights;
-    const int have = b.castling_rights();
-    const std::pair<int, std::pair<int, char>> CORNERS[] = {{WHITE_OO, {7, 'K'}}, {WHITE_OOO, {0, 'Q'}}, {BLACK_OO, {63, 'k'}}, {BLACK_OOO, {56, 'q'}}};
-    for (const auto& [flag, corner] : CORNERS)
-        if ((have & flag) && at[corner.first] == b.piece_on(Square(corner.first))) rights += corner.second;
-    return fen + (b.side_to_move() == WHITE ? " w " : " b ") + (rights.empty() ? "-" : rights) + " - 0 20";
-}
-
-std::vector<Change> changes(const Board& b, Square keep) {
-    std::vector<Change> all;
-    for (int s = 0; s < 64; ++s) {
-        const Piece p = b.piece_on(Square(s));
-        if (p == NO_PIECE || type_of(p) == KING || Square(s) == keep) continue;
-        for (int t = 0; t < 64; ++t) {
-            const int df = std::abs((s & 7) - (t & 7)), dr = std::abs((s >> 3) - (t >> 3));
-            if (s == t || Square(t) == keep || b.piece_on(Square(t)) != NO_PIECE || std::max(df, dr) > 2) continue;
-            if (type_of(p) == PAWN && (df + dr > 1 || t < 8 || t >= 56)) continue;
-            all.push_back({p, Square(s), Square(t)});
-        }
-        if (type_of(p) == PAWN) all.push_back({p, Square(s), NO_SQUARE});
-    }
-    for (Color c : {WHITE, BLACK}) {
-        if (std::popcount(b.pieces(c, PAWN)) >= 8) continue;
-        for (int t = 8; t < 56; ++t)
-            if (b.piece_on(Square(t)) == NO_PIECE && Square(t) != keep && (c == WHITE ? t < 48 : t >= 16)) all.push_back({make_piece(c, PAWN), NO_SQUARE, Square(t)});
-    }
-    return all;
-}
 struct Tally {
     int positions = 0;       // with a change of each kind
     int takenAway = 0;       // changes that took it away, for picking the next ones
@@ -188,18 +141,22 @@ int main(int argc, char** argv) {
                 if (is_mate_score(before.score)) continue;
                 // What each change does to each link: 0 leaves the cause, 1
                 // takes it away, 2 touches the piece itself, which says nothing.
-                struct Option { Change change; std::vector<char> does; };
+                struct Option { Change change; std::vector<char> does; bool king; };
                 std::vector<Option> options;
                 std::vector<Change> all = changes(b, NO_SQUARE);
                 std::shuffle(all.begin(), all.end(), random);
                 Board changed;
+                // At least 80, and more as long as there's a cause that none
+                // of them takes away.
+                std::vector<char> away(active.size());
                 for (const Change& c : all) {
-                    if (options.size() >= 80) break;
+                    if (options.size() >= 80 && std::find(away.begin(), away.end(), 0) == away.end()) break;
                     if (!changed.set_fen(apply(b, c)) || changed.in_check() != b.in_check()) continue;
                     const auto then = causes_of(changed, which);
-                    Option o{c, std::vector<char>(active.size())};
+                    Option o{c, std::vector<char>(active.size()), type_of(c.piece) == KING};
                     for (std::size_t k = 0; k < active.size(); ++k)
                         o.does[k] = active[k].s != NO_SQUARE && (c.from == active[k].s || c.to == active[k].s) ? 2 : !holds(links[active[k].link], then, active[k].s);
+                    for (std::size_t k = 0; k < active.size(); ++k) away[k] |= o.does[k] == 1;
                     options.push_back(std::move(o));
                 }
                 std::vector<double> need(active.size());
@@ -210,7 +167,8 @@ int main(int argc, char** argv) {
                 // Everything here was tested often enough.
                 if (*std::max_element(need.begin(), need.end()) <= 0.02) continue;
                 std::vector<const Option*> picked;
-                std::vector<int> taken(active.size()), left(active.size());
+                std::vector<int> taken(active.size());
+                std::vector<std::array<int, 2>> takenBy(active.size()), leftBy(active.size());  // [by a king's move]
                 for (int tries = 0; int(picked.size()) < CHANGES && tries < 10 && !options.empty(); ++tries) {
                     double best = 0;
                     Option* choice = nullptr;
@@ -228,7 +186,7 @@ int main(int argc, char** argv) {
                         for (Option& o : options) {
                             if (o.does.empty()) continue;
                             double worth = 0;
-                            for (std::size_t k = 0; k < active.size(); ++k) if (o.does[k] == 0 && taken[k] && !left[k]) worth += need[k];
+                            for (std::size_t k = 0; k < active.size(); ++k) if (o.does[k] == 0 && takenBy[k][o.king] && !leftBy[k][o.king]) worth += need[k];
                             if (worth > most_needed) { most_needed = worth; choice = &o; }
                         }
                     }
@@ -241,12 +199,14 @@ int main(int argc, char** argv) {
                     if (r.pv.empty() || is_mate_score(r.score) || std::abs(r.score - before.score) > 100) { choice->does.clear(); continue; }
                     for (std::size_t k = 0; k < active.size(); ++k) {
                         taken[k] += choice->does[k] == 1;
-                        left[k] += choice->does[k] == 0;
+                        takenBy[k][choice->king] += choice->does[k] == 1;
+                        leftBy[k][choice->king] += choice->does[k] == 0;
                     }
                     picked.push_back(new Option(*choice));
                     choice->does.clear();
                 }
-                std::vector<double> kept(active.size()), gone(active.size()), keptN(active.size()), goneN(active.size());
+                using Two = std::array<double, 2>;  // without and with a king's move
+                std::vector<Two> kept(active.size()), gone(active.size()), keptN(active.size()), goneN(active.size());
                 std::string shown;
                 for (const Option* o : picked) {
                     changed.set_fen(apply(b, o->change));
@@ -257,8 +217,8 @@ int main(int argc, char** argv) {
                         const Square s = active[k].s;
                         const bool there = s == NO_SQUARE ? then.any[l.effect] : then.where[l.effect] >> (black ? s ^ 56 : s) & 1;
                         if (o->does[k] == 2) continue;
-                        (o->does[k] ? gone : kept)[k] += there;
-                        (o->does[k] ? goneN : keptN)[k] += 1;
+                        (o->does[k] ? gone : kept)[k][o->king] += there;
+                        (o->does[k] ? goneN : keptN)[k][o->king] += 1;
                         if (!show.empty() && all_causes()[l.cause].key == show)
                             shown += "    " + l.text + (s == NO_SQUARE ? "" : " " + square_to_string(s)) + (o->does[k] ? "\n      gone: " : "\n      kept: ") + changed.fen() + (there ? "  idea" : "  no idea") + "\n";
                     }
@@ -268,9 +228,13 @@ int main(int argc, char** argv) {
                 if (!shown.empty()) std::printf("%s\n%s", b.fen().c_str(), shown.c_str());
                 for (std::size_t k = 0; k < active.size(); ++k) {
                     Tally& a = tally[active[k].link];
-                    a.takenAway += int(goneN[k]);
-                    if (!goneN[k] || !keptN[k]) continue;
-                    const double x = kept[k] / keptN[k], y = gone[k] / goneN[k];
+                    a.takenAway += int(goneN[k][0] + goneN[k][1]);
+                    double x = 0, y = 0;
+                    int ways = 0;
+                    for (int w : {0, 1}) if (goneN[k][w] && keptN[k][w]) { x += kept[k][w] / keptN[k][w]; y += gone[k][w] / goneN[k][w]; ++ways; }
+                    if (!ways) continue;
+                    x /= ways;
+                    y /= ways;
                     ++a.positions;
                     a.kept += x;
                     a.gone += y;

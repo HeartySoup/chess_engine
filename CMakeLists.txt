@@ -145,6 +145,7 @@ add_fast_program(plan_check tools/plan_check.cpp)
 add_fast_program(cause_study tools/cause_study.cpp)
 add_fast_program(cause_model tools/cause_model.cpp)
 add_fast_program(cause_test tools/cause_test.cpp)
+add_fast_program(cause_together tools/cause_together.cpp)
 
 # Plays two engines against each other, to measure whether a change helps.
 # Windows only: it starts the engines as separate programs. It reads its

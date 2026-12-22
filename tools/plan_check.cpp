@@ -5,6 +5,7 @@
 //   plan_check FILE --suite [odd|even] [--missed THEME]   for the Strategic Test Suite: how often the plan talks
 //                                   about the suite's theme, there and in the other themes
 //   plan_check [FILE] --told        what the plan would tell: how often it's right, and has a reason (reasons.h)
+//   plan_check [FILE] --causes      is an idea right more often when more causes point to it?
 //   plan_check [FILE] --cards N     the ideas of every Nth position as the app's cards, to read
 //   plan_check [FILE] --features    one line per idea found, to fit choose_ideas' numbers with
 //   plan_check [FILE] --weak        one line per hole and weak pawn on the board, to fit weaknesses' numbers with
@@ -232,6 +233,28 @@ void check_told(const std::vector<Case>& cases) {
     }
 }
 
+// Is an idea more often right when more causes point to it? By how sure the
+// plan is without looking at the causes, and by how many there are.
+void check_causes(const std::vector<Case>& cases) {
+    constexpr int STEPS = 5, MOST = 5;
+    int number[STEPS + 1][MOST] = {}, right[STEPS + 1][MOST] = {};
+    for (const Case& c : cases) {
+        const std::vector<Idea> truth = find_ideas(c.start, to_quiet_end(c.start, c.reference));
+        for (const Idea& i : told_ideas(c, 0)) {
+            const int step = std::min(int(i.weight * STEPS), STEPS - 1), causes = std::min(int(match_rules(c.start, i).size()), MOST - 1);
+            for (int k : {step, STEPS}) { ++number[k][causes]; right[k][causes] += among(truth, i); }
+        }
+    }
+    std::printf("%-16s", "causes there:");
+    for (int m = 0; m < MOST; ++m) std::printf("%15d", m);
+    for (int k = 0; k <= STEPS; ++k) {
+        if (k == STEPS) std::printf("\n%-16s", "all");
+        else std::printf("\nsure %3d - %3d%%  ", 100 * k / STEPS, 100 * (k + 1) / STEPS);
+        for (int m = 0; m < MOST; ++m) if (number[k][m]) std::printf("  %4.0f%% (%5d)", 100.0 * right[k][m] / number[k][m], number[k][m]); else std::printf("%15s", "");
+    }
+    std::printf("\n");
+}
+
 void print_cards(const std::vector<Case>& cases, int every) {
     for (std::size_t k = 0; k < cases.size(); k += every) {
         const Case& c = cases[k];
@@ -251,6 +274,7 @@ int main(int argc, char** argv) {
     std::string file = "data/plan_dev.txt", showKind, showWhat, half, missed;
     int showCount = 5;
     int cards = 0;
+    bool causes = false;
     bool features = false, suite = false, told = false, weak = false;
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i];
@@ -262,6 +286,7 @@ int main(int argc, char** argv) {
         else if (a == "odd" || a == "even") half = a;
         else if (a == "--missed" && i + 1 < argc) missed = argv[++i];
         else if (a == "--told") told = true;
+        else if (a == "--causes") causes = true;
         else if (a == "--cards" && i + 1 < argc) cards = std::atoi(argv[++i]);
         else if (a == "--features") features = true;
         else if (a == "--weak") weak = true;
@@ -274,6 +299,7 @@ int main(int argc, char** argv) {
     if (!missed.empty()) { show_missed(cases, missed); return 0; }
     if (suite) { check_suite(cases); return 0; }
     if (weak) { list_weaknesses(cases); return 0; }
+    if (causes) { check_causes(cases); return 0; }
     if (cards > 0) { print_cards(cases, cards); return 0; }
     if (told) { check_told(cases); check_weaknesses(cases); return 0; }
     if (features) {

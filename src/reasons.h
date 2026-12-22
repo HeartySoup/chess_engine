@@ -3,6 +3,7 @@
 #include <vector>
 
 #include "board.h"
+#include "causes.h"
 #include "plan.h"
 
 // ---------------------------------------------------------------------------
@@ -36,6 +37,16 @@ const std::vector<ReasonRule>& reason_rules();  // the ones to tell first come f
 // The reasons for an idea of the side to move in `start`, at most `most`.
 // Empty if none of the proven ones is there.
 std::vector<Reason> find_reasons(const Board& start, const Idea& idea, int most = 2);
+
+// The same before it's put into words: for each group of the table that says
+// something about this idea, the first rule that holds, and where. NO_SQUARE
+// for a cause that isn't about one place.
+struct Match {
+    const ReasonRule* rule;
+    const Cause* cause;
+    Square at;
+};
+std::vector<Match> match_rules(const Board& start, const Idea& idea);
 
 // Where an idea happens, on the board at the start: the pieces of `side` that
 // carry it out, and the enemy pieces and empty squares it aims at or goes to.
