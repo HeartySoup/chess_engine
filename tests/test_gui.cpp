@@ -286,7 +286,16 @@ static void plan_test(Ui& ui) {
         QCoreApplication::processEvents();
     };
     // (Qt shows new labels only when it next handles events, so give it a moment.)
-    const auto planned = [&] { const bool done = wait_until([&] { return !planner->running(); }, 60000); run_for(30); return done; };
+    const auto planned = [&] { const bool done = wait_until([&] { return !planner->running(); }, 60000); run_for(150); return done; };  // (the layout takes a moment)
+
+    // All text of the plan is shown whole, at several widths of the window.
+    const auto shown_whole = [&](const char* name) {
+        for (QLabel* l : tabs->currentWidget()->findChildren<QLabel*>())
+            if (l->isVisible() && l->wordWrap() && l->height() < l->heightForWidth(l->width())) {
+                std::printf("FAIL %s: \"%.60s\" is %d high, needs %d\n", name, l->text().toStdString().c_str(), l->height(), l->heightForWidth(l->width()));
+                ++failures;
+            }
+    };
 
     // White forks the king and the queen with 1. Nd5+.
     ui.load("8/2q1k1pp/8/8/8/2N5/PP3PPP/6K1 w - - 0 1");
@@ -316,6 +325,13 @@ static void plan_test(Ui& ui) {
     CHECK(ui.shows("It's White's turn, so this is the plan after the best move, 6. "));
     CHECK(!headline().isEmpty()); ui.picture("plan_black");
     ui.button("Plan for White")->click(); CHECK(planned()); CHECK(!visible("It's White's turn")); ui.picture("plan_white");
+    shown_whole("Ruy Lopez");
+    const QSize size = ui.window.size();
+    for (int width : {1000, 1200, 1300, 1375, 1500, 1920}) {
+        ui.window.resize(width, 1000); run_for(80);
+        ui.button("Plan for White")->click(); CHECK(planned()); shown_whole(("made at a width of " + std::to_string(width)).c_str());
+    }
+    ui.window.resize(size); run_for(80);
     std::printf("Ruy Lopez, White: %s\n", headline().toStdString().c_str());
     for (QWidget* w : parts()) std::printf("  %s\n", said(w).toStdString().c_str());
     // Ideas are cards, with a reason where there is a proven one: always the

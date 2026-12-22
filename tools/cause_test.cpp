@@ -210,7 +210,7 @@ int main(int argc, char** argv) {
                 // Everything here was tested often enough.
                 if (*std::max_element(need.begin(), need.end()) <= 0.02) continue;
                 std::vector<const Option*> picked;
-                std::vector<int> taken(active.size());
+                std::vector<int> taken(active.size()), left(active.size());
                 for (int tries = 0; int(picked.size()) < CHANGES && tries < 10 && !options.empty(); ++tries) {
                     double best = 0;
                     Option* choice = nullptr;
@@ -220,6 +220,18 @@ int main(int argc, char** argv) {
                         for (std::size_t k = 0; k < active.size(); ++k) if (o.does[k] == 1) worth += taken[k] ? need[k] * 0.1 : need[k];
                         if (worth > best) { best = worth; choice = &o; }
                     }
+                    // Something to hold them against: a cause that was taken
+                    // away needs a change that leaves it too. With many links
+                    // that comes by itself, with few it doesn't.
+                    if (!picked.empty() && (!choice || int(picked.size()) == CHANGES - 1)) {
+                        double most_needed = 0;
+                        for (Option& o : options) {
+                            if (o.does.empty()) continue;
+                            double worth = 0;
+                            for (std::size_t k = 0; k < active.size(); ++k) if (o.does[k] == 0 && taken[k] && !left[k]) worth += need[k];
+                            if (worth > most_needed) { most_needed = worth; choice = &o; }
+                        }
+                    }
                     if (!choice) break;
                     // Not a change that gives something away: the game has to
                     // stay about as good for both sides.
@@ -227,7 +239,10 @@ int main(int argc, char** argv) {
                     tt.clear();
                     const SearchReport r = over(changed) ? SearchReport{} : look(changed, 30000, 1, tt);
                     if (r.pv.empty() || is_mate_score(r.score) || std::abs(r.score - before.score) > 100) { choice->does.clear(); continue; }
-                    for (std::size_t k = 0; k < active.size(); ++k) taken[k] += choice->does[k] == 1;
+                    for (std::size_t k = 0; k < active.size(); ++k) {
+                        taken[k] += choice->does[k] == 1;
+                        left[k] += choice->does[k] == 0;
+                    }
                     picked.push_back(new Option(*choice));
                     choice->does.clear();
                 }

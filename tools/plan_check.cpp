@@ -4,7 +4,8 @@
 //   plan_check [FILE] [--show IDEA hit|miss [COUNT]]
 //   plan_check FILE --suite [odd|even] [--missed THEME]   for the Strategic Test Suite: how often the plan talks
 //                                   about the suite's theme, there and in the other themes
-//   plan_check [FILE] --told        what the plan would tell: how often it's right
+//   plan_check [FILE] --told        what the plan would tell: how often it's right, and has a reason (reasons.h)
+//   plan_check [FILE] --cards N     the ideas of every Nth position as the app's cards, to read
 //   plan_check [FILE] --features    one line per idea found, to fit choose_ideas' numbers with
 //   plan_check [FILE] --weak        one line per hole and weak pawn on the board, to fit weaknesses' numbers with
 //
@@ -26,6 +27,7 @@
 #include "bitboard.h"
 #include "notation.h"
 #include "plan.h"
+#include "reasons.h"
 #include "squares.h"
 
 namespace {
@@ -209,22 +211,36 @@ void check_weaknesses(const std::vector<Case>& cases) {
 
 // How often what the plan tells is what the reference did.
 void check_told(const std::vector<Case>& cases) {
-    int number[IDEA_NB + 1][2] = {}, right[IDEA_NB + 1][2] = {}, with = 0;
+    int number[IDEA_NB + 1][2] = {}, right[IDEA_NB + 1][2] = {}, reason[IDEA_NB + 1] = {}, with = 0;
     for (const Case& c : cases) {
         const std::vector<Idea> truth = find_ideas(c.start, to_quiet_end(c.start, c.reference));
         bool any = false;
         for (const Idea& i : told_ideas(c, IDEA_POSSIBLE)) {
             const int group = i.weight < IDEA_LIKELY;
             any = any || !group;
-            for (int k : {int(i.kind), IDEA_NB}) { ++number[k][group]; right[k][group] += among(truth, i); }
+            const bool because = !find_reasons(c.start, i).empty();
+            for (int k : {int(i.kind), IDEA_NB}) { ++number[k][group]; right[k][group] += among(truth, i); reason[k] += because; }
         }
         with += any;
     }
-    std::printf("%zu positions, %.0f%% with a likely idea\n\n%-22s %14s %18s\n", cases.size(), 100.0 * with / cases.size(), "idea", "likely: right", "possible: right");
+    std::printf("%zu positions, %.0f%% with a likely idea\n\n%-22s %14s %18s %14s\n", cases.size(), 100.0 * with / cases.size(), "idea", "likely: right", "possible: right", "with a reason");
     for (int k = 0; k <= IDEA_NB; ++k) {
         std::printf("%-22s", k == IDEA_NB ? "all" : idea_name(IdeaKind(k)));
         for (int g : {0, 1}) std::printf(" %8d %4.0f%%", number[k][g], number[k][g] ? 100.0 * right[k][g] / number[k][g] : 0.0);
-        std::printf("\n");
+        const int all = number[k][0] + number[k][1];
+        std::printf(" %8.0f%%\n", all ? 100.0 * reason[k] / all : 0.0);
+    }
+}
+
+void print_cards(const std::vector<Case>& cases, int every) {
+    for (std::size_t k = 0; k < cases.size(); k += every) {
+        const Case& c = cases[k];
+        std::printf("%s\n", c.start.fen().c_str());
+        for (const Idea& i : told_ideas(c, IDEA_POSSIBLE)) {
+            const char* word = "  Because  ";
+            for (const Reason& r : find_reasons(c.start, i)) { std::printf("%s%s.\n", word, r.text.c_str()); word = "      and  "; }
+            std::printf("%s%s.\n      How  %s\n\n", word[2] == 'B' ? "      Aim  " : "       So  ", i.goal.c_str(), i.how.c_str());
+        }
     }
 }
 
@@ -234,6 +250,7 @@ int main(int argc, char** argv) {
     init_attack_tables();
     std::string file = "data/plan_dev.txt", showKind, showWhat, half, missed;
     int showCount = 5;
+    int cards = 0;
     bool features = false, suite = false, told = false, weak = false;
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i];
@@ -245,6 +262,7 @@ int main(int argc, char** argv) {
         else if (a == "odd" || a == "even") half = a;
         else if (a == "--missed" && i + 1 < argc) missed = argv[++i];
         else if (a == "--told") told = true;
+        else if (a == "--cards" && i + 1 < argc) cards = std::atoi(argv[++i]);
         else if (a == "--features") features = true;
         else if (a == "--weak") weak = true;
         else file = a;
@@ -256,6 +274,7 @@ int main(int argc, char** argv) {
     if (!missed.empty()) { show_missed(cases, missed); return 0; }
     if (suite) { check_suite(cases); return 0; }
     if (weak) { list_weaknesses(cases); return 0; }
+    if (cards > 0) { print_cards(cases, cards); return 0; }
     if (told) { check_told(cases); check_weaknesses(cases); return 0; }
     if (features) {
         // Which position, which idea, was it true, and what choose_ideas can

@@ -15,7 +15,9 @@
 // that the cause was gone, and strong play then dropped the idea clearly more
 // often than after a like change that left the cause there. All of them passed
 // it twice: in the big study (tools/cause_test.cpp and cause_report.py), and
-// again on positions that the study hadn't seen.
+// again on 6,000 positions that the study hadn't seen, or 14,000 for those
+// that come up rarely (tools/card_check.py).
+// There, the idea stayed 43% of the time with the cause and 14% without it.
 // ---------------------------------------------------------------------------
 
 // Which squares a cause has to be on, to be a reason: those of the idea's own
