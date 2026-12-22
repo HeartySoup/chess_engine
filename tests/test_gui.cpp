@@ -362,6 +362,10 @@ static void layout_test(Ui& ui) {
     const auto check = [&](const char* name) {
         for (const QSize size : {QSize(1280, 820), QSize(1920, 1000), QSize(1000, 680), QSize(700, 400)}) {
             ui.window.resize(size); run_for(80);
+            // The engine may have just written something: let the panel make room for
+            // it first, as it does before the next picture on the screen. (Each round
+            // reaches one level further out.)
+            for (int i = 0; i < 10; ++i) QCoreApplication::sendPostedEvents(nullptr, QEvent::LayoutRequest);
             const std::string at = std::string(name) + "_" + std::to_string(size.width());
             for (QWidget* w : panel->findChildren<QWidget*>()) {
                 if (!w->isVisible()) continue;

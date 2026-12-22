@@ -13,7 +13,7 @@
 // One play-out says something about all links in its position. The changes are
 // picked to take away the causes that have been tested least so far.
 //
-//   cause_test LINKS POSITIONS [--positions N] [--nodes N] [--threads N] [--out FILE] [--show CAUSE]
+//   cause_test LINKS POSITIONS [--positions N] [--skip N] [--nodes N] [--threads N] [--out FILE] [--show CAUSE]
 //
 // LINKS has a line for each link to test: effect, about, cause, and maybe a
 // second cause that has to be there too (as in cause_model's output).
@@ -106,18 +106,19 @@ int main(int argc, char** argv) {
     std::vector<std::string> files;
     std::string outFile = "data/cause_test.tsv", show;
     int threads = std::max(1, int(std::thread::hardware_concurrency()) - 3);
-    std::size_t most = 6000;
+    std::size_t most = 6000, skip = 0;
     std::uint64_t nodes = 100000;
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i];
         if (a == "--threads" && i + 1 < argc) threads = std::atoi(argv[++i]);
         else if (a == "--positions" && i + 1 < argc) most = std::strtoull(argv[++i], nullptr, 10);
+        else if (a == "--skip" && i + 1 < argc) skip = std::strtoull(argv[++i], nullptr, 10);
         else if (a == "--nodes" && i + 1 < argc) nodes = std::strtoull(argv[++i], nullptr, 10);
         else if (a == "--out" && i + 1 < argc) outFile = argv[++i];
         else if (a == "--show" && i + 1 < argc) show = argv[++i];
         else files.push_back(a);
     }
-    if (files.size() != 2) { std::printf("cause_test LINKS POSITIONS [--positions N] [--nodes N] [--threads N] [--out FILE] [--show CAUSE]\n"); return 1; }
+    if (files.size() != 2) { std::printf("cause_test LINKS POSITIONS [--positions N] [--skip N] [--nodes N] [--threads N] [--out FILE] [--show CAUSE]\n"); return 1; }
 
     std::map<std::string, int> causeNumber;
     for (std::size_t c = 0; c < all_causes().size(); ++c) causeNumber[all_causes()[c].key] = int(c);
@@ -138,11 +139,11 @@ int main(int argc, char** argv) {
         links.push_back(l);
     }
     const std::vector<Position> positions = read(files[1]);
-    most = std::min(most, positions.size());
+    most = std::min(skip + most, positions.size());
 
     std::vector<Tally> tally(links.size());
     std::mutex counting;
-    std::atomic<std::size_t> next{0};
+    std::atomic<std::size_t> next{skip};
     std::vector<std::thread> pool;
     for (int t = 0; t < threads; ++t)
         pool.emplace_back([&] {
@@ -206,6 +207,8 @@ int main(int argc, char** argv) {
                     const std::lock_guard<std::mutex> lock(counting);
                     for (std::size_t k = 0; k < active.size(); ++k) need[k] = tally[active[k].link].takenAway >= WANTED * 2 ? 0.02 : 1.0 / (4 + tally[active[k].link].takenAway);
                 }
+                // Everything here was tested often enough.
+                if (*std::max_element(need.begin(), need.end()) <= 0.02) continue;
                 std::vector<const Option*> picked;
                 std::vector<int> taken(active.size());
                 for (int tries = 0; int(picked.size()) < CHANGES && tries < 10 && !options.empty(); ++tries) {

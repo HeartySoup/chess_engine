@@ -3,6 +3,9 @@
 // compares every cause with everything the side did there.
 //
 //   cause_study FILE [--threads N] [--out FILE]
+//   cause_study FILE --explain REASONS [--show IDEA COUNT]
+//                 how many ideas have one of the proven reasons (from
+//                 tools/cause_report.py), and what a card would say
 //
 // A pattern that is often there when an idea is there proves nothing: knights
 // are moved often, with or without a hole to go to. So a cause is compared
@@ -97,22 +100,99 @@ Counts coarse(Unit u, const Counts& fine, int level) {
     return c;
 }
 
+// The reasons that held up, and how often one of them is there when an idea
+// is. Conditions ("your pawn is passed") are left out: they're no news.
+void explain(const std::string& file, const std::string& reasons, const std::string& show, int count, int threads) {
+    static const char* const KINDS[] = {"your piece", "your pawn", "their piece or pawn", "empty square", "position"};
+    struct Reason { int cause, second, effect, kind; double share; };
+    std::vector<Reason> all;
+    std::ifstream in(reasons);
+    std::string text;
+    auto cause_at = [](const std::string& key) {
+        for (std::size_t c = 0; c < all_causes().size(); ++c) if (all_causes()[c].key == key) return int(c);
+        return -1;
+    };
+    while (std::getline(in, text)) {
+        std::vector<std::string> part(1);
+        for (char ch : text) { if (ch == '\t') part.emplace_back(); else part.back() += ch; }
+        if (part[0] != "reason") continue;
+        Reason r{cause_at(part[3]), cause_at(part[4]), -1, 0, 1 - std::atof(part[7].c_str()) / std::atof(part[6].c_str())};
+        for (int e = 0; e < EFFECT_NB; ++e) if (effect_name(e) == part[1]) r.effect = e;
+        for (int k = 0; k < 5; ++k) if (part[2] == KINDS[k]) r.kind = k;
+        all.push_back(r);
+    }
+    std::sort(all.begin(), all.end(), [](const Reason& a, const Reason& b) { return a.share > b.share; });
+    const std::vector<Position> positions = read(file);
+    const Data d = load(file, threads);
+    int ideas[EFFECT_NB] = {}, explained[EFFECT_NB] = {};
+    double number[EFFECT_NB] = {};
+    for (std::size_t p = 0; p < positions.size(); ++p) {
+        const Row& row = d.rows[p];
+        for (int e = 0; e < EFFECT_NB; ++e) {
+            if (!row.any[e]) continue;
+            ++ideas[e];
+            std::vector<int> found;
+            std::string said;
+            for (const Reason& r : all) {
+                if (r.effect != e || std::find(found.begin(), found.end(), r.cause) != found.end()) continue;
+                Bitboard where = d.causes[r.cause][p];
+                if (r.second >= 0) where = r.kind == 4 ? (where && d.causes[r.second][p] ? where : 0) : where & d.causes[r.second][p];
+                if (r.kind != 4) {
+                    Bitboard kind = 0;
+                    for (int s = 0; s < 64; ++s) {
+                        const int what = row.square[s] / 128;
+                        if ((what == 12 ? 3 : what >= 6 ? 2 : what == 0 ? 1 : 0) == r.kind) kind |= Bitboard{1} << s;
+                    }
+                    where &= row.where[e] & kind;
+                }
+                if (!where) continue;
+                found.push_back(r.cause);
+                if (found.size() <= 3) {
+                    said += "\n      because: " + all_causes()[r.cause].text;
+                    if (r.kind != 4) said += " (" + square_to_string(Square(std::countr_zero(where) ^ (positions[p].start.side_to_move() == BLACK ? 56 : 0))) + ")";
+                }
+            }
+            explained[e] += !found.empty();
+            number[e] += double(found.size());
+            if (effect_name(e) == show && count > 0) {
+                --count;
+                std::string what;
+                if (e < IDEA_NB)
+                    for (const Idea& i : find_ideas(positions[p].start, to_quiet_end(positions[p].start, positions[p].line))) if (int(i.kind) == e) { what = i.text; break; }
+                std::printf("%s\n   %s\n   %s: %s%s\n\n", positions[p].start.fen().c_str(), line_to_san(positions[p].start, positions[p].line).c_str(), show.c_str(), what.c_str(), said.empty() ? "\n      (no proven reason)" : said.c_str());
+            }
+        }
+    }
+    if (!show.empty()) return;
+    int sum[2] = {}, with[2] = {};
+    for (int e = 0; e < EFFECT_NB; ++e) {
+        if (!ideas[e]) continue;
+        if (e < EVENTS) { sum[e >= THEIR_IDEAS] += ideas[e]; with[e >= THEIR_IDEAS] += explained[e]; }
+        std::printf("%-40s %6d  with a reason %3.0f%%, %.1f on average\n", effect_name(e).c_str(), ideas[e], 100.0 * explained[e] / ideas[e], number[e] / ideas[e]);
+    }
+    std::printf("\nplan ideas with a proven reason: %.0f%% of %d; the other side's: %.0f%% of %d\n", 100.0 * with[0] / sum[0], sum[0], 100.0 * with[1] / sum[1], sum[1]);
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
     init_attack_tables();
-    std::string file = "data/cause_dev.txt", outFile = "data/causes.tsv";
+    std::string file = "data/cause_dev.txt", outFile = "data/causes.tsv", reasons, show;
+    int count = 0;
     int threads = std::max(1, int(std::thread::hardware_concurrency()) - 2);
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i];
         if (a == "--threads" && i + 1 < argc) threads = std::atoi(argv[++i]);
         else if (a == "--out" && i + 1 < argc) outFile = argv[++i];
+        else if (a == "--explain" && i + 1 < argc) reasons = argv[++i];
+        else if (a == "--show" && i + 2 < argc) { show = argv[++i]; count = std::atoi(argv[++i]); }
         else if (a == "--list") {
             for (const Cause& c : all_causes()) std::printf("%-34s %s\n", c.key.c_str(), c.text.c_str());
             std::printf("%zu causes\n", all_causes().size());
             return 0;
         } else file = a;
     }
+    if (!reasons.empty()) { explain(file, reasons, show, count, threads); return 0; }
     const std::vector<Cause>& causes = all_causes();
     const Data d = load(file, threads);
 
