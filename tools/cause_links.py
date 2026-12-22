@@ -4,8 +4,8 @@
   cause_study data/cause_test.txt --out data/links_test.tsv
   python tools/cause_links.py data/links_dev.tsv data/links_test.tsv [IDEA]
 
-With 690 causes and 36 ideas, 25,000 pairs are looked at, and hundreds of them
-look good by luck. A link counts as found if it's beyond what luck would give
+With 821 causes and 153 ideas and events, 125,000 pairs are looked at, and
+thousands of them look good by luck. A link counts as found if it's beyond what luck would give
 among that many (Benjamini-Hochberg, 1 in 1,000 wrong), and as confirmed if
 the second set of positions, which wasn't used for anything before, shows it
 too. Small effects are left out however sure they are: the idea has to be
@@ -41,7 +41,7 @@ def main():
     def factor(r):
         return (r["rate"] + 1e-4) / (r["expected"] + 1e-4)
 
-    needed, more, less, failed, small = [], [], [], 0, 0
+    needed, ruled_out, more, less, failed, small = [], [], [], [], 0, 0
     for k in found:
         a, b = first[k], second.get(k)
         f = factor(a)
@@ -54,12 +54,14 @@ def main():
         # Without it the idea (almost) can't be: true by definition.
         if f > 1 and a["expected"] < 0.12 * a["rate"] and a["coverage"] > 0.9:
             needed.append(k)
+        elif a["rate"] < 0.05 * a["expected"]:
+            ruled_out.append(k)  # with it the idea can't be, or hardly
         else:
             (more if f > 1 else less).append(k)
     real = [k for k in more + less if not k[1].startswith("[")]
     print(f"{len({c for c, _ in first})} causes x {len({e for _, e in first})} ideas and happenings = {len(first)} pairs")
     print(f"{len(found)} beyond luck; of these {small} too small to matter, {failed} not confirmed on the other positions")
-    print(f"confirmed: {len(more)} make it more likely, {len(less)} less likely, {len(needed)} are conditions of the idea")
+    print(f"confirmed: {len(more)} make it more likely, {len(less)} less likely, {len(needed)} are conditions of the idea, {len(ruled_out)} rule it out")
     print(f"causes with a confirmed link to an idea: {len({c for c, _ in real})}")
     by = defaultdict(list)
     for k in more + less:
@@ -67,8 +69,8 @@ def main():
     for effect in sorted(by, key=lambda e: (e.startswith("["), -len(by[e]))):
         if only and effect != only:
             continue
-        links = sorted(by[effect], key=lambda k: -abs(second[k]["z"]))
-        print(f"\n{effect}: {len(links)} links" + ("" if only else ", the strongest:"))
+        links = sorted(by[effect], key=lambda k: -second[k]["z"])
+        print(f"\n{effect}: {sum(first[k]['z'] > 0 for k in links)} make it more likely, {sum(first[k]['z'] < 0 for k in links)} less")
         for k in links[: 200 if only else 6]:
             b = second[k]
             print(f"   {k[0]:36} {100 * b['rate']:5.1f}%, without {100 * b['expected']:5.1f}%   z {b['z']:6.1f}   {b['positions']:6.0f} positions, in {100 * b['coverage']:3.0f}% of cases")

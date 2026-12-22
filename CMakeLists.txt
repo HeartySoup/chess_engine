@@ -47,6 +47,7 @@ set(CORE_FILES
     src/plan.cpp
     src/squares.cpp
     src/causes.cpp
+    src/events.cpp
     src/setup.cpp
 )
 add_library(chess_core STATIC ${CORE_FILES})
@@ -111,6 +112,9 @@ add_test(NAME squares COMMAND test_squares)
 add_executable(test_causes tests/test_causes.cpp)
 target_link_libraries(test_causes PRIVATE chess_core)
 add_test(NAME causes COMMAND test_causes)
+add_executable(test_events tests/test_events.cpp)
+target_link_libraries(test_events PRIVATE chess_core)
+add_test(NAME events COMMAND test_events)
 add_executable(test_setup tests/test_setup.cpp)
 target_link_libraries(test_setup PRIVATE chess_core)
 add_test(NAME setup COMMAND test_setup)

@@ -2,12 +2,18 @@
 // there, change the board a little so that the cause is gone, and let the
 // engine play it out again. If the cause matters, the idea should go too.
 //
-// But any change disturbs the play. So each position is changed twice, with
-// the same kind of change (moving a pawn a square, say): once so that the
-// cause is gone, and once so that it's still there. What counts is the
-// difference between the two.
+// But any change disturbs the play. So each position is changed a few times
+// (a pawn or piece moved a little, a pawn added or taken away), and for every
+// link the changes that took the cause away are held against those in the same
+// position that left it. What counts is the difference between the two:
 //
-//   cause_test LINKS POSITIONS [--each N] [--nodes N] [--threads N] [--out FILE] [--show]
+//   kept   how often the idea was still there after a change that left the cause
+//   gone   ... and after one that took it away
+//
+// One play-out says something about all links in its position. The changes are
+// picked to take away the causes that have been tested least so far.
+//
+//   cause_test LINKS POSITIONS [--positions N] [--nodes N] [--threads N] [--out FILE] [--show CAUSE]
 //
 // LINKS has a line for each link to test: effect, about, cause, and maybe a
 // second cause that has to be there too (as in cause_model's output).
@@ -84,45 +90,34 @@ std::vector<Change> changes(const Board& b, Square keep) {
     }
     return all;
 }
-// The same kind of change: the same piece moved, added or taken away.
-int change_kind(const Change& c) { return c.piece * 3 + (c.from == NO_SQUARE ? 1 : c.to == NO_SQUARE ? 2 : 0); }
-
-bool holds(const Link& l, const Board& b, Square s) {
-    const Scene scene(b);
-    for (int c : {l.cause, l.second}) {
-        if (c < 0) continue;
-        const Bitboard where = all_causes()[c].find(scene);
-        if (l.kind == WHOLE ? !where : !(where >> s & 1)) return false;
-    }
-    return true;
-}
-bool happens(const Link& l, const Board& b, Square s, const std::vector<Move>& line) {
-    const Row row = make_row(b, line);
-    if (l.kind == WHOLE) return row.any >> l.effect & 1;
-    return row.where[l.effect] >> (b.side_to_move() == BLACK ? s ^ 56 : s) & 1;
-}
-
-struct Tally { int pairs = 0, kept = 0, gone = 0; double sum = 0, squares = 0; std::string examples; };
+struct Tally {
+    int positions = 0;       // with a change of each kind
+    int takenAway = 0;       // changes that took it away, for picking the next ones
+    double kept = 0, gone = 0, sum = 0, squares = 0;
+    std::string examples;
+};
+constexpr int CHANGES = 4;   // for each position
+constexpr int WANTED = 60;   // positions for each link
 
 }  // namespace
 
 int main(int argc, char** argv) {
     init_attack_tables();
     std::vector<std::string> files;
-    std::string outFile = "data/cause_test.tsv";
-    int threads = std::max(1, int(std::thread::hardware_concurrency()) - 3), each = 100;
+    std::string outFile = "data/cause_test.tsv", show;
+    int threads = std::max(1, int(std::thread::hardware_concurrency()) - 3);
+    std::size_t most = 6000;
     std::uint64_t nodes = 100000;
-    bool show = false;
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i];
         if (a == "--threads" && i + 1 < argc) threads = std::atoi(argv[++i]);
-        else if (a == "--each" && i + 1 < argc) each = std::atoi(argv[++i]);
+        else if (a == "--positions" && i + 1 < argc) most = std::strtoull(argv[++i], nullptr, 10);
         else if (a == "--nodes" && i + 1 < argc) nodes = std::strtoull(argv[++i], nullptr, 10);
         else if (a == "--out" && i + 1 < argc) outFile = argv[++i];
-        else if (a == "--show") show = true;
+        else if (a == "--show" && i + 1 < argc) show = argv[++i];
         else files.push_back(a);
     }
-    if (files.size() != 2) { std::printf("cause_test LINKS POSITIONS [--each N] [--nodes N] [--threads N] [--out FILE] [--show]\n"); return 1; }
+    if (files.size() != 2) { std::printf("cause_test LINKS POSITIONS [--positions N] [--nodes N] [--threads N] [--out FILE] [--show CAUSE]\n"); return 1; }
 
     std::map<std::string, int> causeNumber;
     for (std::size_t c = 0; c < all_causes().size(); ++c) causeNumber[all_causes()[c].key] = int(c);
@@ -143,114 +138,145 @@ int main(int argc, char** argv) {
         links.push_back(l);
     }
     const std::vector<Position> positions = read(files[1]);
-
-    // Where each link's cause and idea are both there.
-    struct Job { int link; std::size_t position; Square s; };
-    std::vector<std::vector<Job>> found(links.size());
-    in_parallel(threads, links.size(), [&](std::size_t n) {
-        std::mt19937 random(unsigned(n) + 1);
-        const Link& l = links[n];
-        std::vector<std::size_t> order(positions.size());
-        for (std::size_t i = 0; i < order.size(); ++i) order[i] = i;
-        std::shuffle(order.begin(), order.end(), random);
-        for (std::size_t p : order) {
-            if (int(found[n].size()) >= each * 2) break;  // some will turn out not to be changeable
-            const Board& b = positions[p].start;
-            const Row row = make_row(b, positions[p].line);
-            if (!(row.any >> l.effect & 1)) continue;
-            if (l.kind == WHOLE) { if (holds(l, b, NO_SQUARE)) found[n].push_back({int(n), p, NO_SQUARE}); continue; }
-            std::vector<Square> at;
-            for (int s = 0; s < 64; ++s)
-                if (kind_of(b, Square(s)) == l.kind && (row.where[l.effect] >> (b.side_to_move() == BLACK ? s ^ 56 : s) & 1) && holds(l, b, Square(s))) at.push_back(Square(s));
-            if (!at.empty()) found[n].push_back({int(n), p, at[random() % at.size()]});
-        }
-    });
-    std::vector<Job> jobs;
-    for (int k = 0; k < each * 2; ++k) for (const auto& f : found) if (k < int(f.size())) jobs.push_back(f[k]);
+    most = std::min(most, positions.size());
 
     std::vector<Tally> tally(links.size());
     std::mutex counting;
-    std::atomic<int> done{0};
     std::atomic<std::size_t> next{0};
     std::vector<std::thread> pool;
     for (int t = 0; t < threads; ++t)
         pool.emplace_back([&] {
             TranspositionTable tt(32);
-            for (std::size_t k; (k = next++) < jobs.size();) {
-                const Job& j = jobs[k];
-                const Link& l = links[j.link];
-                { const std::lock_guard<std::mutex> lock(counting); if (tally[j.link].pairs >= each) continue; }
-                std::mt19937 random(unsigned(k) * 7919 + 13);
-                const Board& b = positions[j.position].start;
-                std::vector<Change> all = changes(b, j.s);
-                std::shuffle(all.begin(), all.end(), random);
+            for (std::size_t p; (p = next++) < most;) {
+                const Board& b = positions[p].start;
+                const bool black = b.side_to_move() == BLACK;
+                const Row row = make_row(b, positions[p].line);
+
+                // The causes that matter for the links, here and after a change.
+                auto causes_of = [&](const Board& x, const std::vector<int>& which) {
+                    const Scene scene(x);
+                    std::map<int, Bitboard> found;
+                    for (int c : which) found[c] = all_causes()[c].find(scene);
+                    return found;
+                };
+                // The links whose cause and idea are both here, and one place for each.
+                std::vector<int> which;
+                for (const Link& l : links) if (row.any[l.effect]) { which.push_back(l.cause); if (l.second >= 0) which.push_back(l.second); }
+                std::sort(which.begin(), which.end());
+                which.erase(std::unique(which.begin(), which.end()), which.end());
+                const auto now = causes_of(b, which);
+                auto holds = [](const Link& l, const std::map<int, Bitboard>& c, Square s) {
+                    for (int k : {l.cause, l.second}) if (k >= 0 && !(s == NO_SQUARE ? c.at(k) : c.at(k) >> s & 1)) return false;
+                    return true;
+                };
+                struct Active { int link; Square s; };
+                std::vector<Active> active;
+                std::mt19937 random(unsigned(p) * 7919 + 13);
+                for (int n = 0; n < int(links.size()); ++n) {
+                    const Link& l = links[n];
+                    if (!row.any[l.effect]) continue;
+                    if (l.kind == WHOLE) { if (holds(l, now, NO_SQUARE)) active.push_back({n, NO_SQUARE}); continue; }
+                    std::vector<Square> at;
+                    for (Bitboard w = turned(row.where[l.effect], black); w;) { const Square s = pop_lsb(w); if (kind_of(b, s) == l.kind && holds(l, now, s)) at.push_back(s); }
+                    if (!at.empty()) active.push_back({n, at[random() % at.size()]});
+                }
+                if (active.empty()) continue;
+
                 tt.clear();
                 const SearchReport before = look(b, 30000, 1, tt);
                 if (is_mate_score(before.score)) continue;
-                // Not a change that gives something away: the game has to stay
-                // about as good for both sides.
-                auto fair = [&](const Board& x) {
-                    if (over(x)) return false;
-                    tt.clear();
-                    const SearchReport r = look(x, 30000, 1, tt);
-                    return !is_mate_score(r.score) && std::abs(r.score - before.score) <= 100;
-                };
-                Board gone, kept;
-                Change goneBy{}, keptBy{};
-                int tries = 0;
-                bool ready = false;
+                // What each change does to each link: 0 leaves the cause, 1
+                // takes it away, 2 touches the piece itself, which says nothing.
+                struct Option { Change change; std::vector<char> does; };
+                std::vector<Option> options;
+                std::vector<Change> all = changes(b, NO_SQUARE);
+                std::shuffle(all.begin(), all.end(), random);
+                Board changed;
                 for (const Change& c : all) {
-                    if (tries >= 6) break;
-                    if (!gone.set_fen(apply(b, c)) || gone.in_check() != b.in_check() || holds(l, gone, j.s)) continue;
-                    ++tries;
-                    if (!fair(gone)) continue;
-                    // The same kind of change that leaves the cause: with the
-                    // same piece if possible, or the nearest of its kind.
-                    std::vector<Change> like;
-                    for (const Change& o : all) if (change_kind(o) == change_kind(c) && !(o.from == c.from && o.to == c.to)) like.push_back(o);
-                    std::stable_sort(like.begin(), like.end(), [&](const Change& x, const Change& y) { return (x.from == c.from && c.from != NO_SQUARE) > (y.from == c.from && c.from != NO_SQUARE); });
-                    int more = 0;
-                    for (const Change& o : like) {
-                        if (more >= 6) break;
-                        if (!kept.set_fen(apply(b, o)) || kept.in_check() != b.in_check() || !holds(l, kept, j.s)) continue;
-                        ++more;
-                        if (!fair(kept)) continue;
-                        goneBy = c; keptBy = o;
-                        ready = true;
-                        break;
-                    }
-                    if (ready) break;
+                    if (options.size() >= 80) break;
+                    if (!changed.set_fen(apply(b, c)) || changed.in_check() != b.in_check()) continue;
+                    const auto then = causes_of(changed, which);
+                    Option o{c, std::vector<char>(active.size())};
+                    for (std::size_t k = 0; k < active.size(); ++k)
+                        o.does[k] = active[k].s != NO_SQUARE && (c.from == active[k].s || c.to == active[k].s) ? 2 : !holds(links[active[k].link], then, active[k].s);
+                    options.push_back(std::move(o));
                 }
-                if (!ready) continue;
-                tt.clear();
-                const std::vector<Move> goneLine = play_out(gone, {}, nodes, tt);
-                tt.clear();
-                const std::vector<Move> keptLine = play_out(kept, {}, nodes, tt);
-                const int g = happens(l, gone, j.s, goneLine), h = happens(l, kept, j.s, keptLine);
+                std::vector<double> need(active.size());
+                {
+                    const std::lock_guard<std::mutex> lock(counting);
+                    for (std::size_t k = 0; k < active.size(); ++k) need[k] = tally[active[k].link].takenAway >= WANTED * 2 ? 0.02 : 1.0 / (4 + tally[active[k].link].takenAway);
+                }
+                std::vector<const Option*> picked;
+                std::vector<int> taken(active.size());
+                for (int tries = 0; int(picked.size()) < CHANGES && tries < 10 && !options.empty(); ++tries) {
+                    double best = 0;
+                    Option* choice = nullptr;
+                    for (Option& o : options) {
+                        if (o.does.empty()) continue;
+                        double worth = 0;
+                        for (std::size_t k = 0; k < active.size(); ++k) if (o.does[k] == 1) worth += taken[k] ? need[k] * 0.1 : need[k];
+                        if (worth > best) { best = worth; choice = &o; }
+                    }
+                    if (!choice) break;
+                    // Not a change that gives something away: the game has to
+                    // stay about as good for both sides.
+                    changed.set_fen(apply(b, choice->change));
+                    tt.clear();
+                    const SearchReport r = over(changed) ? SearchReport{} : look(changed, 30000, 1, tt);
+                    if (r.pv.empty() || is_mate_score(r.score) || std::abs(r.score - before.score) > 100) { choice->does.clear(); continue; }
+                    for (std::size_t k = 0; k < active.size(); ++k) taken[k] += choice->does[k] == 1;
+                    picked.push_back(new Option(*choice));
+                    choice->does.clear();
+                }
+                std::vector<double> kept(active.size()), gone(active.size()), keptN(active.size()), goneN(active.size());
+                std::string shown;
+                for (const Option* o : picked) {
+                    changed.set_fen(apply(b, o->change));
+                    tt.clear();
+                    const Row then = make_row(changed, play_out(changed, {}, nodes, tt));
+                    for (std::size_t k = 0; k < active.size(); ++k) {
+                        const Link& l = links[active[k].link];
+                        const Square s = active[k].s;
+                        const bool there = s == NO_SQUARE ? then.any[l.effect] : then.where[l.effect] >> (black ? s ^ 56 : s) & 1;
+                        if (o->does[k] == 2) continue;
+                        (o->does[k] ? gone : kept)[k] += there;
+                        (o->does[k] ? goneN : keptN)[k] += 1;
+                        if (!show.empty() && all_causes()[l.cause].key == show)
+                            shown += "    " + l.text + (s == NO_SQUARE ? "" : " " + square_to_string(s)) + (o->does[k] ? "\n      gone: " : "\n      kept: ") + changed.fen() + (there ? "  idea" : "  no idea") + "\n";
+                    }
+                    delete o;
+                }
                 const std::lock_guard<std::mutex> lock(counting);
-                Tally& a = tally[j.link];
-                ++a.pairs;
-                a.kept += h;
-                a.gone += g;
-                a.sum += h - g;
-                a.squares += (h - g) * (h - g);
-                if (show && a.pairs <= 4)
-                    a.examples += "    " + b.fen() + (j.s == NO_SQUARE ? "" : "  at " + square_to_string(j.s)) + "\n      kept: " + kept.fen() + (h ? "  idea" : "  no idea") + "\n      gone: " + gone.fen() + (g ? "  idea" : "  no idea") + "\n";
-                if (++done % 1000 == 0) { std::printf("%d pairs\n", int(done)); std::fflush(stdout); }
+                if (!shown.empty()) std::printf("%s\n%s", b.fen().c_str(), shown.c_str());
+                for (std::size_t k = 0; k < active.size(); ++k) {
+                    Tally& a = tally[active[k].link];
+                    a.takenAway += int(goneN[k]);
+                    if (!goneN[k] || !keptN[k]) continue;
+                    const double x = kept[k] / keptN[k], y = gone[k] / goneN[k];
+                    ++a.positions;
+                    a.kept += x;
+                    a.gone += y;
+                    a.sum += x - y;
+                    a.squares += (x - y) * (x - y);
+                }
+                if (p % 500 == 0) { std::printf("%zu of %zu\n", p, most); std::fflush(stdout); }
             }
         });
     for (std::thread& t : pool) t.join();
 
     std::ofstream out(outFile, std::ios::binary);
-    out << "effect\tabout\tcause\tand\tpairs\tkept\tgone\tdifference\terror\n";
+    out << "effect\tabout\tcause\tand\tpositions\tkept\tgone\tdifference\terror\n";
+    int tested = 0, enough = 0;
     for (std::size_t n = 0; n < links.size(); ++n) {
         const Tally& a = tally[n];
-        if (!a.pairs) { std::printf("no pairs: %s\n", links[n].text.c_str()); continue; }
-        const double mean = a.sum / a.pairs, error = std::sqrt(std::max(a.squares / a.pairs - mean * mean, 0.0) / a.pairs);
+        if (a.positions < 2) continue;
+        ++tested;
+        enough += a.positions >= 25;
+        const double count = a.positions, mean = a.sum / count, error = std::sqrt(std::max(a.squares / count - mean * mean, 0.0) / (count - 1));
         char line[400];
-        std::snprintf(line, sizeof line, "%s\t%d\t%.3f\t%.3f\t%.3f\t%.3f\n", links[n].text.c_str(), a.pairs, double(a.kept) / a.pairs, double(a.gone) / a.pairs, mean, error);
+        std::snprintf(line, sizeof line, "%s\t%d\t%.3f\t%.3f\t%.3f\t%.3f\n", links[n].text.c_str(), a.positions, a.kept / count, a.gone / count, mean, error);
         out << line;
-        if (show) std::printf("%s%s\n", line, a.examples.c_str());
     }
+    std::printf("%zu links, %d tested, %d of them in 25 positions or more\n", links.size(), tested, enough);
     return 0;
 }

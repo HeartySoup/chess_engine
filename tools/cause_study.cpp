@@ -20,7 +20,7 @@
 //                      are what's counted.
 //   coverage           how many of the idea's cases have this cause
 //
-// With hundreds of causes and dozens of ideas, some pairs look good by luck.
+// With hundreds of causes and more than a hundred ideas and events, some pairs look good by luck.
 // tools/cause_links.py sorts that out, with a second set of positions.
 
 #include <algorithm>
@@ -53,9 +53,9 @@ namespace {
 struct Counts {
     std::vector<double> n, with;
     explicit Counts(int groups) : n(groups), with(std::size_t(groups) * EFFECT_NB) {}
-    void add(int g, std::uint64_t effects) {
+    void add(int g, const Effects& effects) {
         ++n[g];
-        for (; effects; effects &= effects - 1) ++with[std::size_t(g) * EFFECT_NB + std::countr_zero(effects)];
+        for (int e = 0; e < EFFECT_NB; ++e) with[std::size_t(g) * EFFECT_NB + e] += effects[e];
     }
 };
 
@@ -68,15 +68,15 @@ void each_unit(const Row& row, Unit unit, Bitboard where, F use) {
     } else if (unit == Unit::FILE) {
         for (unsigned f = files_in(where); f; f &= f - 1) {
             const int file = std::countr_zero(f);
-            std::uint64_t effects = 0;
-            for (int e = 0; e < EFFECT_NB; ++e) effects |= std::uint64_t(row.files[e] >> file & 1) << e;
+            Effects effects;
+            for (int e = 0; e < EFFECT_NB; ++e) effects[e] = row.files[e] >> file & 1;
             use(int(row.fileGroup[file]), effects);
         }
     } else {
         while (where) {
             const Square s = pop_lsb(where);
-            std::uint64_t effects = 0;
-            for (int e = 0; e < EFFECT_NB; ++e) effects |= (row.where[e] >> s & 1) << e;
+            Effects effects;
+            for (int e = 0; e < EFFECT_NB; ++e) effects[e] = row.where[e] >> s & 1;
             use(int(row.square[s]), effects);
         }
     }
@@ -120,10 +120,10 @@ int main(int argc, char** argv) {
     Counts squares(SQUARE_GROUPS), files(FILE_GROUPS), boards(BOARD_GROUPS);
     double positionsWith[EFFECT_NB] = {};
     for (const Row& r : d.rows) {
-        each_unit(r, Unit::SQUARE, ~Bitboard{0}, [&](int g, std::uint64_t e) { squares.add(g, e); });
-        each_unit(r, Unit::FILE, ~Bitboard{0}, [&](int g, std::uint64_t e) { files.add(g, e); });
-        each_unit(r, Unit::BOARD, ~Bitboard{0}, [&](int g, std::uint64_t e) { boards.add(g, e); });
-        for (int e = 0; e < EFFECT_NB; ++e) positionsWith[e] += r.any >> e & 1;
+        each_unit(r, Unit::SQUARE, ~Bitboard{0}, [&](int g, const Effects& e) { squares.add(g, e); });
+        each_unit(r, Unit::FILE, ~Bitboard{0}, [&](int g, const Effects& e) { files.add(g, e); });
+        each_unit(r, Unit::BOARD, ~Bitboard{0}, [&](int g, const Effects& e) { boards.add(g, e); });
+        for (int e = 0; e < EFFECT_NB; ++e) positionsWith[e] += r.any[e];
     }
 
     std::vector<std::string> results(causes.size());
@@ -136,7 +136,7 @@ int main(int argc, char** argv) {
         for (std::size_t p = 0; p < d.rows.size(); ++p) {
             if (!d.causes[c][p]) continue;
             ++inPositions;
-            each_unit(d.rows[p], unit, d.causes[c][p], [&](int g, std::uint64_t e) { with.add(g, e); ++units; });
+            each_unit(d.rows[p], unit, d.causes[c][p], [&](int g, const Effects& e) { with.add(g, e); ++units; });
         }
         if (inPositions < 100) return;
         // How often each effect happens to its like without the cause.
@@ -152,30 +152,34 @@ int main(int argc, char** argv) {
                 for (int e = 0; e < EFFECT_NB; ++e) rate[std::size_t(g) * EFFECT_NB + e] = level[l].with[at * EFFECT_NB + e] / level[l].n[at];
                 break;
             }
-        double seen[EFFECT_NB] = {}, expected[EFFECT_NB] = {}, spread[EFFECT_NB] = {}, covered[EFFECT_NB] = {}, counted = 0;
+        double seen[EFFECT_NB] = {}, expected[EFFECT_NB] = {}, spread[EFFECT_NB] = {}, luck[EFFECT_NB] = {}, covered[EFFECT_NB] = {}, counted = 0;
         for (std::size_t p = 0; p < d.rows.size(); ++p) {
             if (!d.causes[c][p]) continue;
             double off[EFFECT_NB] = {};
-            std::uint64_t here = 0;
-            each_unit(d.rows[p], unit, d.causes[c][p], [&](int g, std::uint64_t effects) {
+            Effects here;
+            each_unit(d.rows[p], unit, d.causes[c][p], [&](int g, const Effects& effects) {
                 const double* r = &rate[std::size_t(g) * EFFECT_NB];
                 if (r[0] < 0) return;
                 ++counted;
                 here |= effects;
                 for (int e = 0; e < EFFECT_NB; ++e) {
-                    const double x = double(effects >> e & 1);
+                    const double x = double(effects[e]);
                     seen[e] += x;
                     expected[e] += r[e];
+                    luck[e] += r[e] * (1 - r[e]);
                     off[e] += x - r[e];
                 }
             });
-            for (int e = 0; e < EFFECT_NB; ++e) { spread[e] += off[e] * off[e]; covered[e] += here >> e & 1; }
+            for (int e = 0; e < EFFECT_NB; ++e) { spread[e] += off[e] * off[e]; covered[e] += here[e]; }
         }
         if (counted < 100) return;
         std::string& out = results[c];
+        // Never less spread than plain luck gives: where something never
+        // happens, there's nothing to measure it by.
+        for (int e = 0; e < EFFECT_NB; ++e) spread[e] = std::max(spread[e], luck[e]);
         for (int e = 0; e < EFFECT_NB; ++e) {
             char text[300];
-            std::snprintf(text, sizeof text, "%s\t%s\t%d\t%.0f\t%.0f\t%.5f\t%.5f\t%.2f\t%.4f\n", causes[c].key.c_str(), effect_name(e), int(unit), counted, inPositions,
+            std::snprintf(text, sizeof text, "%s\t%s\t%d\t%.0f\t%.0f\t%.5f\t%.5f\t%.2f\t%.4f\n", causes[c].key.c_str(), effect_name(e).c_str(), int(unit), counted, inPositions,
                           seen[e] / counted, expected[e] / counted, spread[e] > 0 ? (seen[e] - expected[e]) / std::sqrt(spread[e]) : 0.0, positionsWith[e] ? covered[e] / positionsWith[e] : 0.0);
             out += text;
         }

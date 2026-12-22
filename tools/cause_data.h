@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <atomic>
 #include <bit>
+#include <bitset>
 #include <cstdint>
 #include <cstdlib>
 #include <fstream>
@@ -15,16 +16,25 @@
 
 #include "bitboard.h"
 #include "causes.h"
+#include "events.h"
 #include "movegen.h"
 #include "notation.h"
 #include "plan.h"
+#include "tactics.h"
 
-// Besides the ideas: what simply happens to a piece or square. These are as
-// tangible as it gets, and don't depend on how plan.cpp defines its ideas.
-enum Happening { MOVES_NOW = IDEA_NB, MOVES_SOON, GOES_THERE, IS_TAKEN, ATTACKED_MORE, GUARDED_MORE, IS_LOST, EFFECT_NB };
-inline const char* effect_name(int e) {
-    static const char* const NAMES[] = {"[best move is with it]", "[moves soon]", "[a piece goes there]", "[gets taken]", "[attacked by more]", "[protected by more]", "[gets traded or lost]"};
-    return e < IDEA_NB ? idea_name(IdeaKind(e)) : NAMES[e - IDEA_NB];
+// Everything a cause may lead to: the plan's ideas (plan.h), the same ideas
+// carried out by the other side after our first move ("they: ..."), the events
+// (events.h), and the tactics (tactics.h) in lines that win something.
+constexpr Motif TACTICS[] = {Motif::FORK, Motif::PIN, Motif::SKEWER, Motif::DISCOVERED_ATTACK, Motif::HANGING_PIECE, Motif::TRAPPED_PIECE, Motif::SACRIFICE,
+    Motif::DEFLECTION, Motif::ATTRACTION, Motif::CAPTURING_DEFENDER, Motif::CLEARANCE, Motif::X_RAY, Motif::INTERMEZZO, Motif::QUIET_MOVE, Motif::EXPOSED_KING,
+    Motif::ADVANCED_PAWN, Motif::BACK_RANK_MATE, Motif::ATTACKING_F2_F7};
+constexpr int THEIR_IDEAS = IDEA_NB, EVENTS = THEIR_IDEAS + IDEA_NB, TACTICS_FROM = EVENTS + EVENT_NB, EFFECT_NB = TACTICS_FROM + int(std::size(TACTICS));
+using Effects = std::bitset<EFFECT_NB>;
+inline std::string effect_name(int e) {
+    if (e < THEIR_IDEAS) return idea_name(IdeaKind(e));
+    if (e < EVENTS) return std::string("they: ") + idea_name(IdeaKind(e - THEIR_IDEAS));
+    if (e < TACTICS_FROM) return std::string("[") + event_name(EventKind(e - EVENTS)) + "]";
+    return std::string("tactic: ") + motif_name(TACTICS[e - TACTICS_FROM]);
 }
 
 // How things are grouped to compare like with like: squares by what stands
@@ -35,7 +45,7 @@ constexpr int SQUARE_GROUPS = 13 * 4 * 8 * 4, FILE_GROUPS = 4 * 4 * 4, BOARD_GRO
 struct Row {
     Bitboard where[EFFECT_NB] = {};      // on which squares, or with which of our pieces, each effect happens
     std::uint8_t files[EFFECT_NB] = {};  // ... or on which files
-    std::uint64_t any = 0;               // ... or at all: a bit for each
+    Effects any;                         // ... or at all: a bit for each
     std::uint16_t square[SQUARE_NB];     // the fine group of each square
     std::uint8_t fileGroup[8], boardGroup;
 };
@@ -58,71 +68,45 @@ inline Row make_row(const Board& start, const std::vector<Move>& whole) {
     const Color us = start.side_to_move(), them = opposite(us);
     const bool black = us == BLACK;
     const std::vector<Move> line = to_quiet_end(start, whole);
-    std::vector<Square> origin(line.size());  // where the piece that moves stood at the start
-    Bitboard taken[COLOR_NB] = {};
-    Square came[SQUARE_NB];
-    for (int s = 0; s < 64; ++s) came[s] = start.piece_on(Square(s)) == NO_PIECE ? NO_SQUARE : Square(s);
-    Board end = start;
-    for (std::size_t i = 0; i < line.size(); ++i) {
-        const Move m = line[i];
-        const Color mover = end.side_to_move();
-        if (m.is_capture()) {
-            const Square at = m.flag() == EP_CAPTURE ? Square(mover == WHITE ? m.to() - 8 : m.to() + 8) : m.to();
-            if (came[at] != NO_SQUARE) taken[opposite(mover)] |= square_bb(came[at]);
-            came[at] = NO_SQUARE;
-        }
-        origin[i] = came[m.from()];
-        came[m.to()] = came[m.from()];
-        came[m.from()] = NO_SQUARE;
-        if (m.flag() == KING_CASTLE || m.flag() == QUEEN_CASTLE) {
-            const bool king = m.flag() == KING_CASTLE;
-            const Square a = Square(king ? m.from() + 3 : m.from() - 4), b = Square(king ? m.from() + 1 : m.from() - 1);
-            came[b] = came[a];
-            came[a] = NO_SQUARE;
-        }
-        end.make_move(m);
-    }
-    auto start_of = [&](std::size_t i) { return origin[i] == NO_SQUARE ? 0 : square_bb(origin[i]); };
+    const Trace trace(start, line);
 
-    const Bitboard ourPieces = start.pieces(us) & ~start.pieces(us, PAWN), ourPawns = start.pieces(us, PAWN);
-    for (const Idea& idea : find_ideas(start, line)) {
-        Bitboard starts = 0, to = 0;
-        std::size_t k = 0;
-        for (Move m : idea.moves) {
-            while (k < line.size() && !(line[k] == m)) ++k;
-            if (k == line.size()) break;
-            starts |= start_of(k);
-            to |= square_bb(m.to());
+    // An idea is about the pieces that carry it out, for the side that does,
+    // and for everything else about the squares it aims at or goes to.
+    auto put_ideas = [&](Color side, const Board& from, std::size_t skip, int first) {
+        const Bitboard pieces = start.pieces(side) & ~start.pieces(side, PAWN), pawns = start.pieces(side, PAWN);
+        const std::vector<Move> rest(line.begin() + skip, line.end());
+        for (const Idea& idea : find_ideas(from, to_quiet_end(from, rest))) {
+            Bitboard starts = 0, to = 0;
+            std::size_t k = skip;
+            for (Move m : idea.moves) {
+                while (k < line.size() && !(line[k] == m)) ++k;
+                if (k == line.size()) break;
+                if (trace.origin[k] != NO_SQUARE) starts |= square_bb(trace.origin[k]);
+                to |= square_bb(m.to());
+            }
+            const int e = first + int(idea.kind);
+            row.where[e] |= (starts & pieces) | ((starts | idea.about) & pawns) | ((idea.about | idea.squares | to) & ~pieces & ~pawns);
+            row.files[e] |= files_in(idea.about ? idea.about : to);
+            row.any.set(e);
         }
-        const Bitboard where = (starts & ourPieces) | ((starts | idea.about) & ourPawns) | ((idea.about | idea.squares | to) & ~ourPieces & ~ourPawns);
-        const int e = int(idea.kind);
-        row.where[e] |= where;
-        row.files[e] |= files_in(idea.about ? idea.about : to);
-        row.any |= std::uint64_t{1} << e;
-    }
-    auto happens = [&](int e, Bitboard where) {
-        row.where[e] = where;
-        row.files[e] = files_in(where);
-        if (where) row.any |= std::uint64_t{1} << e;
     };
-    Bitboard soon = 0, there = 0, more = 0, guarded = 0;
-    for (std::size_t i = 0; i < line.size() && i < 6; i += 2) {
-        soon |= start_of(i);
-        there |= square_bb(line[i].to());
-    }
-    for (Bitboard b = start.occupied(); b;) {
-        const Square s = pop_lsb(b);
-        if (came[s] != s) continue;  // it moved, or it's gone
-        const bool ours = color_of(start.piece_on(s)) == us;
-        if (std::popcount(end.attackers_to(s) & end.pieces(us)) > std::popcount(start.attackers_to(s) & start.pieces(us))) (ours ? guarded : more) |= square_bb(s);
-    }
-    happens(MOVES_NOW, whole.empty() ? 0 : square_bb(whole[0].from()));
-    happens(MOVES_SOON, soon);
-    happens(GOES_THERE, there);
-    happens(IS_TAKEN, taken[them]);
-    happens(ATTACKED_MORE, more);
-    happens(GUARDED_MORE, guarded);
-    happens(IS_LOST, taken[us]);
+    put_ideas(us, start, 0, 0);
+    if (line.size() >= 3) put_ideas(them, trace.at[1], 1, THEIR_IDEAS);
+    auto happens = [&](int e, Bitboard where) {
+        row.where[e] |= where;
+        row.files[e] |= files_in(where);
+        row.any.set(e);
+    };
+    for (const Event& event : find_events(start, line)) happens(EVENTS + int(event.kind), event.where);
+    if (row.any[EVENTS + int(EventKind::WINS_PAWN)] || row.any[EVENTS + int(EventKind::WINS_PIECE)] || row.any[EVENTS + int(EventKind::MATES)])
+        for (const Tactic& t : find_tactics(start, line, 0))
+            for (int i = 0; i < int(std::size(TACTICS)); ++i) {
+                if (TACTICS[i] != t.motif) continue;
+                // Its targets, and the piece that does it, where they stood at the start.
+                Bitboard where = t.targets & start.pieces(them);
+                if (t.ply >= 0 && t.ply < int(line.size()) && trace.origin[t.ply] != NO_SQUARE) where |= square_bb(trace.origin[t.ply]);
+                happens(TACTICS_FROM + i, where);
+            }
     for (Bitboard& b : row.where) b = turned(b, black);
 
     const int phase = std::min(start.game_phase(), 24), stage = phase >= 20 ? 0 : phase >= 14 ? 1 : phase >= 7 ? 2 : 3;

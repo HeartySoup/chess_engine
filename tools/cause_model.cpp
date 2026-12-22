@@ -79,7 +79,7 @@ public:
     }
     Bitboard happened(std::size_t p) const {
         const Row& r = d.rows[p];
-        return m.kind == WHOLE ? r.any >> m.effect & 1 : r.where[m.effect];
+        return m.kind == WHOLE ? Bitboard(r.any[m.effect]) : r.where[m.effect];
     }
     int group(std::size_t p, int s) const { return m.kind == WHOLE ? d.rows[p].boardGroup : d.rows[p].square[s]; }
 
@@ -372,16 +372,16 @@ int main(int argc, char** argv) {
         char text[400];
         std::string needs;
         for (int n : m.needs) needs += (needs.empty() ? "" : ", ") + causes[n].key;
-        std::snprintf(text, sizeof text, "%-28s %-20s %8.0f %6.1f%% %5d  %5.1f%% %5.1f%%  %5.1f%%  %s\n", effect_name(m.effect), KIND_NAME[m.kind], m.count, 100 * rate, int(m.causes.size()),
+        std::snprintf(text, sizeof text, "%-40s %-20s %8.0f %6.1f%% %5d  %5.1f%% %5.1f%%  %5.1f%%  %s\n", effect_name(m.effect).c_str(), KIND_NAME[m.kind], m.count, 100 * rate, int(m.causes.size()),
                       100 * plain, 100 * auc, 100 * top, needs.c_str());
         summary[i] = text;
         for (const Picked& c : m.causes) {
-            std::snprintf(text, sizeof text, "%s\t%s\t%s\t%s\t%.3f\t%.1f\n", effect_name(m.effect), KIND_NAME[m.kind], causes[c.a].key.c_str(), c.b < 0 ? "" : causes[c.b].key.c_str(), c.weight, c.gain);
+            std::snprintf(text, sizeof text, "%s\t%s\t%s\t%s\t%.3f\t%.1f\n", effect_name(m.effect).c_str(), KIND_NAME[m.kind], causes[c.a].key.c_str(), c.b < 0 ? "" : causes[c.b].key.c_str(), c.weight, c.gain);
             details[i] += text;
         }
     });
     std::printf("%zu positions to learn from, %zu to test on\n\n", train.rows.size(), test.rows.size());
-    std::printf("%-28s %-20s %8s %7s %5s  %6s %6s  %6s  %s\n", "idea", "about", "cases", "happens", "causes", "plain", "auc", "top10%", "only possible with");
+    std::printf("%-40s %-20s %8s %7s %5s  %6s %6s  %6s  %s\n", "idea", "about", "cases", "happens", "causes", "plain", "auc", "top10%", "only possible with");
     for (const std::string& s : summary) std::printf("%s", s.c_str());
     std::ofstream out(outFile, std::ios::binary);
     out << "effect\tabout\tcause\tand\tweight\tgain\n";
