@@ -51,7 +51,7 @@ void Explainer::look() {
         Result result;
         result.line = building->line();
         result.story = tell(busy->start, result.line, int(busy->before.size()));
-            results[busy->key] = std::move(result);
+        results[busy->key] = std::move(result);
         start_next();
         Q_EMIT found();
         return;

@@ -1,0 +1,51 @@
+#pragma once
+
+#include <QLabel>
+#include <QWidget>
+
+#include <functional>
+#include <vector>
+
+#include "plan.h"
+
+class LineLabel;
+class QPushButton;
+class QVBoxLayout;
+
+// ---------------------------------------------------------------------------
+// The Plan tab: two buttons, "Plan for White" and "Plan for Black", and under
+// them the plan (plan.h) as a list. A click on one of its parts shows on the
+// board what it's about.
+//
+// It only shows. MainWindow has the plan made, and draws on the board.
+// ---------------------------------------------------------------------------
+class PlanPanel : public QWidget {
+    Q_OBJECT
+
+public:
+    PlanPanel();
+
+    void show_hint();                  // there's no plan yet
+    void show_progress(double done);   // 0 to 1: one is being made
+    void show_message(const QString& text);
+    void show_plan(const GamePlan& plan);
+
+Q_SIGNALS:
+    void plan_wanted(Color side);
+    // Mark this on the board (nothing: take the marks away).
+    void marks_wanted(Bitboard squares, const std::vector<Move>& moves);
+    // A move in the line was clicked: play the first `count` of these.
+    void line_clicked(const std::vector<Move>& moves, int count);
+
+private:
+    void clear();
+    void add_heading(const QString& text);
+    void add_text(const QString& text, const char* name);
+    // A part of the plan that can be clicked.
+    void add_part(const QString& text, Bitboard squares, const std::vector<Move>& moves);
+
+    QPushButton* sideButtons[2];
+    QVBoxLayout* rows;
+    std::vector<QWidget*> parts;  // the ones that can be clicked
+    int chosen = -1;              // ... and the one shown on the board
+};

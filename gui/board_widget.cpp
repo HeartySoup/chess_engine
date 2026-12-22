@@ -28,6 +28,8 @@ const QColor HOVER(255, 255, 255, 190);  // the edge of the square under a dragg
 const QColor DIMMED(0, 0, 0, 120);
 const QColor BEST_ARROW(30, 100, 200, 185);
 const QColor OTHER_ARROW(30, 100, 200, 105);
+const QColor PLAN_ARROW(225, 120, 20, 190);   // what the game plan is about
+const QColor PLAN_SQUARE(235, 140, 30, 120);
 
 // a1 (file 0, rank 0) is dark, and the colors alternate from there.
 bool is_dark(Square s) { return (file_of(s) + rank_of(s)) % 2 == 0; }
@@ -79,6 +81,8 @@ void BoardWidget::set_position(const Board& position) {
     legalMoves = {};
     generate_legal_moves(board, legalMoves);
     arrows.clear();
+    marks = 0;
+    markMoves.clear();
     deselect();  // a half-made move belongs to the old position
     if (slideTo != NO_SQUARE && isVisible()) {
         slideAt = 0;
@@ -91,6 +95,13 @@ void BoardWidget::set_position(const Board& position) {
 void BoardWidget::set_arrows(const std::vector<Move>& moves) {
     if (moves == arrows) return;  // nothing to draw again
     arrows = moves;
+    redraw();
+}
+
+void BoardWidget::set_marks(Bitboard squares, const std::vector<Move>& moves) {
+    if (squares == marks && moves == markMoves) return;
+    marks = squares;
+    markMoves = moves;
     redraw();
 }
 
@@ -397,7 +408,11 @@ void BoardWidget::draw_still() {
         painter.drawPixmap(square_rect(Square(s)).topLeft(), piece_image(piece));
     }
     // The most important arrow last, so it lies on top where they cross.
-    for (int i = int(arrows.size()) - 1; i >= 0; --i) draw_arrow(painter, i);
+    if (marks || !markMoves.empty()) {
+        for (Move m : markMoves) draw_arrow(painter, m, PLAN_ARROW, false);
+    } else {
+        for (int i = int(arrows.size()) - 1; i >= 0; --i) draw_arrow(painter, arrows[i], i == 0 ? BEST_ARROW : OTHER_ARROW, i == 0);
+    }
     if (slideTo == NO_SQUARE) draw_badge(painter);  // after the piece has arrived
     stillReady = true;
 }
@@ -440,6 +455,7 @@ void BoardWidget::draw_highlights(QPainter& painter) const {
         glow.setColorAt(1, Qt::transparent);
         painter.fillRect(square, glow);
     }
+    for (Bitboard b = marks; b;) painter.fillRect(square_rect(pop_lsb(b)), PLAN_SQUARE);
     if (selected != NO_SQUARE) painter.fillRect(square_rect(selected), SELECTED);
 }
 
@@ -494,12 +510,12 @@ void BoardWidget::draw_targets(QPainter& painter) const {
 
 // From the middle of one square to the middle of another. It's one shape, not
 // a line and a triangle: where two see-through shapes overlap, it gets darker.
-void BoardWidget::draw_arrow(QPainter& painter, int i) const {
-    const QPointF from = square_rect(arrows[i].from()).center(), to = square_rect(arrows[i].to()).center();
+void BoardWidget::draw_arrow(QPainter& painter, Move move, const QColor& color, bool thick) const {
+    const QPointF from = square_rect(move.from()).center(), to = square_rect(move.to()).center();
     const double size = board_rect().width() / 8;
     const QLineF line(from, to);
     const double length = line.length(), neck = length - size * 0.38;  // where the head begins
-    const double start = size * 0.1, half = size * (i == 0 ? 0.08 : 0.045), headHalf = size * (i == 0 ? 0.2 : 0.15);
+    const double start = size * 0.1, half = size * (thick ? 0.08 : 0.045), headHalf = size * (thick ? 0.2 : 0.15);
 
     // Draw it as if it pointed to the right from (0, 0), and let the painter
     // turn it. (Qt counts a line's angle the other way around.)
@@ -507,7 +523,7 @@ void BoardWidget::draw_arrow(QPainter& painter, int i) const {
     painter.translate(from);
     painter.rotate(-line.angle());
     painter.setPen(Qt::NoPen);
-    painter.setBrush(i == 0 ? BEST_ARROW : OTHER_ARROW);
+    painter.setBrush(color);
     painter.drawPolygon(QPolygonF({ { start, -half }, { neck, -half }, { neck, -headHalf }, { length, 0 },
                                     { neck, headHalf }, { neck, half }, { start, half } }));
     painter.restore();

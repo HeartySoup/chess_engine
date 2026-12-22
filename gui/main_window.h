@@ -23,6 +23,8 @@ class Explainer;
 class EvalBar;
 class LineLabel;
 class QFrame;
+class PlanPanel;
+class Planner;
 class PlayerBar;
 class QAction;
 class QLabel;
@@ -43,11 +45,12 @@ struct BoardTheme;
 // board, with the evaluation bar next to it and a bar for each player above
 // and below it. On the right a panel: at the top what the engine thinks, and
 // once the game is reviewed, the review's graph and what it says about the
-// move on the board. Those are always in sight. Under them three tabs:
+// move on the board. Those are always in sight. Under them four tabs:
 //   Moves:  the opening, the moves of the game, and a box with the position
 //           as FEN, which you can edit
 //   Review: how accurately each side played, and how many of each kind of move
 //   Games:  the games of the file or account
+//   Plan:   what either side should try to do in the position
 // and under the tabs, buttons to step through the moves and to start things.
 //
 // The window owns the game (`game`) and knows which move you are looking at
@@ -168,6 +171,13 @@ private:
     // for grade_move. Nothing until it has looked at both long enough.
     std::optional<std::pair<ReviewedPosition, ReviewedPosition>> quick_look(int node);
 
+    // --- The game plan ---
+    // Makes the plan for this side in the position on the board, or shows it
+    // if it's known already.
+    void make_plan(Color side);
+    // Shows the plan for the position on the board, if there is one.
+    void show_plan();
+
     // --- The engine ---
     // Tells the engine what to do now: think about `board`, or rest because
     // it's switched off or the game is over.
@@ -224,6 +234,9 @@ private:
     Engine* engine;
     Reviewer* reviewer;
     Explainer* explainer;
+    Planner* planner;
+    PlanPanel* planPanel;
+    Color planSide = WHITE;     // the side the last plan was for
     EvalBar* evalBar;
     BoardWidget* boardWidget;
     PlayerBar* topBar;          // the player whose pieces are at the top

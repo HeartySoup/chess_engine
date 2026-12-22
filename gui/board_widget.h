@@ -43,6 +43,12 @@ public:
     // first is the most important, so it stands out the most.
     void set_arrows(const std::vector<Move>& moves);
 
+    // Marks these squares, and draws these moves as arrows in the same color,
+    // to show what a part of the game plan is about. Meanwhile the arrows
+    // from set_arrows are hidden. Empty: no marks. They go away with the
+    // position, like the arrows.
+    void set_marks(Bitboard squares, const std::vector<Move>& moves);
+
     // Turn the board around: Black at the bottom, or White again.
     void flip();
     bool is_flipped() const { return flipped; }
@@ -126,7 +132,7 @@ private:
     void draw_highlights(QPainter& painter) const;
     void draw_coordinates(QPainter& painter) const;
     void draw_targets(QPainter& painter) const;
-    void draw_arrow(QPainter& painter, int i) const;
+    void draw_arrow(QPainter& painter, Move move, const QColor& color, bool thick) const;
     void draw_promotion_choice(QPainter& painter) const;
     void draw_badge(QPainter& painter) const;
 
@@ -136,6 +142,8 @@ private:
     bool locked = false;
     BoardTheme theme;
     std::vector<Move> arrows;  // most important first
+    Bitboard marks = 0;        // squares
+    std::vector<Move> markMoves;
     Square badgeSquare = NO_SQUARE;
     Grade badge = Grade::NONE;
 

@@ -44,6 +44,7 @@ set(CORE_FILES
     src/levels.cpp
     src/tactics.cpp
     src/explain.cpp
+    src/plan.cpp
     src/setup.cpp
 )
 add_library(chess_core STATIC ${CORE_FILES})
@@ -99,6 +100,9 @@ add_test(NAME tactics COMMAND test_tactics)
 add_executable(test_explain tests/test_explain.cpp)
 target_link_libraries(test_explain PRIVATE chess_core)
 add_test(NAME explain COMMAND test_explain)
+add_executable(test_plan tests/test_plan.cpp)
+target_link_libraries(test_plan PRIVATE chess_core)
+add_test(NAME plan COMMAND test_plan)
 add_executable(test_setup tests/test_setup.cpp)
 target_link_libraries(test_setup PRIVATE chess_core)
 add_test(NAME setup COMMAND test_setup)
@@ -117,6 +121,10 @@ add_fast_program(tune tools/tune.cpp)
 add_fast_program(tactics_check tools/tactics_check.cpp)
 # ... and the review's explanations around it: engine line, cut, names.
 add_fast_program(explain_check tools/explain_check.cpp)
+# ... and the game plan (src/plan.h): plan_lines lets the engine play many
+# positions out (slow), plan_check compares the plans with that.
+add_fast_program(plan_lines tools/plan_lines.cpp)
+add_fast_program(plan_check tools/plan_check.cpp)
 
 # Plays two engines against each other, to measure whether a change helps.
 # Windows only: it starts the engines as separate programs. It reads its
@@ -152,6 +160,9 @@ if(BUILD_GUI)
             gui/engine.cpp gui/engine.h
             gui/reviewer.cpp gui/reviewer.h
             gui/explainer.cpp gui/explainer.h
+            gui/planner.cpp gui/planner.h
+            gui/plan_panel.cpp gui/plan_panel.h
+            gui/line_label.h
             gui/review_graph.cpp gui/review_graph.h
             gui/player_bar.cpp gui/player_bar.h
             gui/style.cpp gui/style.h

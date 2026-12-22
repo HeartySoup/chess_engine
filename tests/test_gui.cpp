@@ -57,6 +57,7 @@
 #include "online.h"
 #include "pgn.h"
 #include "review_graph.h"
+#include "planner.h"
 #include "reviewer.h"
 #include "setup_dialog.h"
 #include "themes.h"
@@ -255,7 +256,86 @@ static int online_test() {
     return failures != 0;
 }
 
+// The Plan tab. Also on its own: test_gui --plan [folder for pictures]
+static void plan_test(Ui& ui) {
+    auto* planner = ui.window.findChild<Planner*>();
+    auto* tabs = ui.window.findChild<QTabWidget*>();
+    const auto parts = [&] {
+        std::vector<QLabel*> found;
+        for (QLabel* l : ui.window.findChildren<QLabel*>("planPart")) if (!l->isHidden()) found.push_back(l);
+        return found;
+    };
+    const auto visible = [&](const char* text) {
+        for (QLabel* l : ui.window.findChildren<QLabel*>()) if (!l->isHidden() && l->text().contains(text)) return true;
+        return false;
+    };
+    const auto headline = [&] {
+        for (QLabel* l : ui.window.findChildren<QLabel*>("planHeadline")) if (!l->isHidden()) return l->text();
+        return QString();
+    };
+    const auto press = [](QWidget* w, QPointF at) {
+        QMouseEvent event(QEvent::MouseButtonPress, at, w->mapToGlobal(at), Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+        QCoreApplication::sendEvent(w, &event);
+        QCoreApplication::processEvents();
+    };
+    // (Qt shows new labels only when it next handles events, so give it a moment.)
+    const auto planned = [&] { const bool done = wait_until([&] { return !planner->running(); }, 60000); run_for(30); return done; };
+
+    // White forks the king and the queen with 1. Nd5+.
+    ui.load("8/2q1k1pp/8/8/8/2N5/PP3PPP/6K1 w - - 0 1");
+    CHECK(headline().isEmpty());
+    QElapsedTimer timer; timer.start();
+    ui.button("Plan for White")->click();
+    CHECK(planner->running()); CHECK(tabs->tabText(tabs->currentIndex()) == "Plan"); CHECK(ui.shows("Playing the position out"));
+    CHECK(planned());
+    std::printf("a plan in %.1f s\n", timer.elapsed() / 1000.0);
+    CHECK(headline() == "White is winning."); CHECK(ui.shows("White wins the queen")); CHECK(ui.shows("Nd5+ forks the king and the queen"));
+    CHECK(!parts().empty());
+    // A click shows it on the board, another one takes it away.
+    ui.button("Engine")->click();  // its arrows would change the picture meanwhile
+    const QImage before = ui.board->grab().toImage();
+    press(parts()[0], QPointF(5, 5)); CHECK(ui.board->grab().toImage() != before); ui.picture("plan_tactic");
+    press(parts()[0], QPointF(5, 5)); CHECK(ui.board->grab().toImage() == before);
+    press(parts()[0], QPointF(5, 5));
+    // Another position: the plan and the marks are gone, and come back with it.
+    ui.drag("c3", "d5"); CHECK(headline().isEmpty()); CHECK(parts().empty());
+    ui.back(); run_for(600);  // (the knight slides back)
+    CHECK(headline() == "White is winning."); CHECK(ui.board->grab().toImage() == before);
+    CHECK(!planner->running());
+
+    // For the side that isn't to move: the plan after the other's move.
+    CHECK(ui.window.open_text("1. e4 e5 2. Nf3 Nc6 3. Bb5 a6 4. Ba4 Nf6 5. O-O Be7")); ui.action("To the end")->trigger();
+    ui.button("Plan for Black")->click(); CHECK(planned());
+    CHECK(ui.shows("It's White's turn, so this is the plan after the best move, 6. "));
+    CHECK(!headline().isEmpty()); ui.picture("plan_black");
+    ui.button("Plan for White")->click(); CHECK(planned()); CHECK(!visible("It's White's turn")); ui.picture("plan_white");
+    std::printf("Ruy Lopez, White: %s\n", headline().toStdString().c_str());
+    for (QLabel* l : parts()) std::printf("  %s\n", l->text().toStdString().c_str());
+    // The line can be played: its first move.
+    const std::string at = ui.fen();
+    for (QLabel* l : ui.window.findChildren<QLabel*>("line"))
+        if (!l->isHidden() && l->text().startsWith("6. ") && tabs->currentWidget()->isAncestorOf(l)) {
+            l->grab();
+            press(l, QPointF(l->fontMetrics().horizontalAdvance("6. ") + 5, l->height() / 2.0));
+            break;
+        }
+    CHECK(ui.fen() != at); ui.back(); CHECK(ui.fen() == at);
+    // Going on while it thinks stops it; asking again right away works too.
+    ui.back(); ui.button("Plan for White")->click(); run_for(100); CHECK(planner->running());
+    ui.back(); CHECK(!planner->running()); run_for(300); CHECK(headline().isEmpty());
+    ui.button("Plan for Black")->click(); run_for(50); ui.button("Plan for White")->click(); CHECK(planned()); CHECK(!headline().isEmpty());
+    // Nothing to plan when the game is over.
+    ui.load("R5k1/5ppp/8/8/8/8/8/6K1 b - - 0 1"); ui.button("Plan for White")->click(); CHECK(planned()); CHECK(ui.shows("there's nothing to plan"));
+    // Without an engine it says so, and the next one works.
+    ui.load("8/2q1k1pp/8/8/8/2N5/PP3PPP/7K w - - 0 1"); ui.button("Plan for White")->click(); run_for(200);
+    planner->findChild<QProcess*>()->kill(); CHECK(wait_until([&] { return ui.shows("No plan. "); }));
+    ui.button("Plan for White")->click(); CHECK(planned()); CHECK(headline() == "White is winning.");
+    ui.button("Engine")->click();
+    tabs->setCurrentIndex(0);
+}
+
 int main(int argc, char* argv[]) {
+    std::setvbuf(stdout, nullptr, _IONBF, 0);  // if it hangs, what it said before is still there
     init_attack_tables();
     QApplication app(argc, argv);
     if (argc > 1 && std::string(argv[1]) == "--online") return online_test();
@@ -270,6 +350,12 @@ int main(int argc, char* argv[]) {
     const QString engineProgram = QCoreApplication::applicationDirPath() + "/engine";
     auto owner = std::make_unique<Ui>(engineProgram);
     Ui& ui = *owner;
+    if (argc > 1 && std::string(argv[1]) == "--plan") {
+        if (argc > 2) ui.folder = argv[2];
+        plan_test(ui);
+        std::printf(failures ? "%d FAILURES\n" : "all checks passed\n", failures);
+        return failures != 0;
+    }
     if (argc > 1) ui.folder = argv[1];
 
     // ---- 1. Two ways to move ----
@@ -795,11 +881,12 @@ int main(int argc, char* argv[]) {
     CHECK(ui.window.isWindowModified()); CHECK(ui.window.save_file(path));
     { const std::string saved = read(); CHECK(saved.find("Qxg2") != std::string::npos); CHECK(saved.find(" $4 (") != std::string::npos || saved.find(" $2 (") != std::string::npos); }
     ui.action("To the end")->trigger(); ui.picture("review");
-    // 4. Nxe5? loses: 4... Qg5 attacks the knight and g2 at once. The card
-    // says what Black does (what it wins, or at least its best answer).
-    ui.click_move(7); CHECK(ui.shows("4. Nxe5"));
+    // 5. Nxf7?? loses to 5... Qxg2. (4. Nxe5 before it is only just a mistake,
+    // so a quick review doesn't always say so.) The card says what Black does:
+    // what it wins, or at least its best answer.
+    ui.click_move(9); CHECK(ui.shows("5. Nxf7 is a "));
     CHECK(wait_until([&] { return ui.label_text("explanation").startsWith("Black"); }, 30000));
-    std::printf("4. Nxe5: %s\n", ui.label_text("explanation").toStdString().c_str());
+    std::printf("5. Nxf7: %s\n", ui.label_text("explanation").toStdString().c_str());
     ui.picture("review_explained");
     // Without an engine there's no review, and the rest works.
     reviewButton()->click(); wait_until([&] { return reviewer->done() >= 3; });
@@ -948,7 +1035,10 @@ int main(int argc, char* argv[]) {
         ui.drag("e8", "d7"); CHECK_FEN("8/3k4/8/8/8/8/8/4K2R w K - 1 2");  // and it can be played on
     }
 
-    // ---- 18. Looks ----
+    // ---- 18. The game plan ----
+    plan_test(ui);
+
+    // ---- 19. Looks ----
     const auto corner = [](Ui& of) { return of.board->grab().toImage().pixelColor(of.center("d4").toPoint() - QPoint(0, of.board->height() / 8 * 3 / 8)); };
     ui.button("Starting position")->click(); if (ui.board->is_flipped()) ui.button("Flip board")->click(); ui.flipped = false;
     CHECK(corner(ui) == board_themes()[0].dark);

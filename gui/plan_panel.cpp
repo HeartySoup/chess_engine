@@ -1,0 +1,181 @@
+#include "plan_panel.h"
+
+#include <QHBoxLayout>
+#include <QMouseEvent>
+#include <QPushButton>
+#include <QScrollArea>
+#include <QStyle>
+#include <QVBoxLayout>
+
+#include "line_label.h"
+#include "notation.h"
+
+namespace {
+
+// A text that can be clicked. The style sheet (#planPart) gives it a
+// background, and another one while it's the chosen one.
+class PartLabel : public QLabel {
+public:
+    std::function<void()> clicked;
+
+    explicit PartLabel(const QString& text) : QLabel(text) {
+        setObjectName("planPart");
+        setWordWrap(true);
+        setTextFormat(Qt::PlainText);
+        setCursor(Qt::PointingHandCursor);
+        setToolTip("Click to see it on the board");
+    }
+    void set_chosen(bool chosen) {
+        setProperty("chosen", chosen);
+        style()->unpolish(this);  // the style sheet looks at it again
+        style()->polish(this);
+    }
+
+protected:
+    void mousePressEvent(QMouseEvent* event) override {
+        if (event->button() == Qt::LeftButton && clicked) clicked();
+    }
+};
+
+// Where these moves go.
+Bitboard squares_of(const std::vector<Move>& moves) {
+    Bitboard b = 0;
+    for (Move m : moves) b |= square_bb(m.to());
+    return b;
+}
+
+// Every other move, from the first on: one side's.
+std::vector<Move> own_moves(const std::vector<Move>& line) {
+    std::vector<Move> own;
+    for (std::size_t i = 0; i < line.size(); i += 2) own.push_back(line[i]);
+    return own;
+}
+
+}  // namespace
+
+PlanPanel::PlanPanel() {
+    auto* column = new QVBoxLayout(this);
+    column->setContentsMargins(0, 12, 0, 0);
+    column->setSpacing(8);
+    auto* buttons = new QHBoxLayout;
+    for (int side : {WHITE, BLACK}) {
+        sideButtons[side] = new QPushButton(side == WHITE ? "Plan for White" : "Plan for Black");
+        sideButtons[side]->setToolTip("What should this side try to do here?");
+        connect(sideButtons[side], &QPushButton::clicked, this, [this, side] { Q_EMIT plan_wanted(Color(side)); });
+        buttons->addWidget(sideButtons[side]);
+    }
+    column->addLayout(buttons);
+
+    auto* inside = new QWidget;
+    rows = new QVBoxLayout(inside);
+    rows->setContentsMargins(0, 0, 6, 0);
+    rows->setSpacing(6);
+    auto* scroll = new QScrollArea;
+    scroll->setWidget(inside);
+    scroll->setWidgetResizable(true);
+    scroll->setFrameShape(QFrame::NoFrame);
+    scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    column->addWidget(scroll, 1);
+    show_hint();
+}
+
+void PlanPanel::clear() {
+    while (QLayoutItem* item = rows->takeAt(0)) {
+        // Later, not now: this can be called from a click on one of them.
+        if (QWidget* w = item->widget()) { w->hide(); w->deleteLater(); }
+        delete item;
+    }
+    parts.clear();
+    if (chosen >= 0) Q_EMIT marks_wanted(0, {});
+    chosen = -1;
+}
+
+void PlanPanel::show_message(const QString& text) {
+    clear();
+    add_text(text, "hint");
+    rows->addStretch();
+}
+
+void PlanPanel::show_hint() {
+    show_message("What to aim for in this position, for either side: the tactics, the threats, and the ideas behind the best moves.");
+}
+
+void PlanPanel::show_progress(double done) {
+    show_message(QString("Playing the position out... %1%").arg(int(done * 100)));
+}
+
+void PlanPanel::add_heading(const QString& text) { add_text(text, "heading"); }
+
+void PlanPanel::add_text(const QString& text, const char* name) {
+    auto* label = new QLabel(text);
+    label->setObjectName(name);
+    label->setWordWrap(true);
+    label->setTextFormat(Qt::PlainText);
+    rows->addWidget(label);
+}
+
+void PlanPanel::add_part(const QString& text, Bitboard squares, const std::vector<Move>& moves) {
+    auto* part = new PartLabel(text);
+    const int index = int(parts.size());
+    parts.push_back(part);
+    part->clicked = [this, index, squares, moves] {
+        const int before = chosen;
+        if (before >= 0) static_cast<PartLabel*>(parts[before])->set_chosen(false);
+        chosen = before == index ? -1 : index;  // a second click takes it away again
+        if (chosen >= 0) static_cast<PartLabel*>(parts[index])->set_chosen(true);
+        if (chosen >= 0) Q_EMIT marks_wanted(squares, moves);
+        else Q_EMIT marks_wanted(0, {});
+    };
+    rows->addWidget(part);
+}
+
+void PlanPanel::show_plan(const GamePlan& plan) {
+    clear();
+    const QString us = plan.side == WHITE ? "White" : "Black", them = plan.side == WHITE ? "Black" : "White";
+    add_text(QString::fromStdString(plan_headline(plan)), "planHeadline");
+    if (plan.over) { rows->addStretch(); return; }
+    if (!plan.reply.is_null())
+        add_text(QString("It's %1's turn, so this is the plan after the best move, %2.").arg(them, QString::fromStdString(plan.replyText)), "muted");
+
+    if (!plan.tactic.empty()) {
+        add_heading("There's a tactic now");
+        const std::vector<Move> own = own_moves(plan.tacticLine);
+        add_part(QString::fromStdString(plan.tactic.sentence(us.toStdString())), squares_of(own), own);
+    }
+    if (!plan.threat.empty()) {
+        add_heading(QString("Watch out: what %1 would do if you passed").arg(them));
+        const std::vector<Move> own = own_moves(plan.threatLine);
+        add_part(QString::fromStdString(plan.threat.sentence(them.toStdString())), squares_of(own), own);
+    }
+    // Two groups, as sure as they were measured to be (see choose_ideas).
+    for (const bool likely : {true, false}) {
+        bool first = true;
+        for (const Idea& idea : plan.ideas) {
+            if ((idea.weight >= IDEA_LIKELY) != likely) continue;
+            if (first) add_heading(likely ? "What to aim for" : "May come up too");
+            first = false;
+            add_part(QString::fromStdString(idea.text), idea.squares, idea.moves);
+        }
+    }
+    if (plan.ideas.empty() && plan.tactic.empty())
+        add_text("No idea stands out: the good moves lead to different kinds of games. The best line is below.", "muted");
+
+    add_heading("How it could go");
+    std::vector<Move> line = plan.line;
+    Board from = plan.start;
+    if (!plan.reply.is_null()) {
+        line.insert(line.begin(), plan.reply);
+        from.undo_move();
+    }
+    auto* moves = new LineLabel;
+    moves->setObjectName("line");
+    moves->setText(QString::fromStdString(line_to_san(from, line)));
+    moves->clicked = [this, line](int count) { Q_EMIT line_clicked(line, count); };
+    rows->addWidget(moves);
+
+    QStringList gains;
+    for (const auto& [name, cp] : plan.gains)
+        if (cp >= 15 && gains.size() < 3) gains << QString("%1 +%2").arg(QString::fromStdString(name).toLower()).arg(cp / 100.0, 0, 'f', 2);
+    if (!gains.isEmpty()) add_text(QString("What %1 gains by then, in pawns: %2.").arg(us, gains.join(", ")), "muted");
+    rows->addStretch();
+}
