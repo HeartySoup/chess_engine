@@ -862,6 +862,7 @@ void add_goals(List& list) {
         squares("king_walk." + key, "{Your} king can walk to this square, and " + text, [fits](const Scene& s, Color c) {
             return s.phase > 8 ? 0 : those(king_walk(s, c, 4), [&](Square q) { return fits(s, c, q); }); });
     };
+    walk("any", "nothing attacks it there", [](const Scene&, Color, Square) { return true; });
     walk("hits_pawn", "from there it attacks a pawn that no pawn protects", [](const Scene& s, Color c, Square q) {
         const Side& e = s.side[opposite(c)];
         return bool(king_attacks(q) & e.pawns & ~e.byPawn & ~s.from[s.side[c].king]); });
@@ -938,6 +939,7 @@ void add_goals(List& list) {
         pieces("pawn.can_step_" + key, "{Your} pawn can move up, and then " + text, [fits](const Scene& s, Color c) {
             return those(s.side[c].pawns, [&](Square from) { return bool(those(safe_steps(s, c, from), [&](Square q) { return fits(s, c, from, q); })); }); });
     };
+    step("any", "it isn't lost there", [](const Scene&, Color, Square, Square) { return true; });
     step("hits_piece", "it attacks a piece there", [](const Scene& s, Color c, Square, Square q) { return bool(pawn_attacks(c, q) & s.side[opposite(c)].pieces); });
     step("guarded", "another pawn protects it there", [](const Scene& s, Color c, Square, Square q) { return bool(s.side[c].byPawn & square_bb(q)); });
     step("takes_squares", "it takes a square from a knight or bishop there", [](const Scene& s, Color c, Square from, Square q) {
@@ -1044,6 +1046,10 @@ void add_goals(List& list) {
         pieces("idle." + name, "{Your} " + name + " attacks nothing and guards nothing that needs it", [t](const Scene& s, Color c) {
             const Side &a = s.side[c], &e = s.side[opposite(c)];
             return those(s.b.pieces(c, t), [&](Square q) { return !(s.from[q] & (e.all | e.zone | (a.all & e.attacks))); }); });
+        squares("post.any." + name, "{Your} " + name + " can go here", [t](const Scene& s, Color c) {
+            Bitboard to = 0;
+            for (Bitboard x = s.b.pieces(c, t); x;) to |= s.reach[pop_lsb(x)];
+            return to; });
         squares("post.hits." + name, "{Your} " + name + " can go here, and then attacks something no pawn protects", [t](const Scene& s, Color c) {
             const Side& e = s.side[opposite(c)];
             Bitboard to = 0;
@@ -1079,6 +1085,7 @@ void add_goals(List& list) {
     // Knights that go to the center, or for a bishop.
     const Bitboard center = MIDDLE_FILES & (RANK_4_BB | RANK_5_BB);
     auto knights_to = [](const Scene& s, Color c) { Bitboard to = 0; for (Bitboard n = s.b.pieces(c, KNIGHT) & ~(MIDDLE_FILES & (RANK_4_BB | RANK_5_BB)); n;) to |= s.reach[pop_lsb(n)]; return to; };
+    squares("knight_to.any", "{Your} knight can go to this central square", [=](const Scene& s, Color c) { return knights_to(s, c) & center; });
     squares("knight_to.pawn_guards", "{Your} knight can go to this central square, and a pawn protects it there", [=](const Scene& s, Color c) { return knights_to(s, c) & center & s.side[c].byPawn; });
     squares("knight_to.no_kick", "{Your} knight can go to this central square, and no pawn can chase it away with one move", [=](const Scene& s, Color c) {
         const Color e = opposite(c);

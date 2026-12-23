@@ -18,7 +18,8 @@
 //   both are needed       first and second are as low as neither
 //   either is enough      first and second are as high as both
 //
-//   cause_together POSITIONS [--positions N] [--skip N] [--nodes N] [--threads N] [--wanted N] [--out FILE]
+//   cause_together POSITIONS [--positions N] [--skip N] [--nodes N] [--threads N] [--wanted N] [--idea NAME] [--out FILE]
+//                 --idea only looks at ideas of this kind ("Trade the guard")
 //   cause_together POSITIONS --count
 //                 only counts: how often an idea happens in positions with
 //                 none, one, two ... of its reasons
@@ -103,7 +104,7 @@ void count(const std::vector<Position>& positions, int threads) {
 
 int main(int argc, char** argv) {
     init_attack_tables();
-    std::string file, outFile = "data/cause_together.tsv";
+    std::string file, outFile = "data/cause_together.tsv", only;
     int threads = std::max(1, int(std::thread::hardware_concurrency()) - 3), wanted = 200;
     std::size_t most = 6000, skip = 0;
     std::uint64_t nodes = 100000;
@@ -115,12 +116,13 @@ int main(int argc, char** argv) {
         else if (a == "--skip" && i + 1 < argc) skip = std::strtoull(argv[++i], nullptr, 10);
         else if (a == "--nodes" && i + 1 < argc) nodes = std::strtoull(argv[++i], nullptr, 10);
         else if (a == "--wanted" && i + 1 < argc) wanted = std::atoi(argv[++i]);
+        else if (a == "--idea" && i + 1 < argc) only = argv[++i];
         else if (a == "--out" && i + 1 < argc) outFile = argv[++i];
         else if (a == "--count") counted = true;
         else file = a;
     }
     const std::vector<Position> positions = read(file);
-    if (positions.empty()) { std::printf("cause_together POSITIONS [--positions N] [--skip N] [--nodes N] [--threads N] [--wanted N] [--out FILE] | --count\n"); return 1; }
+    if (positions.empty()) { std::printf("cause_together POSITIONS [--positions N] [--skip N] [--nodes N] [--threads N] [--wanted N] [--idea NAME] [--out FILE] | --count\n"); return 1; }
     if (counted) { count(positions, threads); return 0; }
 
     using Pair = std::array<std::string, 3>;  // the idea and its two causes
@@ -134,6 +136,7 @@ int main(int argc, char** argv) {
         struct Choice { Idea idea; Match first, second; Pair name; };
         std::vector<Choice> choices;
         for (const Idea& idea : find_ideas(b, to_quiet_end(b, positions[p].line))) {
+            if (!only.empty() && only != idea_name(idea.kind)) continue;
             const std::vector<Match> found = match_rules(b, idea);
             for (std::size_t i = 0; i < found.size(); ++i)
                 for (std::size_t j = i + 1; j < found.size(); ++j) {

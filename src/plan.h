@@ -81,6 +81,7 @@ const char* idea_name(IdeaKind k);  // "Open file"
 struct Reason {
     std::string text;      // "Your knight on f3 can reach an outpost in one move"
     Bitboard squares = 0;  // to show on the board
+    bool together = false;  // it and the one before it count for more than the two by themselves
 };
 
 struct Idea {

@@ -344,7 +344,7 @@ static void plan_test(Ui& ui) {
         reasons += because;
         CHECK(w->findChildren<QLabel*>("cardSo").size() == 1);
         CHECK(w->findChildren<QLabel*>("cardTag")[0]->text() == (because ? "Because" : "Aim"));
-        CHECK(w->findChildren<QLabel*>("cardBecause").size() <= 2);
+        CHECK(w->findChildren<QLabel*>("cardBecause").size() <= 3);
     }
     CHECK(cards > 0); CHECK(reasons > 0);
     // A click on a label inside a card is a click on the card.
@@ -486,7 +486,9 @@ int main(int argc, char* argv[]) {
         std::printf(failures ? "%d FAILURES\n" : "all checks passed\n", failures);
         return failures != 0;
     }
-    if (argc > 1) ui.folder = argv[1];
+    // Everything but those two: so the three parts can run at the same time.
+    const bool rest = argc > 1 && std::string(argv[1]) == "--rest";
+    if (argc > (rest ? 2 : 1)) ui.folder = argv[rest ? 2 : 1];
 
     // ---- 1. Two ways to move ----
     CHECK_FEN(START_FEN);
@@ -524,7 +526,7 @@ int main(int argc, char* argv[]) {
     ui.forward(2); CHECK_FEN(afterD5);
     CHECK(ui.action("Forward")->isEnabled());
     ui.click("b1"); ui.click("c3");  // another move: a variation
-    CHECK(!ui.action("Forward")->isEnabled());
+    CHECK(ui.action("Forward")->isEnabled());  // at its end the engine's line goes on (see 12e)
     ui.button("Starting position")->click(); CHECK_FEN(START_FEN);
     CHECK(!ui.action("Back")->isEnabled());
 
@@ -703,6 +705,42 @@ int main(int argc, char* argv[]) {
         run_for(300); ui.picture("quick_grade");
     }
 
+    // ---- 12e. Forward at the end of a variation goes on with the engine's best line ----
+    {
+        ui.button("Starting position")->click();
+        ui.drag("e2", "e4"); ui.drag("e7", "e5");                            // moves 1 and 2
+        CHECK(!ui.action("Forward")->isEnabled());                           // the end of the game itself: nothing to add
+        ui.back(); ui.drag("c7", "c5");                                      // 3, a variation
+        CHECK(ui.action("Forward")->isEnabled());
+        CHECK(ui.wait_for_depth(12));
+        // Pressed quickly, it follows the line it had, not first thoughts about each new position.
+        const std::vector<Move> best = ui.best().moves;
+        CHECK(best.size() >= 4);
+        Board expected;
+        expected.set_fen(ui.fen());
+        for (int i = 0; i < 4; ++i) { ui.forward(); expected.make_move(best[i]); CHECK(ui.fen() == expected.fen()); }
+        // Back and forward again: along the same moves, and none are added.
+        const std::string moves = ui.move_text();
+        ui.back(3); ui.forward(3); CHECK(ui.fen() == expected.fen()); CHECK(ui.move_text() == moves);
+        // Held down, with the engine answering meanwhile, it goes on and on.
+        for (int i = 0; i < 60; ++i) { ui.forward(); run_for(30); }
+        std::printf("forward along the engine's line: %s\n", ui.move_text().c_str());
+        CHECK(ui.move_text().size() > moves.size() + 100);
+        // Where the variation began, forward still goes on with the game.
+        ui.click_move(1); ui.forward(); CHECK(ui.fen().starts_with("rnbqkbnr/pppp1ppp/8/4p3/4P3/8")); CHECK(!ui.action("Forward")->isEnabled());
+
+        // Without the engine and anything it said, there's nothing to follow.
+        ui.button("Engine")->click();
+        ui.back(); ui.drag("a7", "a6"); CHECK(!ui.action("Forward")->isEnabled());
+        ui.button("Engine")->click(); CHECK(ui.action("Forward")->isEnabled());
+
+        // The end of the game on the board is the end of the line.
+        ui.load("6k1/5ppp/8/1p6/8/8/8/R3K3 w - - 0 1");
+        ui.drag("e1", "e2"); ui.back(); ui.drag("e1", "d1"); ui.drag("b5", "b4");  // now Ra8 is mate
+        CHECK(ui.wait_for_depth(5));
+        ui.forward(); CHECK(ui.status() == "Checkmate, White wins"); CHECK(!ui.action("Forward")->isEnabled());
+    }
+
     // ---- 12d. Pasting a game: the box in the Games tab, and the button on an empty list ----
     {
         auto* box = ui.window.findChild<QPlainTextEdit*>("paste");
@@ -778,7 +816,7 @@ int main(int argc, char* argv[]) {
     ui.back(2); ui.drag("c7", "c5"); ui.back(); ui.drag("e7", "e5"); ui.drag("g1", "f3");   // 7; and two that are there already
     CHECK(ui.move_text() == "1. e4 e5\n1... c5\n2. Nf3\n2. f4 exf4\n2... Nc6");
     ui.click_move(7); CHECK_FEN("rnbqkbnr/pp1ppppp/8/2p5/4P3/8/PPPP1PPP/RNBQKBNR w KQkq c6 0 2");
-    ui.click_move(6); CHECK(!ui.action("Forward")->isEnabled()); ui.picture("moves");
+    ui.click_move(6); CHECK(!ui.action("To the end")->isEnabled()); ui.picture("moves");
     ui.click_move(4); CHECK_FEN("r1bqkbnr/pppp1ppp/2n5/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R w KQkq - 2 3");
     CHECK(!ui.action("Make this the main line")->isEnabled());
     CHECK(ui.wait_for_depth(4)); CHECK(ui.shows("3. "));
@@ -1166,8 +1204,10 @@ int main(int argc, char* argv[]) {
     }
 
     // ---- 18. The game plan ----
-    plan_test(ui);
-    layout_test(ui);
+    if (!rest) {
+        plan_test(ui);
+        layout_test(ui);
+    }
 
     // ---- 19. Looks ----
     const auto corner = [](Ui& of) { return of.board->grab().toImage().pixelColor(of.center("d4").toPoint() - QPoint(0, of.board->height() / 8 * 3 / 8)); };

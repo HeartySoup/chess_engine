@@ -14,10 +14,16 @@
 // One play-out says something about all links in its position. The changes are
 // picked to take away the causes that have been tested least so far.
 //
-//   cause_test LINKS POSITIONS [--positions N] [--skip N] [--nodes N] [--threads N] [--out FILE] [--show CAUSE]
+//   cause_test LINKS POSITIONS [--positions N] [--skip N] [--nodes N] [--threads N] [--wanted N] [--out FILE] [--show CAUSE]
 //
 // LINKS has a line for each link to test: effect, about, cause, and maybe a
 // second cause that has to be there too (as in cause_model's output).
+//
+// Some causes say two things at once: "your king can walk to e5, and from
+// there it attacks a pawn". If such a cause is gone, it isn't clear which of
+// the two mattered. So a fifth word in the line may name the cause that is the
+// first part ("your king can walk to e5"): then only changes count that leave
+// that one, and what is tested is the rest.
 // POSITIONS was written by "plan_lines --only-ref".
 
 #include <array>
@@ -36,7 +42,7 @@ namespace {
 const char* const KIND_NAME[] = {"your piece", "your pawn", "their piece or pawn", "empty square", "position"};
 constexpr int WHOLE = 4;
 
-struct Link { int effect = -1, kind = -1, cause = -1, second = -1; std::string text; };
+struct Link { int effect = -1, kind = -1, cause = -1, second = -1, base = -1; std::string text; };
 
 int kind_of(const Board& b, Square s) {
     const Piece p = b.piece_on(s);
@@ -50,7 +56,7 @@ struct Tally {
     std::string examples;
 };
 constexpr int CHANGES = 4;   // for each position
-constexpr int WANTED = 60;   // positions for each link
+constexpr double ENOUGH = 1e-6;  // how much a link that was tested often enough still needs it: less than any other
 
 }  // namespace
 
@@ -61,17 +67,19 @@ int main(int argc, char** argv) {
     int threads = std::max(1, int(std::thread::hardware_concurrency()) - 3);
     std::size_t most = 6000, skip = 0;
     std::uint64_t nodes = 100000;
+    int wanted = 60;  // positions for each link; more to tell small differences
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i];
         if (a == "--threads" && i + 1 < argc) threads = std::atoi(argv[++i]);
         else if (a == "--positions" && i + 1 < argc) most = std::strtoull(argv[++i], nullptr, 10);
         else if (a == "--skip" && i + 1 < argc) skip = std::strtoull(argv[++i], nullptr, 10);
         else if (a == "--nodes" && i + 1 < argc) nodes = std::strtoull(argv[++i], nullptr, 10);
+        else if (a == "--wanted" && i + 1 < argc) wanted = std::atoi(argv[++i]);
         else if (a == "--out" && i + 1 < argc) outFile = argv[++i];
         else if (a == "--show" && i + 1 < argc) show = argv[++i];
         else files.push_back(a);
     }
-    if (files.size() != 2) { std::printf("cause_test LINKS POSITIONS [--positions N] [--skip N] [--nodes N] [--threads N] [--out FILE] [--show CAUSE]\n"); return 1; }
+    if (files.size() != 2) { std::printf("cause_test LINKS POSITIONS [--positions N] [--skip N] [--nodes N] [--threads N] [--wanted N] [--out FILE] [--show CAUSE]\n"); return 1; }
 
     std::map<std::string, int> causeNumber;
     for (std::size_t c = 0; c < all_causes().size(); ++c) causeNumber[all_causes()[c].key] = int(c);
@@ -87,8 +95,12 @@ int main(int argc, char** argv) {
         for (int k = 0; k < 5; ++k) if (part[1] == KIND_NAME[k]) l.kind = k;
         if (causeNumber.count(part[2])) l.cause = causeNumber[part[2]];
         if (part.size() > 3 && causeNumber.count(part[3])) l.second = causeNumber[part[3]];
+        if (part.size() > 4 && !part[4].empty()) {
+            if (!causeNumber.count(part[4])) { std::printf("unknown cause: %s\n", text.c_str()); return 1; }
+            l.base = causeNumber[part[4]];
+        }
         if (l.effect < 0 || l.kind < 0 || l.cause < 0) { std::printf("unknown link: %s\n", text.c_str()); return 1; }
-        l.text = part[0] + "\t" + part[1] + "\t" + part[2] + "\t" + (part.size() > 3 ? part[3] : "");
+        l.text = part[0] + "\t" + part[1] + "\t" + part[2] + "\t" + (part.size() > 3 ? part[3] : "") + (l.base >= 0 ? "still " + part[4] : "");
         links.push_back(l);
     }
     const std::vector<Position> positions = read(files[1]);
@@ -115,7 +127,7 @@ int main(int argc, char** argv) {
                 };
                 // The links whose cause and idea are both here, and one place for each.
                 std::vector<int> which;
-                for (const Link& l : links) if (row.any[l.effect]) { which.push_back(l.cause); if (l.second >= 0) which.push_back(l.second); }
+                for (const Link& l : links) if (row.any[l.effect]) { which.push_back(l.cause); if (l.second >= 0) which.push_back(l.second); if (l.base >= 0) which.push_back(l.base); }
                 std::sort(which.begin(), which.end());
                 which.erase(std::unique(which.begin(), which.end()), which.end());
                 const auto now = causes_of(b, which);
@@ -123,15 +135,18 @@ int main(int argc, char** argv) {
                     for (int k : {l.cause, l.second}) if (k >= 0 && !(s == NO_SQUARE ? c.at(k) : c.at(k) >> s & 1)) return false;
                     return true;
                 };
+                auto has_base = [](const Link& l, const std::map<int, Bitboard>& c, Square s) {
+                    return l.base < 0 || (s == NO_SQUARE ? c.at(l.base) != 0 : (c.at(l.base) >> s & 1) != 0);
+                };
                 struct Active { int link; Square s; };
                 std::vector<Active> active;
                 std::mt19937 random(unsigned(p) * 7919 + 13);
                 for (int n = 0; n < int(links.size()); ++n) {
                     const Link& l = links[n];
                     if (!row.any[l.effect]) continue;
-                    if (l.kind == WHOLE) { if (holds(l, now, NO_SQUARE)) active.push_back({n, NO_SQUARE}); continue; }
+                    if (l.kind == WHOLE) { if (holds(l, now, NO_SQUARE) && has_base(l, now, NO_SQUARE)) active.push_back({n, NO_SQUARE}); continue; }
                     std::vector<Square> at;
-                    for (Bitboard w = turned(row.where[l.effect], black); w;) { const Square s = pop_lsb(w); if (kind_of(b, s) == l.kind && holds(l, now, s)) at.push_back(s); }
+                    for (Bitboard w = turned(row.where[l.effect], black); w;) { const Square s = pop_lsb(w); if (kind_of(b, s) == l.kind && holds(l, now, s) && has_base(l, now, s)) at.push_back(s); }
                     if (!at.empty()) active.push_back({n, at[random() % at.size()]});
                 }
                 if (active.empty()) continue;
@@ -140,7 +155,8 @@ int main(int argc, char** argv) {
                 const SearchReport before = look(b, 30000, 1, tt);
                 if (is_mate_score(before.score)) continue;
                 // What each change does to each link: 0 leaves the cause, 1
-                // takes it away, 2 touches the piece itself, which says nothing.
+                // takes it away, 2 touches the piece itself or takes the
+                // first part of the cause away too, which says nothing.
                 struct Option { Change change; std::vector<char> does; bool king; };
                 std::vector<Option> options;
                 std::vector<Change> all = changes(b, NO_SQUARE);
@@ -155,17 +171,17 @@ int main(int argc, char** argv) {
                     const auto then = causes_of(changed, which);
                     Option o{c, std::vector<char>(active.size()), type_of(c.piece) == KING};
                     for (std::size_t k = 0; k < active.size(); ++k)
-                        o.does[k] = active[k].s != NO_SQUARE && (c.from == active[k].s || c.to == active[k].s) ? 2 : !holds(links[active[k].link], then, active[k].s);
+                        o.does[k] = active[k].s != NO_SQUARE && (c.from == active[k].s || c.to == active[k].s) ? 2 : !has_base(links[active[k].link], then, active[k].s) ? 2 : !holds(links[active[k].link], then, active[k].s);
                     for (std::size_t k = 0; k < active.size(); ++k) away[k] |= o.does[k] == 1;
                     options.push_back(std::move(o));
                 }
                 std::vector<double> need(active.size());
                 {
                     const std::lock_guard<std::mutex> lock(counting);
-                    for (std::size_t k = 0; k < active.size(); ++k) need[k] = tally[active[k].link].takenAway >= WANTED * 2 ? 0.02 : 1.0 / (4 + tally[active[k].link].takenAway);
+                    for (std::size_t k = 0; k < active.size(); ++k) need[k] = tally[active[k].link].takenAway >= wanted * 2 ? ENOUGH : 1.0 / (4 + tally[active[k].link].takenAway);
                 }
                 // Everything here was tested often enough.
-                if (*std::max_element(need.begin(), need.end()) <= 0.02) continue;
+                if (*std::max_element(need.begin(), need.end()) <= ENOUGH) continue;
                 std::vector<const Option*> picked;
                 std::vector<int> taken(active.size());
                 std::vector<std::array<int, 2>> takenBy(active.size()), leftBy(active.size());  // [by a king's move]

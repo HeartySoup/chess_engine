@@ -31,7 +31,7 @@ protected:
     }
 };
 
-// An idea, in up to three rows with a small word in front of each. Clicks on
+// An idea, in a few rows with a small word in front of each. Clicks on
 // the labels inside come through to the card, as labels don't use them.
 class IdeaCard : public QFrame {
 public:
@@ -175,7 +175,7 @@ void PlanPanel::add_card(const Idea& idea) {
     auto* card = new IdeaCard;
     Bitboard squares = idea.squares;
     for (std::size_t i = 0; i < idea.because.size(); ++i) {
-        card->add_row(i == 0 ? "Because" : "and", QString::fromStdString(idea.because[i].text) + ".", "cardBecause");
+        card->add_row(i == 0 ? "Because" : "and", QString::fromStdString(idea.because[i].text) + (idea.because[i].together ? ". The two matter much more together." : "."), "cardBecause");
         squares |= idea.because[i].squares;
     }
     // Without a proven reason it doesn't make one up.

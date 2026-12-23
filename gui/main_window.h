@@ -96,9 +96,13 @@ private:
     // Plays a move the user made on the board: goes to it if the game has it
     // already, or else adds it, as a variation if there are other moves.
     void play(Move move);
-    // Steps along the line you are looking at.
+    // Steps along the line you are looking at. At the end of a variation,
+    // forward goes on with the engine's best line, and adds its moves.
     void back();
     void forward();
+    // The move forward would add here, from the engine's best line. Nothing if
+    // this isn't the end of a variation, or the engine hasn't said anything yet.
+    std::optional<Move> next_engine_move() const;
     void delete_move();
     void make_main_line();
     // Shows the position after this move. Everything in the window matches it

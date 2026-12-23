@@ -6,13 +6,15 @@
 Each line of the features is an idea that some line of the engine showed, and
 whether much stronger play from the same position carried it out too. This
 fits the chance of that (logistic regression) from what the plan can know: how
-many of the lines show it, how early, and what kind of idea it is. It prints
+many of the lines show it, how early, what kind of idea it is, and how many
+proven causes point to it (--no-causes leaves these out, to compare). It prints
 the numbers for plan.cpp, and how well they do on positions left out of the
 fit (in five parts: each part is judged by a fit on the other four).
 """
 import math, sys
 from collections import defaultdict
 
+PLAIN = "--no-causes" in sys.argv  # to see what the causes add
 rows = [l.rstrip("\n").split("\t") for l in open(sys.argv[1], encoding="utf-8")]
 head, rows = rows[0], [dict(zip(rows[0], r)) for r in rows[1:]]
 kinds = []
@@ -25,6 +27,9 @@ def features(r):
     f = {"base": 1.0, "expected": float(r["expected"]), "played": (int(r["played"]) + int(r["again"])) / 3,
          "all": float(int(r["expected"]) and int(r["played"]) + int(r["again"]) == 3),
          "others": others / of if of else 0.0, "ply": ply / 10}
+    if not PLAIN:
+        causes = int(r["causes"])
+        f["cause"], f["more"] = float(causes > 0), float(min(max(causes - 1, 0), 3))
     f["kind " + r["idea"]] = 1.0
     return f
 
@@ -51,6 +56,8 @@ for part in range(5):
     judged += [(chance(w, f), y, r, n) for n, f, y, r in data if n % 5 == part]
 positions = len({d[0] for d in data})
 print(f"{len(data)} ideas in {positions} positions, {sum(d[2] for d in data)} of them true")
+loss = [-math.log(p if y else 1 - p) for p, y, _, _ in judged]
+print(f"surprise per idea (less is better): {sum(loss) / len(loss):.4f}")
 print("\nsaid sure   ideas   true   (left-out positions)")
 for lo in range(0, 100, 10):
     b = [y for p, y, _, _ in judged if lo <= p * 100 < lo + 10]
@@ -66,5 +73,5 @@ for k in kinds:
     print(f"  {k:24} {len(b):5}  {100*sum(b)/len(b) if b else 0:4.0f}%")
 w = fit(data)
 print("\nfor plan.cpp:")
-for k in ("base", "expected", "played", "all", "others", "ply"): print(f"  {k:10} {w[k]:6.2f}")
+for k in ("base", "expected", "played", "all", "others", "ply") + (() if PLAIN else ("cause", "more")): print(f"  {k:10} {w[k]:6.2f}")
 for k in kinds: print(f"  {k:24} {w['kind ' + k]:6.2f}")

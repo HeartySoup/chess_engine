@@ -673,6 +673,7 @@ MainWindow::MainWindow(const QString& engineProgram) {
     connect(flipButton, &QPushButton::clicked, this, &MainWindow::flip_board);
 
     connect(engineButton, &QPushButton::toggled, this, &MainWindow::update_engine);
+    connect(engineButton, &QPushButton::toggled, this, &MainWindow::update_actions);  // forward may need the engine
     connect(arrowsButton, &QPushButton::toggled, this, &MainWindow::show_arrows);
     connect(lineCountBox, &QSpinBox::valueChanged, this, &MainWindow::change_line_count);
     connect(lineCountBox, &QSpinBox::valueChanged, this, &MainWindow::update_engine);  // after the one above
@@ -913,6 +914,32 @@ void MainWindow::forward() {
     // Along `line`: inside a variation, forward stays in it.
     const auto here = std::find(line.begin(), line.end(), current);
     if (here + 1 != line.end()) go_to(*(here + 1));
+    else if (const std::optional<Move> move = next_engine_move()) play(*move);
+}
+
+std::optional<Move> MainWindow::next_engine_move() const {
+    if (!game.node(current).children.empty() || game.in_main_line(current) || final_result(board)) return std::nullopt;
+    // If you step quickly, the engine has hardly looked at this position yet.
+    // But it may have looked far ahead from an earlier one, and expected just
+    // the moves that led here: then its line from there goes on here. A line
+    // that began 3 moves ago with depth 20 still looks 17 ahead from here. Of
+    // all these lines, take the one that looks furthest.
+    std::optional<Move> move;
+    int furthest = 0;
+    std::vector<Move> played;  // from the earlier position to here
+    for (int node = current; node != -1; node = game.node(node).parent) {
+        const auto known = liveScores.find(node);
+        if (known != liveScores.end()) {
+            const std::vector<Move>& best = known->second.score.best;
+            const int ahead = known->second.depth - int(played.size());
+            if (ahead > furthest && best.size() > played.size() && std::equal(played.begin(), played.end(), best.begin())) {
+                move = best[played.size()];
+                furthest = ahead;
+            }
+        }
+        played.insert(played.begin(), game.node(node).move);
+    }
+    return move;
 }
 
 void MainWindow::delete_move() {
@@ -995,7 +1022,11 @@ void MainWindow::update_actions() {
     const bool atStart = current == Game::ROOT, atEnd = current == line.back();
     backAction->setEnabled(!atStart);
     startAction->setEnabled(!atStart);
-    forwardAction->setEnabled(!atEnd);
+    // At the end of a variation the engine's line goes on. If it is still
+    // thinking about its first answer, that comes in a moment.
+    const bool engineGoesOn = atEnd && !game.in_main_line(current) && !final_result(board)
+                              && (engineButton->isChecked() || next_engine_move());
+    forwardAction->setEnabled(!atEnd || engineGoesOn);
     endAction->setEnabled(!atEnd);
     deleteAction->setEnabled(!atStart);
     mainLineAction->setEnabled(!game.in_main_line(current));

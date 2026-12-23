@@ -13,6 +13,13 @@ look a bit better than they are. So each is tested again, with
 
 on positions the study never saw. A reason stays if, in 15 of them or more,
 taking the cause away takes away at least a fifth of the idea, beyond luck.
+
+Some causes say two things: "your king can walk to e5, and from there it
+attacks a pawn". To see if the second part matters while the first stays true:
+
+  python tools/card_check.py --parts    writes data/part_links.tsv
+  cause_test data/part_links.tsv POSITIONS --wanted 150 --out data/part_test.tsv
+  python tools/card_check.py --parts-result
 """
 import csv
 import glob
@@ -34,6 +41,32 @@ def table():
             yield idea[kind], a, cause, text
 
 
+def bases(c):
+    """The first part of a cause that says two things, if it has one: a cause that has to stay for testing the rest."""
+    side,k=c.split('.',1) if c.split('.')[0] in('your','their') else ('',c)
+    S=lambda x:[side+'.'+x]; other={'your':'their','their':'your'}.get(side)
+    if k.startswith('king_walk.'): return S('king_walk.any')
+    if k.startswith('pawn_step.'): return S('pawn_step.any')
+    if k.startswith('knight_to.') and k!='knight_to.two_moves': return S('knight_to.any')
+    if re.match(r'post\.\w+\.knight',k): return S('post.any.knight')
+    if k.startswith('one_guard.'): return S('one_guard.any')
+    if k.startswith('pawn.runner_'): return S('pawn.runner')
+    if k=='hole.knight_there_next': return S('hole')+[other+'.post.any.knight']
+    if k=='hole.before_weak_pawn': return S('hole')
+    if k.startswith('hole.'): return S('hole')
+    if k in('file.open_empty','file.only_open'): return ['file.open']
+    if k=='file.rook_can_open': return ['file.open']
+    if k=='file.rook_can_half_open': return S('file.half_open')
+    if k.startswith('pawn.passed_'): return S('pawn.passed')
+    if k.startswith('pawn.weak_'): return S('pawn.weak')
+    if k in('pawn.lever_at_base','pawn.safe_lever'): return S('pawn.lever')
+    m=re.match(r'(outnumbered|hanging)\.(\w+)',k)
+    if m: return S('attacked.'+m[2])
+    if k in('pawn.hanging','pawn.weak_guarded_once'): return S('pawn.loose') if k=='pawn.hanging' else S('pawn.weak')
+    if k=='pawn.neighbour_attacked': return S('pawn.one_neighbour')
+    return []
+
+
 def together(a, b):
     """Two rounds of the same link as one."""
     n, m = int(a["positions"]), int(b["positions"])
@@ -42,7 +75,21 @@ def together(a, b):
     return {"positions": n + m, "error": math.sqrt(squares / (n + m) / (n + m - 1)), **mean}
 
 
+def parts_result():
+    for r in csv.DictReader(open("data/part_test.tsv", encoding="utf-8"), delimiter="\t"):
+        n, kept, gone, off, error = int(r["positions"]), *(float(r[k]) for k in ("kept", "gone", "difference", "error"))
+        say = ("too rare" if n < 15 else "matters" if off >= 1.64 * max(error, 0.01) and off >= 0.2 * kept
+               else "NOTHING" if off + 1.64 * error < 0.2 * kept else "unclear")
+        print(f"{say:9} {r['effect']:22} {r['about']:20} {r['cause']:34} {100 * kept:3.0f}% -> {100 * gone:3.0f}%  ({n})  {r['and']}")
+
+
 def main():
+    if "--parts-result" in sys.argv:
+        return parts_result()
+    if "--parts" in sys.argv:
+        with open("data/part_links.tsv", "w", encoding="utf-8", newline="\n") as out:
+            out.writelines(dict.fromkeys(f"{idea}\t{KINDS[a]}\t{c}\t\t{b}\n" for idea, a, c, _ in table() if a != "ANYWHERE" for b in bases(c)))
+        return
     if "--links" in sys.argv:
         with open("data/card_links.tsv", "w", encoding="utf-8", newline="\n") as out:
             for idea, about, cause, _ in table():

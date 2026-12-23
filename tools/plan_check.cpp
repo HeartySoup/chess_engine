@@ -261,7 +261,7 @@ void print_cards(const std::vector<Case>& cases, int every) {
         std::printf("%s\n", c.start.fen().c_str());
         for (const Idea& i : told_ideas(c, IDEA_POSSIBLE)) {
             const char* word = "  Because  ";
-            for (const Reason& r : find_reasons(c.start, i)) { std::printf("%s%s.\n", word, r.text.c_str()); word = "      and  "; }
+            for (const Reason& r : find_reasons(c.start, i)) { std::printf("%s%s.%s\n", word, r.text.c_str(), r.together ? " The two matter much more together." : ""); word = "      and  "; }
             std::printf("%s%s.\n      How  %s\n\n", word[2] == 'B' ? "      Aim  " : "       So  ", i.goal.c_str(), i.how.c_str());
         }
     }
@@ -304,8 +304,9 @@ int main(int argc, char** argv) {
     if (told) { check_told(cases); check_weaknesses(cases); return 0; }
     if (features) {
         // Which position, which idea, was it true, and what choose_ideas can
-        // know: in which lines it is and how early, how close the other moves are.
-        std::printf("position\tidea\ttrue\texpected\tplayed\tagain\tothers\tothersof\tply\tphase\tsame\n");
+        // know: in which lines it is and how early, how close the other moves
+        // are, and how many proven causes (reasons.h) point to it.
+        std::printf("position\tidea\ttrue\texpected\tplayed\tagain\tothers\tothersof\tply\tphase\tsame\tcauses\n");
         for (std::size_t n = 0; n < cases.size(); ++n) {
             const Case& c = cases[n];
             auto ideas_in = [&](const std::vector<Move>& line) { return find_ideas(c.start, to_quiet_end(c.start, line)); };
@@ -327,8 +328,8 @@ int main(int argc, char** argv) {
                 for (const PlanLine* l : {&c.played[0], &c.expected[0]})
                     for (std::size_t k = 0; k < l->moves.size(); k += 2)
                         for (Move m : i.moves) if (m == l->moves[k]) ply = std::min(ply, int(k));
-                std::printf("%zu\t%s\t%d\t%d\t%d\t%d\t%d\t%zu\t%d\t%d\t%d\n", n, idea_name(i.kind), among(truth, i), among(first, i), among(play, i), more, in,
-                            others.size(), ply, c.start.game_phase(), c.played[0].moves[0] == c.reference[0]);
+                std::printf("%zu\t%s\t%d\t%d\t%d\t%d\t%d\t%zu\t%d\t%d\t%d\t%zu\n", n, idea_name(i.kind), among(truth, i), among(first, i), among(play, i), more, in,
+                            others.size(), ply, c.start.game_phase(), c.played[0].moves[0] == c.reference[0], match_rules(c.start, i).size());
             }
         }
         return 0;

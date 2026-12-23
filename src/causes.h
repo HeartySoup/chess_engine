@@ -20,12 +20,15 @@
 // There are several hundred of them. Most are one question asked for each kind
 // of piece and for both sides, so they're made in loops: see causes.cpp.
 //
-// Measured on 40,097 positions, checked on 15,000 others (December 2026):
-// 686 of the 821 causes go with some idea or event more often than chance.
+// Measured on 40,097 positions, checked on 15,000 others (December 2026), for
+// the first 821 causes: 686 go with some idea or event more often than chance.
 // But going together isn't being the reason. For that, cause_test takes the
 // cause off the board and looks if the idea goes too: 355 causes are a reason
 // for something, over 874 links. The links and their verdicts are written by
 // tools/cause_report.py. Only a "reason" may be called a "because".
+// About 190 more were added for ten ideas that had few reasons or none
+// ("active king", "pawn storm"): add_goals in causes.cpp. The ones that end in
+// ".any" are only the first part of others, to test the rest by itself.
 // ---------------------------------------------------------------------------
 
 // What a cause is about, and so what it has to be compared with: a knight that
