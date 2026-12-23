@@ -97,6 +97,11 @@ int main() {
     CHECK(why("8/5k1p/6p1/8/8/6P1/7P/7K w - - 0 40", "Kg2 Kf6 Kf3 Kf5 Ke3 Ke5", K::ACTIVE_KING).find("on the edge") != std::string::npos);
     CHECK(why("8/p7/5k1K/6pP/6P1/b4P2/3p4/3B4 w - - 0 47", "Kh7 Kf7 Kh8 Kf8", K::ACTIVE_KING).find("on the edge") == std::string::npos);
 
+    // A weak pawn: only "why now" is told, not that it's weak. The rook and the
+    // bishop attack d5, and only the rook protects it.
+    CHECK(why("3r2k1/pp3ppp/8/3p4/8/4PB2/PP2NPPP/3R2K1 w - - 0 20", "Bxd5 Kf8 Kf1 Ke7", K::TARGET_PAWN).find("d5 has more attackers than protectors") != std::string::npos);
+    CHECK(why("3r2k1/pp3ppp/2n5/3p4/8/4PB2/PP2NPPP/3R2K1 b - - 0 20", "Ne7 Kf1 Kf8 Ke1", K::GUARD_PAWN).find("Your weak pawn on d5 has more attackers than protectors") != std::string::npos);
+
     // ---- The squares: only of pieces and squares, and what the text names ----
     {
         Board b; b.set_fen("6k1/5ppp/3p4/4p3/4P3/2N5/5PPP/6K1 w - - 0 20");

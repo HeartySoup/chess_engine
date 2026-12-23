@@ -16,8 +16,8 @@
 // that the cause was gone, and strong play then dropped the idea clearly more
 // often than after a like change that left the cause there. All of them passed
 // it twice: in the big study (tools/cause_test.cpp and cause_report.py), and
-// again on up to 22,999 positions that the study hadn't seen (card_check.py).
-// There, the idea stayed 42% of the time with the cause and 16% without it.
+// again on up to 29,998 positions that the study hadn't seen (card_check.py).
+// There, the idea stayed 41% of the time with the cause and 16% without it.
 //
 // Many causes say two things: "your king can walk to e5, and from there it
 // attacks a pawn". For these it was also tested if the second part matters by

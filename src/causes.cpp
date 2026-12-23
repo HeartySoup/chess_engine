@@ -1112,6 +1112,141 @@ void add_goals(List& list) {
         return those(s.b.pieces(c, BISHOP), [&](Square q) { return bool(knight_attacks(q) & to); }); });
 }
 
+// --- What's still missing for the rarer ideas -----------------------------
+// Weak pawns, queen trades, the bishop pair and pieces that do little: more
+// about what could happen next than about what already stands there.
+void add_next_moves(List& list) {
+    auto pieces = [&](const std::string& key, const std::string& text, Ask ask) { list.both(Unit::PIECE, key, text, std::move(ask)); };
+    auto board = [&](const std::string& key, const std::string& text, std::function<bool(const Scene&, Color)> holds) {
+        list.both(Unit::BOARD, key, text, [holds](const Scene& s, Color c) { return yes(holds(s, c)); });
+    };
+    // c's pieces that don't attack (or protect) this square yet, but could with one safe move.
+    auto joiners = [](const Scene& s, Color c, Square at) {
+        return those(s.side[c].pieces, [&](Square p) {
+            return p != at && !(s.from[p] & square_bb(at)) && those(s.reach[p] & ~square_bb(at), [&](Square to) {
+                return bool(piece_attacks(s.b.piece_on(p), to, s.occupied ^ square_bb(p)) & square_bb(at)); }); });
+    };
+    auto attackers = [](const Scene& s, Color c, Square at) { return many(s.b.attackers_to(at) & s.side[c].all); };
+
+    // A weak pawn: how much is it worth going after it now?
+    auto weak = [&](const std::string& key, const std::string& text, std::function<bool(const Scene&, Color, Square)> fits) {
+        pieces("pawn.weak_" + key, "{Your} weak pawn " + text, [fits](const Scene& s, Color c) { return those(s.side[c].weak, [&](Square p) { return fits(s, c, p); }); });
+    };
+    weak("outnumbered", "has more attackers than protectors", [](const Scene& s, Color c, Square p) { return bool(s.side[c].outnumbered & square_bb(p)); });
+    weak("just_held", "is attacked, and has just enough protectors", [=](const Scene& s, Color c, Square p) {
+        const int n = attackers(s, opposite(c), p);
+        return n && n == attackers(s, c, p); });
+    weak("one_more", "falls if one more piece of {theirs} attacks it, and one can", [=](const Scene& s, Color c, Square p) {
+        return attackers(s, opposite(c), p) == attackers(s, c, p) && joiners(s, opposite(c), p); });
+    weak("can_be_hit", "isn't attacked yet, but a piece of {theirs} can do it with one move", [=](const Scene& s, Color c, Square p) {
+        return !attackers(s, opposite(c), p) && joiners(s, opposite(c), p); });
+    weak("two_can_hit", "can be attacked by two or more pieces of {theirs} with one move each", [=](const Scene& s, Color c, Square p) { return many(joiners(s, opposite(c), p)) >= 2; });
+    weak("stuck", "can't move: something stands in front of it", [](const Scene& s, Color c, Square p) { return bool(forward(c, square_bb(p)) & s.occupied); });
+    weak("only_big_guards", "is only protected by a rook, the queen or the king", [=](const Scene& s, Color c, Square p) {
+        const Bitboard guards = s.b.attackers_to(p) & s.side[c].all;
+        return guards && !(guards & (s.side[c].minors | s.side[c].pawns)); });
+    weak("guard_attacked", "is protected by a piece that is under attack itself", [](const Scene& s, Color c, Square p) {
+        return bool(s.b.attackers_to(p) & s.side[c].pieces & s.side[opposite(c)].attacks); });
+    weak("can_guard", "is attacked, and one more piece can protect it with one move", [=](const Scene& s, Color c, Square p) { return attackers(s, opposite(c), p) && joiners(s, c, p); });
+    weak("rook_next", "stands on a file that a rook of {theirs} can go to", [](const Scene& s, Color c, Square p) {
+        const Bitboard file = file_bb(file_of(p));
+        return bool(those(s.b.pieces(opposite(c), ROOK) & ~file, [&](Square r) { return bool(s.reach[r] & file & ahead_of(c, p)); })); });
+    weak("king_near", "is nearer to {their} king than to {your} own, in the endgame", [](const Scene& s, Color c, Square p) {
+        return s.phase <= 8 && distance(p, s.side[opposite(c)].king) < distance(p, s.side[c].king); });
+    weak("bishop_color", "stands on a color where {theirs} has a bishop and {your} side has none", [](const Scene& s, Color c, Square p) {
+        const Bitboard same = (square_bb(p) & DARK) ? DARK : ~DARK;
+        return (s.b.pieces(opposite(c), BISHOP) & same) && !(s.b.pieces(c, BISHOP) & same); });
+
+    // Trading queens: what makes them meet a move or two from now.
+    auto queens = [&](const std::string& key, const std::string& text, std::function<bool(const Scene&, Color, Square, Square)> fits) {
+        board("queens." + key, text, [fits](const Scene& s, Color c) {
+            const Bitboard q = s.b.pieces(c, QUEEN), e = s.b.pieces(opposite(c), QUEEN);
+            return many(q) == 1 && many(e) == 1 && fits(s, c, lsb(q), lsb(e)); });
+    };
+    queens("same_square", "Something of {yours} is attacked by {their} queen and protected by {your} queen", [](const Scene& s, Color c, Square q, Square e) {
+        return bool(s.from[q] & s.from[e] & s.side[c].all); });
+    queens("line_opens", "The queens stand on one line, and what is between them can take or be taken", [](const Scene& s, Color c, Square q, Square e) {
+        const Bitboard line = line_bb(q, e);
+        if (!line || (s.from[q] & square_bb(e))) return false;
+        const Bitboard near = line & s.occupied & ~square_bb(q) & ~square_bb(e) & (s.from[q] | s.from[e]);
+        const Bitboard inside = those(near, [&](Square x) { return distance(x, q) + distance(x, e) == distance(q, e); });
+        return inside && many(inside) <= 2 && those(inside, [&](Square x) {
+            const Color o = color_of(s.b.piece_on(x));
+            return bool((s.from[x] & s.side[opposite(o)].all) | (s.side[opposite(o)].attacks & square_bb(x))); }) == inside && c == s.us; });
+    queens("offer_guarded", "{Your} queen can attack {their} queen from a square where something protects it", [](const Scene& s, Color c, Square q, Square e) {
+        if (s.from[q] & square_bb(e)) return false;
+        return bool(those(s.reach[q] & (s.side[c].byPawn | s.side[c].twice), [&](Square to) { return bool(queen_attacks(to, s.occupied ^ square_bb(q)) & square_bb(e)); })); });
+    queens("offer_with_check", "{Your} queen can give check and attack {their} queen with the same move", [](const Scene& s, Color c, Square q, Square e) {
+        const Bitboard both = square_bb(e) | square_bb(s.side[opposite(c)].king);
+        return bool(those(s.reach[q], [&](Square to) { return (queen_attacks(to, s.occupied ^ square_bb(q)) & both) == both; })); });
+    queens("offer_and_hit", "{Your} queen can attack {their} queen and something unprotected with the same move", [](const Scene& s, Color c, Square q, Square e) {
+        return bool(those(s.reach[q], [&](Square to) {
+            const Bitboard hits = queen_attacks(to, s.occupied ^ square_bb(q));
+            return (hits & square_bb(e)) && (hits & s.side[opposite(c)].loose & s.side[opposite(c)].all & ~square_bb(e)); })); });
+    queens("can_meet", "{Your} queen attacks {their} queen, or can with one move", [](const Scene& s, Color, Square q, Square e) {
+        return bool(those(s.reach[q] | square_bb(q), [&](Square to) { return bool(queen_attacks(to, s.occupied ^ square_bb(q)) & square_bb(e)); })); });
+    queens("few_ways_out", "{Their} queen has at most three safe squares", [](const Scene& s, Color, Square, Square e) { return many(s.reach[e]) <= 3; });
+    queens("no_way_out", "{Their} queen has at most three safe squares, and {your} queen can attack it", [](const Scene& s, Color, Square q, Square e) {
+        return many(s.reach[e]) <= 3 && those(s.reach[q] | square_bb(q), [&](Square to) { return bool(queen_attacks(to, s.occupied ^ square_bb(q)) & square_bb(e)); }); });
+    queens("king_under_fire", "{Their} queen and another piece both look at {your} king", [](const Scene& s, Color c, Square, Square e) {
+        const Bitboard zone = s.side[c].zone;
+        return (s.from[e] & zone) && those(s.side[opposite(c)].pieces & ~square_bb(e), [&](Square p) { return bool(s.from[p] & zone); }); });
+    queens("their_active", "{Their} queen is in {your} half of the board", [](const Scene&, Color c, Square, Square e) { return relative_rank(c, e) <= 3; });
+    queens("your_king_open", "{Your} king has fewer pawns in front of it than {theirs}, with the queens on", [](const Scene& s, Color c, Square, Square) {
+        auto cover = [&](Color k) { return many(s.side[k].pawns & (s.side[k].zone | forward(k, s.side[k].zone))); };
+        return cover(c) + 1 < cover(opposite(c)); });
+    queens("better_pawns", "{Your} side has fewer weak pawns, or a passed pawn, for an endgame without queens", [](const Scene& s, Color c, Square, Square) {
+        const Side &a = s.side[c], &e = s.side[opposite(c)];
+        return (a.passed && !e.passed) || many(a.weak) + 1 < many(e.weak); });
+
+    // Getting the bishop pair: often {their} bishop takes a knight first.
+    auto bishops = [&](const std::string& key, const std::string& text, std::function<bool(const Scene&, Color, Square)> fits) {
+        pieces("bishop." + key, "{Your} bishop " + text, [fits](const Scene& s, Color c) { return those(s.b.pieces(c, BISHOP), [&](Square q) { return fits(s, c, q); }); });
+    };
+    bishops("on_knight", "attacks a protected knight", [](const Scene& s, Color c, Square q) {
+        return bool(s.from[q] & s.b.pieces(opposite(c), KNIGHT) & s.side[opposite(c)].attacks); });
+    bishops("pins_knight", "pins a knight to the king or queen", [](const Scene& s, Color c, Square q) {
+        const Side& e = s.side[opposite(c)];
+        return bool(s.from[q] & s.b.pieces(opposite(c), KNIGHT) & (e.pinnedToKing | e.pinnedToQueen)); });
+    bishops("pawn_can_ask", "can be attacked by a pawn with one step", [](const Scene& s, Color c, Square q) {
+        const Color e = opposite(c);
+        return bool(those(s.side[e].pawns, [&](Square p) { return bool(those(s.reach[p] & ~s.side[c].byPawn, [&](Square to) { return bool(pawn_attacks(e, to) & square_bb(q)); })); })); });
+    bishops("asked_on_knight", "attacks a knight, and a pawn attacks it or can with one step", [](const Scene& s, Color c, Square q) {
+        const Color e = opposite(c);
+        return (s.from[q] & s.b.pieces(e, KNIGHT)) && ((s.side[e].byPawn & square_bb(q))
+            || those(s.side[e].pawns, [&](Square p) { return bool(those(s.reach[p], [&](Square to) { return bool(pawn_attacks(e, to) & square_bb(q)); })); })); });
+    bishops("few_ways_out", "has at most two safe squares to go to", [](const Scene& s, Color, Square q) { return many(s.reach[q]) <= 2; });
+    bishops("knight_no_escape", "can be attacked by a knight with one move, and has at most two safe squares", [](const Scene& s, Color c, Square q) {
+        return many(s.reach[q]) <= 2 && those(s.b.pieces(opposite(c), KNIGHT), [&](Square n) { return bool(s.reach[n] & knight_attacks(q)); }); });
+    bishops("last_guard_of_color", "is the only one that {your} side has on its color, and a knight attacks it or can", [](const Scene& s, Color c, Square q) {
+        const Bitboard same = (square_bb(q) & DARK) ? DARK : ~DARK;
+        return many(s.b.pieces(c, BISHOP) & same) == 1 && those(s.b.pieces(opposite(c), KNIGHT), [&](Square n) { return bool((s.reach[n] | square_bb(n)) & knight_attacks(q)); }); });
+
+    // Pieces that could stand better.
+    for (PieceType t : {KNIGHT, ROOK, QUEEN}) {
+        const std::string name = NAME[t];
+        auto mine = [&](const std::string& key, const std::string& text, std::function<bool(const Scene&, Color, Square)> fits) {
+            pieces(key + "." + name, "{Your} " + name + " " + text, [fits, t](const Scene& s, Color c) { return those(s.b.pieces(c, t), [&](Square q) { return fits(s, c, q); }); });
+        };
+        mine("shut_in", "is shut in by {your} own pawns and pieces", [t](const Scene& s, Color c, Square q) {
+            const Bitboard near = t == KNIGHT ? knight_attacks(q) : king_attacks(q) & (t == ROOK ? rook_attacks(q, 0) : ALL);
+            return 2 * many(near & s.side[c].all) > many(near); });
+        mine("on_rim", "stands on the edge of the board, past the first rank", [](const Scene&, Color c, Square q) { return (EDGE & square_bb(q)) && relative_rank(c, q) > 0; });
+        mine("can_be_chased", "can be attacked by something worth less, with one move", [t](const Scene& s, Color c, Square q) {
+            const Color e = opposite(c);
+            if (s.side[e].lesser[t] & square_bb(q)) return false;
+            return bool(those(s.side[e].all & ~square_bb(s.side[e].king), [&](Square p) {
+                const PieceType by = type_of(s.b.piece_on(p));
+                return VALUE[by] < VALUE[t] && those(s.reach[p], [&](Square to) { return bool(piece_attacks(s.b.piece_on(p), to, s.occupied ^ square_bb(p)) & square_bb(q)); }); })); });
+        mine("chased", "is attacked by something worth less", [t](const Scene& s, Color c, Square q) { return bool(s.side[opposite(c)].lesser[t] & square_bb(q)); });
+        mine("step_to_open", "can go where it reaches at least six squares more", [t](const Scene& s, Color c, Square q) {
+            const Color e = opposite(c);
+            return bool(those(s.reach[q], [&](Square to) { return many(piece_attacks(make_piece(c, t), to, s.occupied ^ square_bb(q)) & ~s.side[c].all & ~s.side[e].byPawn) >= s.room[q] + 6; })); });
+        mine("only_passive", "only protects things: it reaches no square in {their} half", [](const Scene& s, Color c, Square q) {
+            return !(s.from[q] & ranks_for(c, 4, 7)) && (s.from[q] & s.side[c].all); });
+    }
+}
+
 }  // namespace
 
 const std::vector<Cause>& all_causes() {
@@ -1124,6 +1259,7 @@ const std::vector<Cause>& all_causes() {
         add_kings(list);
         add_board(list);
         add_goals(list);
+        add_next_moves(list);
         return list.causes;
     }();
     return causes;

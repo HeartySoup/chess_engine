@@ -86,6 +86,7 @@ const std::vector<ReasonRule>& reason_rules() {
         {K::TARGET_PAWN, OURS, "your.king.can_reach_weak", 0, "Your king is within three steps of a weak pawn"},
         {K::TARGET_PAWN, OURS, "your.can_hit_weak_pawn.knight", 0, "Your knight on {at} can attack a weak pawn in one move"},
         {K::TARGET_PAWN, OURS, "your.can_hit_weak_pawn.rook", 0, "Your rook on {at} can attack a weak pawn in one move"},
+        {K::TARGET_PAWN, THEIRS, "their.pawn.weak_outnumbered", 1, "Their weak pawn on {at} has more attackers than protectors"},
         {K::TARGET_PAWN, THEIRS, "their.pawn.weak_advanced", 2, "Their weak pawn on {at} has come past the middle, where it's hard to protect"},
 
         {K::WEAKEN_PAWNS, ANYWHERE, "center.tension", 0, "Pawns can take each other in the center"},
@@ -99,6 +100,8 @@ const std::vector<ReasonRule>& reason_rules() {
         {K::MAKE_HOLE, THEIRS | EMPTY | ANYWHERE, "their.one_guard.minor_looks", 2, "Your knight or bishop looks at {at}, and only one pawn of theirs can guard it"},
         {K::MAKE_HOLE, THEIRS | EMPTY | ANYWHERE, "their.one_guard.outnumbered", 2, "More of your pieces than theirs look at {at}, and only one pawn can guard it"},
 
+        {K::GUARD_PAWN, OUR_PAWNS, "your.pawn.weak_outnumbered", 0, "Your weak pawn on {at} has more attackers than protectors"},
+        {K::GUARD_PAWN, OUR_PAWNS, "your.pawn.weak_can_guard", 0, "Your weak pawn on {at} is under attack, and one more piece can protect it in one move"},
         {K::GUARD_PAWN, OURS | ANYWHERE, "your.pawns.two_weak", 1, "You have two or more weak pawns"},
 
         {K::FIX_PAWN, OUR_PAWNS, "your.pawn.weak_attacked", 0, "Your weak pawn on {at} is under attack"},
@@ -162,11 +165,19 @@ const std::vector<ReasonRule>& reason_rules() {
         {K::BISHOP_PAIR, OURS | ANYWHERE, "your.knight_takes_bishop", 0, "Your knight on {at} can take a bishop"},
         {K::BISHOP_PAIR, THEIRS | ANYWHERE, "their.bishop_by_knight", 0, "Your knight attacks their bishop on {at}"},
         {K::BISHOP_PAIR, THEIRS | ANYWHERE, "their.attacked.bishop", 0, "You attack their bishop on {at}"},
+        {K::BISHOP_PAIR, THEIRS, "their.hanging.bishop", 1, "Their bishop on {at} can be taken for free, or by something worth less"},
         {K::BISHOP_PAIR, ANYWHERE, "their.outnumbered.bishop", 1, "Their bishop on {at} has more attackers than protectors"},
 
+        {K::IMPROVE_PIECE, OURS | ANYWHERE, "your.shut_in.queen", 0, "Your queen on {at} is shut in by your own pawns and pieces"},
+        {K::IMPROVE_PIECE, OURS | ANYWHERE, "your.cramped.knight", 0, "Your knight on {at} has few squares to go to"},
         {K::IMPROVE_PIECE, OURS, "your.cramped.queen", 0, "Your queen on {at} has few squares to go to"},
         {K::IMPROVE_PIECE, ANYWHERE, "your.at_home.queen", 0, "Your queen is still on the back rank"},
         {K::IMPROVE_PIECE, EMPTY, "their.camp.entry", 1, "Your rook or queen can safely go to {at}, in their camp"},
+        {K::IMPROVE_PIECE, OURS, "your.only_passive.queen", 2, "Your queen on {at} reaches no square in their half of the board"},
+        {K::IMPROVE_PIECE, OURS, "your.only_passive.rook", 2, "Your rook on {at} reaches no square in their half of the board"},
+        {K::IMPROVE_PIECE, ANYWHERE, "your.only_passive.knight", 2, "Your knight on {at} reaches no square in their half of the board"},
+        {K::IMPROVE_PIECE, ANYWHERE, "your.on_rim.knight", 3, "Your knight on {at} stands on the edge of the board"},
+        {K::IMPROVE_PIECE, ANYWHERE, "your.on_rim.queen", 3, "Your queen on {at} stands on the edge of the board"},
 
         {K::ACTIVE_KING, EMPTY, "your.king_walk.hits_loose", 0, "From {at} your king attacks a pawn that nothing protects"},
         {K::ACTIVE_KING, EMPTY, "your.king_walk.hits_pawn", 0, "From {at} your king attacks a pawn that no pawn protects"},

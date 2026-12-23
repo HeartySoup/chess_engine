@@ -228,6 +228,26 @@ int main() {
     CHECK_CAUSE("6k1/2b5/8/8/8/8/2R5/6K1 w - - 0 1", "your.material.exchange_up", "yes");
     CHECK_CAUSE("6k1/2b5/8/8/8/8/2R5/6K1 b - - 0 1", "their.material.exchange_up", "yes");
 
+    // What could happen next: weak pawns, queen trades, the bishop pair.
+    // d5 is isolated: attacked by the rook and the bishop, protected by the knight and the rook.
+    const char* const ISOLATED = "3r2k1/pp3ppp/5n2/3p4/8/4PB2/PP2NPPP/3R2K1 w - - 0 1";
+    CHECK_CAUSE(ISOLATED, "their.pawn.weak_just_held", "d5");
+    CHECK_CAUSE(ISOLATED, "their.pawn.weak_one_more", "d5");      // Nc3 or Nf4
+    CHECK_CAUSE(ISOLATED, "their.pawn.weak_outnumbered", "");
+    CHECK_CAUSE(ISOLATED, "their.pawn.weak_only_big_guards", "");
+    CHECK_CAUSE("3r2k1/pp3ppp/8/3p4/8/4PB2/PP2NPPP/3R2K1 w - - 0 1", "their.pawn.weak_outnumbered", "d5");
+    CHECK_CAUSE("3r2k1/pp3ppp/8/3p4/8/4PB2/PP2NPPP/3R2K1 w - - 0 1", "their.pawn.weak_only_big_guards", "d5");
+    // Only the pawns on d4 and d5, which can take c4 and be taken, stand between the queens.
+    CHECK_CAUSE("3qk3/8/8/3p4/2P5/8/8/3QK3 w - - 0 1", "your.queens.line_opens", "yes");
+    CHECK_CAUSE("3qk3/8/8/3p4/8/8/8/3QK3 w - - 0 1", "your.queens.offer_guarded", "");
+    // The bishop on g4 looks at the knight on f3, and h3 asks it what it wants.
+    const char* const PIN = "r2qkbnr/ppp2ppp/2np4/4p3/2B1P1b1/5N2/PPPP1PPP/RNBQ1RK1 w kq - 0 1";
+    CHECK_CAUSE(PIN, "their.bishop.on_knight", "g4");
+    CHECK_CAUSE(PIN, "their.bishop.pins_knight", "g4");
+    CHECK_CAUSE(PIN, "their.bishop.pawn_can_ask", "g4");
+    CHECK_CAUSE(PIN, "their.bishop.asked_on_knight", "g4");
+    CHECK_CAUSE("6k1/8/8/8/N7/8/8/R5K1 w - - 0 1", "your.on_rim.knight", "a4");
+
     // With the colors swapped, everything is the same upside down.
     const char* const ANY[] = {PINS, HANGS, HOLE, FRENCH, FILES, CENTER,
         "r1bq1rk1/pp2ppbp/2np1np1/8/3NP3/2N1BP2/PPPQ2PP/R3KB1R w KQ - 0 1", "2rq1rk1/pb1nbppp/1p2pn2/2pp4/2PP4/1PNBPN2/PB2QPPP/2R2RK1 b - - 0 1",

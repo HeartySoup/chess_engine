@@ -26,7 +26,7 @@
 // cause off the board and looks if the idea goes too: 355 causes are a reason
 // for something, over 874 links. The links and their verdicts are written by
 // tools/cause_report.py. Only a "reason" may be called a "because".
-// About 190 more were added for ten ideas that had few reasons or none
+// About 290 more were added for ten ideas that had few reasons or none
 // ("active king", "pawn storm"): add_goals in causes.cpp. The ones that end in
 // ".any" are only the first part of others, to test the rest by itself.
 // ---------------------------------------------------------------------------
