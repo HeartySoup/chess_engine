@@ -10,6 +10,7 @@
 
 #include "line_label.h"
 #include "notation.h"
+#include "purpose.h"
 
 namespace {
 
@@ -46,7 +47,7 @@ public:
         rows->setColumnStretch(1, 1);
         rows->setColumnMinimumWidth(0, 58);  // so that the texts of all cards line up
     }
-    void add_row(const char* word, const QString& text, const char* name) {
+    QLabel* add_row(const char* word, const QString& text, const char* name) {
         auto* tag = new QLabel(word);
         tag->setObjectName("cardTag");
         auto* label = new QLabel(text);
@@ -56,6 +57,7 @@ public:
         const int row = rows->rowCount();
         rows->addWidget(tag, row, 0, Qt::AlignTop);
         rows->addWidget(label, row, 1);
+        return label;
     }
 
 protected:
@@ -122,6 +124,7 @@ void PlanPanel::clear() {
         delete item;
     }
     parts.clear();
+    worths.clear();
     if (chosen >= 0) Q_EMIT marks_wanted(0, {});
     chosen = -1;
 }
@@ -171,7 +174,8 @@ void PlanPanel::add_part(const QString& text, Bitboard squares, const std::vecto
     make_clickable(part, part->clicked, squares, moves);
 }
 
-void PlanPanel::add_card(const Idea& idea) {
+void PlanPanel::add_card(const GamePlan& plan, int index) {
+    const Idea& idea = plan.ideas[index];
     auto* card = new IdeaCard;
     Bitboard squares = idea.squares;
     for (std::size_t i = 0; i < idea.because.size(); ++i) {
@@ -181,7 +185,16 @@ void PlanPanel::add_card(const Idea& idea) {
     // Without a proven reason it doesn't make one up.
     card->add_row(idea.because.empty() ? "Aim" : "So", QString::fromStdString(idea.goal) + ".", "cardSo");
     if (!idea.how.empty()) card->add_row("How", QString::fromStdString(idea.how), "cardHow");
+    if (idea.weight >= IDEA_LIKELY) worths.push_back({index, card->add_row("Worth", "", "cardWorth")});
     make_clickable(card, card->clicked, squares, idea.moves);
+}
+
+void PlanPanel::show_worths(const GamePlan& plan) {
+    for (const auto& [index, label] : worths) {
+        if (index >= int(plan.ideas.size())) continue;
+        const std::string text = worth_text(plan, plan.ideas[index]);
+        label->setText(text.empty() ? QString(u"Trying it without\u2026") : QString::fromStdString(text));
+    }
 }
 
 void PlanPanel::show_plan(const GamePlan& plan) {
@@ -202,14 +215,20 @@ void PlanPanel::show_plan(const GamePlan& plan) {
         const std::vector<Move> own = own_moves(plan.threatLine);
         add_part(QString::fromStdString(plan.threat.sentence(them.toStdString())), squares_of(own), own);
     }
+    // What the best move is for.
+    if (plan.purpose >= 0) {
+        const QString move = QString::fromStdString(line_to_san(plan.start, {plan.line[0]}));
+        add_heading(QString(plan.purposeNow ? "The point of %1" : "What %1 prepares").arg(move));
+        add_card(plan, plan.purpose);
+    }
     // Two groups, as sure as they were measured to be (see choose_ideas).
     for (const bool likely : {true, false}) {
         bool first = true;
-        for (const Idea& idea : plan.ideas) {
-            if ((idea.weight >= IDEA_LIKELY) != likely) continue;
-            if (first) add_heading(likely ? "What to aim for" : "May come up too");
+        for (int i = 0; i < int(plan.ideas.size()); ++i) {
+            if (i == plan.purpose || (plan.ideas[i].weight >= IDEA_LIKELY) != likely) continue;
+            if (first) add_heading(!likely ? "May come up too" : plan.purpose >= 0 ? "Also part of the plan" : "What to aim for");
             first = false;
-            add_card(idea);
+            add_card(plan, i);
         }
     }
     if (plan.ideas.empty() && plan.tactic.empty())
@@ -244,4 +263,5 @@ void PlanPanel::show_plan(const GamePlan& plan) {
         if (cp >= 15 && gains.size() < 3) gains << QString("%1 +%2").arg(QString::fromStdString(name).toLower()).arg(cp / 100.0, 0, 'f', 2);
     if (!gains.isEmpty()) add_text(QString("What %1 gains by then, in pawns: %2.").arg(us, gains.join(", ")), "muted");
     rows->addStretch();
+    show_worths(plan);
 }

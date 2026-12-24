@@ -44,6 +44,7 @@
 #include "board_widget.h"
 #include "engine.h"
 #include "explainer.h"
+#include "quiet_explainer.h"
 #include "line_label.h"
 #include "plan_panel.h"
 #include "planner.h"
@@ -408,7 +409,9 @@ MainWindow::MainWindow(const QString& engineProgram) {
     verdictLabel->setObjectName("verdict");
     // Why, in words, with the line under it (see show_explanation).
     explainer = new Explainer(engineProgram, this);
-    connect(explainer, &Explainer::found, this, &MainWindow::show_verdict);
+    connect(explainer, &Explainer::found, this, [this] { show_verdict(); ask_quiet(); });
+    quietExplainer = new QuietExplainer(engineProgram, this);
+    connect(quietExplainer, &QuietExplainer::found, this, &MainWindow::show_verdict);
     for (QLabel** label : {&punishLabel, &bestLabel}) {
         *label = new QLabel;
         (*label)->setWordWrap(true);
@@ -431,6 +434,11 @@ MainWindow::MainWindow(const QString& engineProgram) {
     connect(planPanel, &PlanPanel::line_clicked, this, [this](const std::vector<Move>& moves, int count) { play_moves(current, moves, count); });
     connect(planner, &Planner::progress, planPanel, &PlanPanel::show_progress);
     connect(planner, &Planner::ready, this, &MainWindow::show_plan);
+    connect(planner, &Planner::valued, this, [this] {
+        const GamePlan* plan = planner->find(board, planSide);
+        if (!plan) plan = planner->find(board, opposite(planSide));
+        if (plan) planPanel->show_worths(*plan);
+    });
     connect(planner, &Planner::failed, this, [this](const QString& reason) { planPanel->show_message("No plan. " + reason); });
 
     reviewButton = new QPushButton;
@@ -1014,8 +1022,9 @@ void MainWindow::show_plan() {
     // The side asked for last, or else the other one.
     const GamePlan* plan = planner->find(board, planSide);
     if (!plan) plan = planner->find(board, opposite(planSide));
-    if (plan) planPanel->show_plan(*plan);
-    else planPanel->show_hint();
+    if (!plan) { planPanel->show_hint(); return; }
+    planPanel->show_plan(*plan);
+    planner->value(board, plan->side);
 }
 
 void MainWindow::update_actions() {
@@ -1338,11 +1347,13 @@ void MainWindow::finish_review() {
     // Work out the explanations of the moves worth explaining now, so they're
     // there when you step to them.
     for (int i = 1; i < review.size(); ++i) ask_explanations(review.at(i).node, review.grade(i), false);
+    ask_quiet();
 }
 
 void MainWindow::clear_review() {
     reviewer->stop();
     explainer->forget_waiting();
+    quietExplainer->forget_waiting();
     review = Review();
     show_review();
 }
@@ -1392,6 +1403,7 @@ void MainWindow::show_verdict() {
     // this move, or else a quick one from the live engine.
     Grade grade = Grade::NONE;
     std::vector<Move> answer;  // the engine's line after the move
+    double lost = 0;           // the points the move cost
     QString head, more;
     Square square = NO_SQUARE;
     if (i == 0) {
@@ -1400,12 +1412,14 @@ void MainWindow::show_verdict() {
     } else if (i > 0) {
         grade = review.grade(i);
         if (review.at(i).score) answer = review.at(i).score->best;
+        lost = lost_points(review.at(i - 1), review.at(i));
         head = headline(review.at(i), grade);
         more = details(&review.at(i - 1), review.at(i), grade);
         square = review.at(i).played.to();
     } else if (const auto quick = quick_look(current)) {
         grade = grade_move(quick->first, quick->second);
         if (quick->second.score) answer = quick->second.score->best;
+        lost = lost_points(quick->first, quick->second);
         head = headline(quick->second, grade);
         more = details(&quick->first, quick->second, grade);
         square = quick->second.played.to();
@@ -1431,7 +1445,7 @@ void MainWindow::show_verdict() {
     if (gradeLabel->styleSheet() != style) gradeLabel->setStyleSheet(style);
     verdictLabel->setText(more);
     verdictLabel->setVisible(!more.isEmpty());
-    show_explanation(i > 0 || grade != Grade::NONE ? current : Game::ROOT, grade, answer);
+    show_explanation(i > 0 || grade != Grade::NONE ? current : Game::ROOT, grade, answer, lost);
     reviewCard->setVisible(!head.isEmpty());
     show_review_top();
     // And on the board, in the corner of the square the piece went to.
@@ -1473,7 +1487,28 @@ void MainWindow::ask_explanations(int node, Grade grade, bool urgent) {
     }
 }
 
-void MainWindow::show_explanation(int node, Grade grade, const std::vector<Move>& answer) {
+bool MainWindow::is_quiet_mistake(int node, Grade grade) {
+    if (node == Game::ROOT || !is_bad(grade)) return false;
+    const GameNode& move = game.node(node);
+    const Explainer::Result* after = explainer->find(game.board_at(move.parent), {move.move}, false);
+    if (!after || !after->story.empty()) return false;
+    if (move.parent == Game::ROOT) return true;
+    const GameNode& previous = game.node(move.parent);
+    const Explainer::Result* instead = explainer->find(game.board_at(previous.parent), {previous.move}, false);
+    return instead && instead->story.empty();
+}
+
+void MainWindow::ask_quiet() {
+    if (reviewer->running()) return;  // the grades can still change
+    for (int i = 1; i < review.size(); ++i) {
+        const int node = review.at(i).node;
+        const double lost = lost_points(review.at(i - 1), review.at(i));
+        if (lost >= QuietMistake::LEAST_LOST && is_quiet_mistake(node, review.grade(i)))
+            quietExplainer->find(game.board_at(game.node(node).parent), game.node(node).move, lost, false);
+    }
+}
+
+void MainWindow::show_explanation(int node, Grade grade, const std::vector<Move>& answer, double lost) {
     QString punish, best;
     punishMoves = {};
     bestMoves = {};
@@ -1513,6 +1548,20 @@ void MainWindow::show_explanation(int node, Grade grade, const std::vector<Move>
                     bestMoves = {move.parent, std::vector<Move>(r->line.begin() + 1, r->line.end())};
                 }
             }
+        }
+    }
+    // No tactic on either side: then the reason is in the plans.
+    if (lost >= QuietMistake::LEAST_LOST && is_quiet_mistake(node, grade)) {
+        const GameNode& move = game.node(node);
+        const QuietExplainer::Result* r = quietExplainer->find(game.board_at(move.parent), move.move, lost, true);
+        if (r && !r->text.empty()) {
+            // It takes the place of the bare best answer, which says less.
+            punish.clear();
+            punishMoves = {};
+            (r->missed ? best : punish) = QString::fromStdString(r->text);
+            (r->missed ? bestMoves : punishMoves) = {r->missed ? move.parent : node, r->line};
+        } else if (!r && !quietExplainer->gave_up()) {
+            best = QString(u"No tactic here. Comparing the plans to see why\u2026");
         }
     }
     set_shown(punishLabel, punish);

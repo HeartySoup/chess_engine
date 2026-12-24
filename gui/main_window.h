@@ -20,6 +20,7 @@ class MovesWidget;
 class OnlineGames;
 class Engine;
 class Explainer;
+class QuietExplainer;
 class EvalBar;
 class LineLabel;
 class QScrollArea;
@@ -167,10 +168,15 @@ private:
     // aren't known yet (first in line if `urgent`); empty until they are.
     // `grade` is what the card shows for the move; `answer` is the engine's
     // line after it, from the review (shown if no line stands out).
-    void show_explanation(int node, Grade grade, const std::vector<Move>& answer);
+    void show_explanation(int node, Grade grade, const std::vector<Move>& answer, double lost);
     // The graph and the card, on the tabs where they belong.
     void show_review_top();
     void ask_explanations(int node, Grade grade, bool urgent);
+    // Has why the quiet mistakes of the review were mistakes worked out: those
+    // where it's known by now that no tactic explains them.
+    void ask_quiet();
+    // Is it such a mistake? Not before the winning lines around it are known.
+    bool is_quiet_mistake(int node, Grade grade);
     // The icons in the list of moves: the review's, and quick ones.
     void update_grades();
     // A quick verdict on a move the review doesn't have, from what the live
@@ -241,6 +247,7 @@ private:
     Engine* engine;
     Reviewer* reviewer;
     Explainer* explainer;
+    QuietExplainer* quietExplainer;
     Planner* planner;
     PlanPanel* planPanel;
     Color planSide = WHITE;     // the side the last plan was for

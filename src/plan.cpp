@@ -914,12 +914,22 @@ void PlanBuilder::next_play() {
 void PlanBuilder::finish() {
     for (const Play& p : plays) (p.best ? lines.played : lines.others).push_back(p.moves);
     result.line = plays[0].moves;
+    result.played = lines.played;
     result.ideas = choose_ideas(result.start, lines);
     // (With a tactic, what is won has been said already.)
     std::erase_if(result.ideas, [&](const Idea& i) {
         return i.weight < IDEA_POSSIBLE || (i.kind == IdeaKind::WIN_MATERIAL && !result.tactic.empty());
     });
     for (Idea& idea : result.ideas) idea.because = find_reasons(result.start, idea);
+    // What is the best move for? With a tactic, that is the answer.
+    int soonest = PLIES;
+    for (std::size_t i = 0; i < result.ideas.size() && result.tactic.empty(); ++i) {
+        const Idea& idea = result.ideas[i];
+        if (idea.weight < IDEA_LIKELY) break;
+        for (int ply = 0; ply < std::min(soonest, int(result.line.size())); ply += 2)
+            if (std::find(idea.moves.begin(), idea.moves.end(), result.line[ply]) != idea.moves.end()) { soonest = ply; result.purpose = int(i); }
+    }
+    result.purposeNow = soonest == 0;
     // What an idea is about needn't be said twice.
     result.weaknesses = find_weaknesses(result.start, lines, result.side);
     std::erase_if(result.weaknesses, [&](const Weakness& w) {
@@ -933,6 +943,29 @@ void PlanBuilder::finish() {
     for (Move m : to_quiet_end(result.start, plays[0].moves)) end.make_move(m);
     result.gains = gains_between(result.start, end, result.side);
     stage = DONE;
+}
+
+std::string in_names(const std::string& text, Color you) {
+    const std::string us = you == WHITE ? "White" : "Black", them = you == WHITE ? "Black" : "White";
+    // Longer ones first, where one begins with another.
+    const std::pair<std::string, std::string> WORDS[] = {
+        {"you have", us + " has"}, {"you control", us + " controls"}, {"you attack", us + " attacks"}, {"you're", us + " is"}, {"you are", us + " is"},
+        {"only you have", "only " + us + " has"}, {"yours", us + "'s"}, {"your", us + "'s"}, {"you", us},
+        {"they have", them + " has"}, {"they do", them + " does"}, {"theirs", them + "'s"}, {"their", them + "'s"},
+    };
+    std::string low = text, out;
+    for (char& c : low) if (c >= 'A' && c <= 'Z') c = char(c - 'A' + 'a');
+    const auto letter = [&](std::size_t i) { return i < low.size() && low[i] >= 'a' && low[i] <= 'z'; };
+    for (std::size_t i = 0; i < text.size();) {
+        const std::pair<std::string, std::string>* found = nullptr;
+        if (i == 0 || !letter(i - 1))
+            for (const auto& w : WORDS)
+                if (low.compare(i, w.first.size(), w.first) == 0 && !letter(i + w.first.size())) { found = &w; break; }
+        if (found) { out += found->second; i += found->first.size(); }
+        else out += text[i++];
+    }
+    if (!out.empty() && out[0] >= 'a' && out[0] <= 'z' && text[0] >= 'A' && text[0] <= 'Z') out[0] = char(out[0] - 'a' + 'A');
+    return out;
 }
 
 std::string plan_headline(const GamePlan& plan) {

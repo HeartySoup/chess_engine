@@ -58,6 +58,7 @@
 #include "pgn.h"
 #include "review_graph.h"
 #include "planner.h"
+#include "quiet_explainer.h"
 #include "reviewer.h"
 #include "setup_dialog.h"
 #include "themes.h"
@@ -347,6 +348,20 @@ static void plan_test(Ui& ui) {
         CHECK(w->findChildren<QLabel*>("cardBecause").size() <= 3);
     }
     CHECK(cards > 0); CHECK(reasons > 0);
+    // First what the best move is for. What the ideas are worth comes in one
+    // after the other, without touching what is chosen.
+    CHECK(visible("The point of 6. ") || visible("What 6. "));
+    press(parts()[0], QPointF(5, 5));
+    CHECK(planner->valuing()); CHECK(wait_until([&] { return !planner->valuing(); }, 120000)); run_for(150);
+    CHECK(parts()[0]->property("chosen").toBool()); press(parts()[0], QPointF(5, 5));
+    int worths = 0;
+    for (QLabel* l : tabs->currentWidget()->findChildren<QLabel*>("cardWorth")) {
+        if (!l->isVisible()) continue;
+        ++worths;
+        CHECK(l->text().startsWith("Without it") || l->text().startsWith("Not much") || l->text().startsWith("It comes"));
+        std::printf("  worth: %s\n", l->text().toStdString().c_str());
+    }
+    CHECK(worths > 0); shown_whole("with the worths"); ui.picture("plan_worth");
     // A click on a label inside a card is a click on the card.
     for (QWidget* w : parts())
         if (auto* inside = w->findChild<QLabel*>("cardSo")) {
@@ -395,6 +410,31 @@ static void plan_test(Ui& ui) {
     ui.button("Plan for White")->click(); CHECK(planned()); CHECK(headline() == "White is winning.");
     ui.button("Engine")->click();
     tabs->setCurrentIndex(0);
+}
+
+// Why a quiet move was a mistake, on the review card. Also on its own:
+// test_gui --quiet [folder for pictures]
+static void quiet_test(Ui& ui) {
+    auto* quiet = ui.window.findChild<QuietExplainer*>();
+    // White could trade queens in a better endgame. (Found by quiet_check, and
+    // an engine that thinks five times as long agrees.)
+    CHECK(ui.window.open_text("[SetUp \"1\"]\n[FEN \"5rk1/Q4p2/5p1p/2q5/8/8/P1r2PPP/3RR1K1 w - - 4 23\"]\n\n23. Re7 Kg7 *"));
+    ui.window.findChild<QPushButton*>("primary")->click();
+    CHECK(wait_until([&] { return !ui.window.findChild<Reviewer*>()->running(); }, 120000));
+    ui.click_move(1);
+    CHECK(wait_until([&] { return ui.label_text("bestExplanation").startsWith("No tactic here"); }, 60000));
+    CHECK(wait_until([&] { return !quiet->running(); }, 120000)); run_for(150);
+    const QString why = ui.label_text("bestExplanation");
+    std::printf("23. Re7: %s\n", why.toStdString().c_str());
+    CHECK(why.startsWith("The better plan for White was to trade queens (23. Qxc5")); CHECK(why.contains("% of a win."));
+    CHECK(ui.label_text("explanation").isEmpty());  // instead of "Black's best answer is"
+    // The line of the better plan is there to click through.
+    bool line = false;
+    for (QLabel* l : ui.window.findChildren<QLabel*>("line")) line = line || (l->isVisible() && l->text().startsWith("23. Qxc5"));
+    CHECK(line);
+    ui.picture("review_quiet");
+    // It's kept: there at once when you come back.
+    ui.click_move(2); ui.click_move(1); CHECK(ui.label_text("bestExplanation") == why);
 }
 
 // Is all text in the panel shown whole, at several window sizes? Also on its
@@ -447,6 +487,8 @@ static void layout_test(Ui& ui) {
     CHECK(wait_until([&] { return ui.label_text("explanation").startsWith("Black"); }, 30000));
     run_for(1500);
     for (int tab = 0; tab < 4; ++tab) { tabs->setCurrentIndex(tab); check(("explained_" + std::to_string(tab)).c_str()); }
+    quiet_test(ui);
+    check("explained_quiet");
     // The plan.
     ui.button("Plan for White")->click();
     CHECK(wait_until([&] { return !ui.window.findChild<Planner*>()->running(); }, 60000)); run_for(50);
@@ -455,6 +497,8 @@ static void layout_test(Ui& ui) {
     ui.button("Plan for White")->click();
     CHECK(wait_until([&] { return !ui.window.findChild<Planner*>()->running(); }, 60000)); run_for(50);
     check("plan");
+    CHECK(wait_until([&] { return !ui.window.findChild<Planner*>()->valuing(); }, 120000)); run_for(50);
+    check("plan_worth");
     tabs->setCurrentIndex(0);
 }
 
@@ -486,7 +530,13 @@ int main(int argc, char* argv[]) {
         std::printf(failures ? "%d FAILURES\n" : "all checks passed\n", failures);
         return failures != 0;
     }
-    // Everything but those two: so the three parts can run at the same time.
+    if (argc > 1 && std::string(argv[1]) == "--quiet") {
+        if (argc > 2) ui.folder = argv[2];
+        quiet_test(ui);
+        std::printf(failures ? "%d FAILURES\n" : "all checks passed\n", failures);
+        return failures != 0;
+    }
+    // Everything but those: so the parts can run at the same time.
     const bool rest = argc > 1 && std::string(argv[1]) == "--rest";
     if (argc > (rest ? 2 : 1)) ui.folder = argv[rest ? 2 : 1];
 

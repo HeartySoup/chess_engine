@@ -97,6 +97,10 @@ struct Idea {
     std::string goal, how;      // the two parts of the text: "Put a rook on the open d-file", "15. Rd1"
     Bitboard actors = 0;        // the pieces that make the moves, where they stand at the start
     std::vector<Reason> because;  // only in a finished plan; may be empty
+    // What the side would lose without it, in points (0 to 1): see purpose.h.
+    // Once it is `valued`; then nothing means that it comes by itself.
+    bool valued = false;
+    std::optional<double> worth;
 };
 bool same_idea(const Idea& a, const Idea& b);
 
@@ -172,12 +176,20 @@ struct GamePlan {
     bool over = false;            // the game is over there: nothing to plan
     LineScore score;              // from the side's view
     std::vector<Move> line;       // the best move, and how the game would go on
+    std::vector<std::vector<Move>> played;  // ... each time it was played out; `line` is the first
     LineStory tactic;             // a clear win, if there is one ...
     std::vector<Move> tacticLine; // ... from `start`
     LineStory threat;             // what the other side would do if the side passed ...
     Board passed;                 // ... in this position
     std::vector<Move> threatLine;
     std::vector<Idea> ideas;      // the surest first, only those worth telling
+    // What the best move is for: which of the ideas, or -1. It's the likely
+    // one that the line starts with. In the Strategic Test Suite teachers named
+    // the theme of each position: this one matched it in 80% of 245 positions
+    // (86% of those where the best move itself starts it), the surest idea in
+    // 61%, and the one worth most in only 42% of about as many.
+    int purpose = -1;
+    bool purposeNow = false;      // the best move itself carries it out (or else it prepares it)
     std::vector<Weakness> weaknesses;  // of both sides, without the ones that the ideas are about already
     // What the evaluation gains by the end of the line, per part ("Mobility",
     // 35 centipawns), biggest first. Losses are negative.
@@ -234,6 +246,10 @@ private:
     std::vector<Play> plays;
     std::size_t playing = 0;
 };
+
+// "Your knight can go to d5" as someone else would tell it: "White's knight
+// can go to d5". `you` is the side that the text speaks to.
+std::string in_names(const std::string& text, Color you);
 
 // The plan in short, for the first line: "White is winning (+3.10)."
 std::string plan_headline(const GamePlan& plan);

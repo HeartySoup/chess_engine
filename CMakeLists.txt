@@ -45,6 +45,8 @@ set(CORE_FILES
     src/tactics.cpp
     src/explain.cpp
     src/plan.cpp
+    src/purpose.cpp
+    src/quiet.cpp
     src/squares.cpp
     src/causes.cpp
     src/events.cpp
@@ -119,6 +121,9 @@ add_test(NAME events COMMAND test_events)
 add_executable(test_reasons tests/test_reasons.cpp)
 target_link_libraries(test_reasons PRIVATE chess_core)
 add_test(NAME reasons COMMAND test_reasons)
+add_executable(test_purpose tests/test_purpose.cpp)
+target_link_libraries(test_purpose PRIVATE chess_core)
+add_test(NAME purpose COMMAND test_purpose)
 add_executable(test_setup tests/test_setup.cpp)
 target_link_libraries(test_setup PRIVATE chess_core)
 add_test(NAME setup COMMAND test_setup)
@@ -141,6 +146,8 @@ add_fast_program(explain_check tools/explain_check.cpp)
 # positions out (slow), plan_check compares the plans with that.
 add_fast_program(plan_lines tools/plan_lines.cpp)
 add_fast_program(plan_check tools/plan_check.cpp)
+add_fast_program(purpose_check tools/purpose_check.cpp)
+add_fast_program(quiet_check tools/quiet_check.cpp)
 # ... and which patterns on the board (src/causes.h) go with which ideas.
 add_fast_program(cause_study tools/cause_study.cpp)
 add_fast_program(cause_model tools/cause_model.cpp)
@@ -181,6 +188,7 @@ if(BUILD_GUI)
             gui/engine.cpp gui/engine.h
             gui/reviewer.cpp gui/reviewer.h
             gui/explainer.cpp gui/explainer.h
+            gui/quiet_explainer.cpp gui/quiet_explainer.h
             gui/planner.cpp gui/planner.h
             gui/plan_panel.cpp gui/plan_panel.h
             gui/line_label.h
