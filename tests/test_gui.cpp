@@ -435,6 +435,19 @@ static void quiet_test(Ui& ui) {
     ui.picture("review_quiet");
     // It's kept: there at once when you come back.
     ui.click_move(2); ui.click_move(1); CHECK(ui.label_text("bestExplanation") == why);
+    // What a mistake simply loses: the pinned knight, though not at one blow.
+    CHECK(ui.window.open_text("[SetUp \"1\"]\n[FEN \"rnb1k2r/pp3pp1/2pp1q1p/2b1p3/2B1P3/2NP1N2/PPP2PPP/R2QK2R w KQkq - 0 8\"]\n\n8. g3 Bg4 *"));
+    ui.window.findChild<QPushButton*>("primary")->click();
+    CHECK(wait_until([&] { return !ui.window.findChild<Reviewer*>()->running(); }, 120000));
+    ui.click_move(1);
+    CHECK(wait_until([&] { return ui.label_text("bestExplanation").startsWith("No tactic here"); }, 60000));
+    CHECK(wait_until([&] { return !quiet->running(); }, 120000)); run_for(150);
+    std::printf("8. g3: %s\n", ui.label_text("explanation").toStdString().c_str());
+    CHECK(ui.label_text("explanation").startsWith("This loses a knight")); CHECK(ui.label_text("bestExplanation").isEmpty());
+    line = false;
+    for (QLabel* l : ui.window.findChildren<QLabel*>("line")) line = line || (l->isVisible() && l->text().startsWith("8... Bg4"));
+    CHECK(line);
+    ui.picture("review_loss");
 }
 
 // Is all text in the panel shown whole, at several window sizes? Also on its

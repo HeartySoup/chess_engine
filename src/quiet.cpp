@@ -3,7 +3,9 @@
 #include <algorithm>
 #include <bit>
 
+#include "explain.h"
 #include "movegen.h"
+#include "notation.h"
 
 namespace {
 bool over(const Board& b) {
@@ -37,6 +39,29 @@ int material_cost(const Board& before, const std::vector<Move>& best, const std:
     return after(best) - after(bad);
 }
 
+std::optional<PlainLoss> plain_loss(const Board& before, const std::vector<Move>& best, const std::vector<Move>& bad) {
+    if (best.empty() || bad.size() < 2 || material_cost(before, best, bad) < 100) return std::nullopt;
+    for (const bool missed : {false, true}) {
+        const int first = missed ? 0 : 1;
+        std::vector<Move> line = to_quiet_end(before, missed ? best : bad);
+        const std::string won = tell(before, line, first).won;
+        if (won.empty()) continue;
+        // Only up to where it's won for good: what comes after changes nothing.
+        while (int(line.size()) > first + 1 && tell(before, {line.begin(), line.end() - 1}, first).won == won) line.pop_back();
+        PlainLoss loss{missed, won, false, {line.begin() + first, line.end()}, material_won(before, line, first)};
+        // Was something just captured? Then see what is won in the whole trade.
+        if (missed && before.moves_made() > 0 && before.last_move().is_capture()) {
+            Board earlier = before;
+            const Move last = earlier.last_move();
+            earlier.undo_move();
+            line.insert(line.begin(), last);
+            loss.back = material_won(earlier, line, 1) < 100;
+        }
+        return loss;
+    }
+    return std::nullopt;
+}
+
 QuietMistake::QuietMistake(const Board& from, Move move, double points)
     : before(from), after(after_move(from, move)), played(move), lost(points) {
     mine.emplace(before, before.side_to_move());
@@ -60,16 +85,15 @@ void QuietMistake::answer(const std::vector<PlanLine>& lines) {
         mine->answer(lines);
         if (!mine->done()) return;
         const GamePlan& plan = mine->plan();
-        // The engine would have played it too, or there is a tactic: that's
-        // for explain.h.
-        if (plan.over || plan.line.empty() || plan.line[0] == played || !plan.tactic.empty()) { stage = DONE; return; }
+        // The engine would have played it too.
+        if (plan.over || plan.line.empty() || plan.line[0] == played) { stage = DONE; return; }
         stage = THEIRS;
         if (theirs->done()) stage = DONE;
     } else if (stage == THEIRS) {
         theirs->answer(lines);
         if (!theirs->done()) return;
         const GamePlan& plan = theirs->plan();
-        if (plan.over || plan.line.empty() || !plan.tactic.empty()) { stage = DONE; return; }
+        if (plan.over || plan.line.empty()) { stage = DONE; return; }
         compare();
     } else if (stage == WORTH) {
         without->answer(lines);
@@ -107,13 +131,39 @@ void QuietMistake::confirm() {
     const auto shown = [](const Board& from, const std::vector<Move>& line, const Idea& idea) { return among(find_ideas(from, to_quiet_end(from, line)), idea); };
     const Board good = after_move(before, best[0]);
     const std::vector<Move> restOfBest(best.begin() + 1, best.end()), answers(bad.begin() + 1, bad.end());
+    if (loses_in_plans()) lossFound = plain_loss(before, best, bad);
+    if (lossFound) weigh_loss();
     for (QuietReason& r : found) {
         r.confirmed = r.missed ? shown(before, best, r.idea) && !shown(before, bad, r.idea)
                                : shown(after, answers, r.idea) && !shown(good, restOfBest, r.idea);
         if (r.idea.kind != IdeaKind::WIN_MATERIAL) continue;
         r.material = material_cost(before, best, bad);
-        if (r.material < 100) r.confirmed = false;
+        // (Without a loss that all lines agree on, only half of these held.)
+        if (r.material < 100 || !lossFound) r.confirmed = false;
     }
+}
+
+void QuietMistake::weigh_loss() {
+    PlainLoss& loss = *lossFound;
+    const int first = loss.missed ? 0 : 1;
+    for (std::vector<Move> line : loss.missed ? mine->plan().played : theirs->plan().played) {
+        if (!loss.missed) line.insert(line.begin(), played);
+        line = to_quiet_end(before, line);
+        loss.exact = loss.exact && tell(before, line, first).won == loss.won;
+        loss.amount = std::min(loss.amount, material_won(before, line, first));
+    }
+    // It isn't lost in all of them, after all (the other kind of loss is).
+    if (loss.amount < 100) lossFound.reset();
+}
+
+bool QuietMistake::loses_in_plans() const {
+    // Whichever way both sides go on: it's never less than a pawn.
+    for (const std::vector<Move>& answers : theirs->plan().played) {
+        std::vector<Move> whole = {played};
+        whole.insert(whole.end(), answers.begin(), answers.end());
+        for (const std::vector<Move>& good : mine->plan().played) if (!plain_loss(before, good, whole)) return false;
+    }
+    return !theirs->plan().played.empty() && !mine->plan().played.empty();
 }
 
 void QuietMistake::compare() {
@@ -148,7 +198,7 @@ void QuietMistake::next_worth() {
     }
     std::stable_sort(found.begin(), found.end(), [](const QuietReason& a, const QuietReason& b) { return a.worth > b.worth; });
     // Only worth the time if there is something to confirm.
-    if (std::any_of(found.begin(), found.end(), [&](const QuietReason& r) { return r.always || r.worth >= enough(r); })) play_again(AGAIN_BEST);
+    if (loses_in_plans() || std::any_of(found.begin(), found.end(), [&](const QuietReason& r) { return r.always || r.worth >= enough(r); })) play_again(AGAIN_BEST);
     else stage = DONE;
 }
 
@@ -160,24 +210,52 @@ std::optional<QuietReason> QuietMistake::reason() const {
 
 double QuietMistake::enough(const QuietReason& r) const { return std::max(r.missed ? LEAST_MISSED : LEAST_ALLOWED, PART * lost); }
 
-std::string QuietMistake::text() const {
+namespace {
+std::string small(std::string s) {
+    // (A name at the start keeps its capital.)
+    if (!s.empty() && s[0] >= 'A' && s[0] <= 'Z' && s.rfind("White", 0) != 0 && s.rfind("Black", 0) != 0) s[0] = char(s[0] - 'A' + 'a');
+    return s;
+}
+std::string name_of(Color c) { return c == WHITE ? "White" : "Black"; }
+}  // namespace
+
+QuietMistake::Told QuietMistake::told() const {
+    if (stage != DONE) return {};
+    const Color mover = before.side_to_move();
+    const GamePlan &my = mine->plan(), &their = theirs->plan();
+    // A tactic, if the second opinion loses something by it too.
+    if (lossFound && !lossFound->missed && !their.tactic.empty()) return {Told::TACTIC, false, their.tactic.sentence(name_of(opposite(mover))), their.tacticLine};
+    if (lossFound && lossFound->missed && !my.tactic.empty() && !my.tacticLine.empty() && my.tacticLine[0] != played) return {Told::TACTIC, true, "Instead, " + my.tactic.sentence(name_of(mover)), my.tacticLine};
     const std::optional<QuietReason> r = reason();
-    if (!r) return "";
-    const Color mover = before.side_to_move(), side = r->missed ? mover : opposite(mover);
-    const auto small = [](std::string s) {
-        // (A name at the start keeps its capital.)
-        if (!s.empty() && s[0] >= 'A' && s[0] <= 'Z' && s.rfind("White", 0) != 0 && s.rfind("Black", 0) != 0) s[0] = char(s[0] - 'A' + 'a');
-        return s;
-    };
-    const std::string name = side == WHITE ? "White" : "Black";
-    std::string out = r->missed ? "The better plan for " + name + " was to " : "Now " + name + " can ";
-    out += small(in_names(r->idea.goal, side));
-    if (r->material >= 100) out += " worth about " + (r->material < 150 ? std::string("a pawn") : std::to_string((r->material + 50) / 100) + " pawns");
-    if (!r->idea.how.empty()) out += " (" + r->idea.how + ")";
+    if (lossFound) {
+        const PlainLoss& l = *lossFound;
+        const char* least = l.amount >= 900 ? "a queen's worth" : l.amount >= 500 ? "a rook's worth" : l.amount >= 300 ? "a piece's worth" : l.amount >= 200 ? "two pawns' worth" : "a pawn";
+        const std::string won = l.exact ? l.won : std::string("wins at least ") + least;
+        const bool plain = won.rfind("wins ", 0) == 0 && won.find(" gets ") == std::string::npos;
+        std::string text;
+        if (!l.missed) text = plain ? "This loses " + won.substr(5) : "After this, " + name_of(opposite(mover)) + " " + won;
+        else if (l.back) text = "Better was to take back" + (plain && won.find(" for ") == std::string::npos ? " " + won.substr(5) : "");
+        else text = "Instead, " + name_of(mover) + " " + won;
+        text += ".";
+        // Why, if that was proven too.
+        if (r && r->idea.kind == IdeaKind::WIN_MATERIAL && r->missed == l.missed && !r->idea.because.empty())
+            text += " Why: " + small(in_names(r->idea.because[0].text, l.missed ? mover : opposite(mover))) + ".";
+        return {Told::LOSS, l.missed, text, l.line};
+    }
+    if (r) return {Told::REASON, r->missed, reason_text(*r), r->missed ? best_line() : answer_line()};
+    return {};
+}
+
+std::string QuietMistake::reason_text(const QuietReason& r) const {
+    const Color mover = before.side_to_move(), side = r.missed ? mover : opposite(mover);
+    const std::string name = name_of(side);
+    std::string out = r.missed ? "The better plan for " + name + " was to " : "Now " + name + " can ";
+    out += small(in_names(r.idea.goal, side));
+    if (r.material >= 100) out += " worth about " + (r.material < 150 ? std::string("a pawn") : std::to_string((r.material + 50) / 100) + " pawns");
+    if (!r.idea.how.empty()) out += " (" + r.idea.how + ")";
     out += ".";
-    if (!r->idea.because.empty()) out += " Why it works: " + small(in_names(r->idea.because[0].text, side)) + ".";
-    if (r->always) return out + (r->missed ? " Every good move did that." : " Every good answer does that.");
-    const int points = 5 * std::max(1, int(r->worth * 20 + 0.5));
-    out += " That idea is worth about " + std::to_string(points) + "% of a win.";
-    return out;
+    if (!r.idea.because.empty()) out += " Why it works: " + small(in_names(r.idea.because[0].text, side)) + ".";
+    if (r.always) return out + (r.missed ? " Every good move did that." : " Every good answer does that.");
+    const int points = 5 * std::max(1, int(r.worth * 20 + 0.5));
+    return out + " That idea is worth about " + std::to_string(points) + "% of a win.";
 }

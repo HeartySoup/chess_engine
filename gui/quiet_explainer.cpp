@@ -44,12 +44,8 @@ void QuietExplainer::start_next() {
 
 void QuietExplainer::look() {
     if (building->done()) {
-        Result result;
-        if (const auto reason = building->reason()) {
-            result.text = building->text();
-            result.missed = reason->missed;
-            result.line = reason->missed ? building->best_line() : building->answer_line();
-        }
+        const QuietMistake::Told told = building->told();
+        Result result{told.text, told.missed, told.line};
         results[busy] = std::move(result);
         start_next();
         Q_EMIT found();

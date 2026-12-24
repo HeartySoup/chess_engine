@@ -155,6 +155,22 @@ int main() {
         // It moves where it can be taken for nothing. And the other way round.
         CHECK(material_cost(trade, play(trade, {"Kd2", "Kd7"}), play(trade, {"Nd6+", "exd6"})) == 300);
         CHECK(material_cost(trade, play(trade, {"Nd6+", "exd6"}), play(trade, {"Kd2", "Kd7"})) == -300);
+
+        // The same in words, with the line up to where it's lost.
+        const auto quietly = play(trade, {"Kd2", "Kd7"});
+        CHECK(!plain_loss(trade, quietly, play(trade, {"Nxf6+", "exf6"})));
+        CHECK(!plain_loss(trade, play(trade, {"Nd6+", "exd6"}), quietly));  // the "mistake" was better
+        const auto lost = plain_loss(trade, quietly, play(trade, {"Nd6+", "exd6", "Kd2", "Kd7"}));
+        CHECK(lost && !lost->missed && !lost->back); CHECK_TEXT(lost ? lost->won : "", "wins a knight"); CHECK(lost && lost->line.size() == 1);
+        // The best move wins a rook, the other one leaves it.
+        const Board free = position("4k3/8/8/3r4/8/8/3Q4/4K3 w - - 0 1");
+        const auto missed = plain_loss(free, play(free, {"Qxd5", "Ke7"}), play(free, {"Qe2+", "Re5"}));
+        CHECK(missed && missed->missed && !missed->back); CHECK_TEXT(missed ? missed->won : "", "wins a rook"); CHECK(missed && missed->line.size() == 1);
+        // Taking back is told as that.
+        Board recapture = position("4k3/4p3/5n2/8/4N3/8/4P3/4K3 w - - 0 1");
+        recapture.make_move(move(recapture, "Nxf6+"));
+        const auto back = plain_loss(recapture, play(recapture, {"exf6", "Kd2"}), play(recapture, {"Kd8", "Nd5"}));
+        CHECK(back && back->missed && back->back); CHECK_TEXT(back ? back->won : "", "wins a knight");
     }
 
     // ---- Quiet mistakes, with the real engine but less time ----
@@ -183,8 +199,8 @@ int main() {
             CHECK(std::find(r.idea.moves.begin(), r.idea.moves.end(), way[0]) != r.idea.moves.end());  // it starts at once
             if (i) CHECK(q.differences()[i - 1].worth >= r.worth);
         }
-        CHECK(q.reason().has_value() == !q.text().empty());
-        if (q.reason()) { CHECK(q.reason()->always || q.reason()->worth >= std::max(q.reason()->missed ? QuietMistake::LEAST_MISSED : QuietMistake::LEAST_ALLOWED, QuietMistake::PART * lost)); std::printf("%s: %s\n", played, q.text().c_str()); }
+        if (q.reason()) CHECK(!q.told().text.empty());
+        if (q.reason()) { CHECK(q.reason()->always || q.reason()->worth >= std::max(q.reason()->missed ? QuietMistake::LEAST_MISSED : QuietMistake::LEAST_ALLOWED, QuietMistake::PART * lost)); std::printf("%s: %s\n", played, q.told().text.c_str()); }
         return q;
     };
     const Board ruy = position("r1bqkb1r/1ppp1ppp/p1n2n2/4p3/B3P3/5N2/PPPP1PPP/RNBQK2R w KQkq - 2 5");

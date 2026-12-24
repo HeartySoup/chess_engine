@@ -166,10 +166,10 @@ int main(int argc, char** argv) {
                 if (mistake->earlier && is_tactic(*mistake->earlier, mistake->last, tt)) { by_tactic("instead"); continue; }
                 QuietMistake q(b, m, lost);
                 while (!q.done()) q.answer(plan_lines(look(q.position(), q.nodes(), q.line_count(), tt)));
-                if (q.tactical()) { by_tactic("plan"); continue; }
                 const auto reason = q.reason();
+                const QuietMistake::Told told = q.told();
                 char out[1500];
-                if (q.differences().empty()) {
+                if (told.kind == QuietMistake::Told::NOTHING) {
                     std::snprintf(out, sizeof out, "%s\t%s\t%s\t%.3f\t-\t\t\t\t\t\t\t\t\t\t\t\t\n", id.c_str(), b.fen().c_str(), line_to_san(b, {m}).c_str(), lost);
                     text[k] = out;
                     continue;
@@ -183,7 +183,19 @@ int main(int argc, char** argv) {
                 if (best.empty() || bad.empty()) continue;
                 Board good = b;
                 good.make_move(best[0]);
-                for (const QuietReason& r : q.differences()) {
+                // What it loses, or the tactic in the plans: does it lose it here
+                // too? In `has`: just what was told. In `gone`: a pawn or more.
+                if (told.kind == QuietMistake::Told::LOSS || told.kind == QuietMistake::Told::TACTIC) {
+                    const std::optional<PlainLoss> again = plain_loss(b, best, bad);
+                    // (If it only claims "a pawn or more": is it as much?)
+                    const bool same = q.loss() && again && again->missed == q.loss()->missed && (q.loss()->exact ? again->won == q.loss()->won : again->amount >= q.loss()->amount);
+                    const double sure = cost(b, m, 2 * more, tt);
+                    std::snprintf(out, sizeof out, "%s\t%s\t%s\t%.3f\t%s\t%s\t%s\t%d\t%d\t%d\t%.3f\t\t\t\t\t\t\n", id.c_str(), b.fen().c_str(), line_to_san(b, {m}).c_str(), lost,
+                                  told.kind != QuietMistake::Told::LOSS ? "plan tactic" : q.loss()->exact ? "loss" : "loss or more", told.missed ? "missed" : "allowed", told.text.c_str(), int(told.line.size()), same, material_cost(b, best, bad) >= 100, sure);
+                    text[k] += out;
+                }
+                if (!reason) continue;
+                for (const QuietReason& r : {*reason}) {
                     const bool has = r.missed ? among(find_ideas(b, to_quiet_end(b, best)), r.idea)
                                               : among(find_ideas(after, to_quiet_end(after, {bad.begin() + 1, bad.end()})), r.idea);
                     // (Not just the taking back of something: see material_cost.)
