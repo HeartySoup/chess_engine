@@ -12,6 +12,14 @@
 // Enough to see the idea. The end of an engine's line is mostly guesswork.
 static constexpr std::size_t BETTER_LINE = 6;
 
+// This is the tuner's formula, with the K it found in our own games
+// (tools/tune.cpp). It says more than the score itself: the step from 0 to +2
+// decides most games, the step from +8 to +10 changes nothing.
+double points_for_score(int centipawns) {
+    constexpr double K = 0.794;
+    return 1.0 / (1.0 + std::pow(10.0, -K * centipawns / 400.0));
+}
+
 Judgment judge(double pointsLost) {
     // In an even game, half a pawn is about 0.06 points, a whole one 0.11 and
     // two are 0.21. (There is no official rule: every website has its own.)

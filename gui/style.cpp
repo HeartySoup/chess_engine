@@ -104,7 +104,7 @@ QListWidget::item:selected { background: @current; color: @text; }
 
 QTabWidget::pane { border: none; border-top: 1px solid @border; }
 QTabBar::tab {
-    background: transparent; color: @muted; padding: 9px 16px; font-weight: 700; font-size: 10.5pt;
+    background: transparent; color: @muted; padding: 9px 13px; font-weight: 700; font-size: 10.5pt;
     border: none; border-bottom: 3px solid transparent;
 }
 QTabBar::tab:hover { color: @text; }
@@ -122,6 +122,8 @@ QLabel#planPart { padding: 7px 9px; }
 #planPart[chosen="true"] { border-color: #e1781a; }
 #cardTag { color: @muted; font-weight: 600; }
 #cardSo { font-weight: 700; }
+#habitStatus { color: @muted; }
+QLabel#planPart[example="true"] { margin-left: 14px; }
 QLabel#accuracy { background: @sunken; border-radius: 6px; font-size: 15pt; font-weight: 700; padding: 6px; }
 QLabel#accuracy[side="white"] { background: #f5f5f5; color: #312e2b; }
 QLabel#accuracy[side="black"] { background: #403d39; color: #f5f5f5; }

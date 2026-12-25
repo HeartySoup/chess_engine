@@ -49,6 +49,8 @@ set(CORE_FILES
     src/quiet.cpp
     src/why_lost.cpp
     src/pass_test.cpp
+    src/game_study.cpp
+    src/habits.cpp
     src/squares.cpp
     src/causes.cpp
     src/events.cpp
@@ -134,6 +136,9 @@ add_test(NAME why_lost COMMAND test_why_lost)
 add_executable(test_pass_test tests/test_pass_test.cpp)
 target_link_libraries(test_pass_test PRIVATE chess_core)
 add_test(NAME pass_test COMMAND test_pass_test)
+# (It thinks about whole games, so it is built for speed.)
+add_fast_program(test_habits tests/test_habits.cpp)
+add_test(NAME habits COMMAND test_habits)
 add_executable(test_setup tests/test_setup.cpp)
 target_link_libraries(test_setup PRIVATE chess_core)
 add_test(NAME setup COMMAND test_setup)
@@ -158,6 +163,12 @@ add_fast_program(plan_lines tools/plan_lines.cpp)
 add_fast_program(plan_check tools/plan_check.cpp)
 add_fast_program(purpose_check tools/purpose_check.cpp)
 add_fast_program(quiet_check tools/quiet_check.cpp)
+# ... and the habits (src/habits.h): study_games works through the games of many
+# players (slow), habit_check then compares the halves of each one's games, and
+# study_check compares what is said about each mistake with Stockfish.
+add_fast_program(study_games tools/study_games.cpp)
+add_fast_program(study_check tools/study_check.cpp)
+add_fast_program(habit_check tools/habit_check.cpp)
 # ... and which patterns on the board (src/causes.h) go with which ideas.
 add_fast_program(cause_study tools/cause_study.cpp)
 add_fast_program(cause_model tools/cause_model.cpp)
@@ -203,9 +214,13 @@ if(BUILD_GUI)
             gui/reviewer.cpp gui/reviewer.h
             gui/explainer.cpp gui/explainer.h
             gui/quiet_explainer.cpp gui/quiet_explainer.h
+            gui/studier.cpp gui/studier.h
+            gui/habit_panel.cpp gui/habit_panel.h
+            gui/habit_book.cpp gui/habit_book.h
             gui/planner.cpp gui/planner.h
             gui/plan_panel.cpp gui/plan_panel.h
             gui/line_label.h
+            gui/cards.h
             gui/review_graph.cpp gui/review_graph.h
             gui/player_bar.cpp gui/player_bar.h
             gui/style.cpp gui/style.h

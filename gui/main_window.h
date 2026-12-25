@@ -12,6 +12,7 @@
 #include "board.h"
 #include "engine.h"  // Analysis, kept in the window
 #include "game.h"
+#include "habit_book.h"
 #include "move.h"
 #include "review.h"
 
@@ -25,6 +26,7 @@ class EvalBar;
 class LineLabel;
 class QScrollArea;
 class QFrame;
+class HabitPanel;
 class PlanPanel;
 class Planner;
 class PlayerBar;
@@ -40,6 +42,7 @@ class QTabWidget;
 class QTimer;
 class ReviewGraph;
 class Reviewer;
+class Studier;
 struct BoardTheme;
 
 // ---------------------------------------------------------------------------
@@ -47,12 +50,13 @@ struct BoardTheme;
 // board, with the evaluation bar next to it and a bar for each player above
 // and below it. On the right a panel: at the top what the engine thinks, and
 // once the game is reviewed, the review's graph and what it says about the
-// move on the board. Those are always in sight. Under them four tabs:
+// move on the board. Those are always in sight. Under them five tabs:
 //   Moves:  the opening, the moves of the game, and a box with the position
 //           as FEN, which you can edit
 //   Review: how accurately each side played, and how many of each kind of move
 //   Games:  the games of the file or account
 //   Plan:   what either side should try to do in the position
+//   Habits: what keeps going wrong in the games of a player
 // and under the tabs, buttons to step through the moves and to start things.
 //
 // The window owns the game (`game`) and knows which move you are looking at
@@ -191,6 +195,20 @@ private:
     // Shows the plan for the position on the board, if there is one.
     void show_plan();
 
+    // --- Habits ---
+    // The games in the list have changed: whose habits could it be about?
+    void find_players();
+    // Shows what is known about the player chosen in the Habits tab, and how
+    // many of the games in the list are still to be studied.
+    void show_habits();
+    // Those games, and whether the player has White. At most MOST_GAMES.
+    std::vector<std::pair<Game, bool>> games_to_study() const;
+    static constexpr int MOST_GAMES = 200;
+    // Studies them, or stops.
+    void study_games();
+    // Opens the game of an example, at the move.
+    void open_example(int index, int ply);
+
     // --- The engine ---
     // Tells the engine what to do now: think about `board`, or rest because
     // it's switched off or the game is over.
@@ -251,6 +269,10 @@ private:
     Planner* planner;
     PlanPanel* planPanel;
     Color planSide = WHITE;     // the side the last plan was for
+    HabitPanel* habitPanel;
+    Studier* studier;
+    HabitBook habitBook;                   // all games studied so far
+    std::vector<StudiedGame> habitGames;   // ... and those that the Habits tab is about now
     EvalBar* evalBar;
     BoardWidget* boardWidget;
     PlayerBar* topBar;          // the player whose pieces are at the top

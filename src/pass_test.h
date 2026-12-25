@@ -15,15 +15,19 @@
 //   THREAT   one answer hurts just as much after a pass: it was a threat
 //            already, and the move does nothing about it
 //   ALLOWED  one answer hurts after the move but not after a pass: it's the
-//            move that makes it strong
+//            move that makes it strong, and the board shows why
 //   URGENT   passing would have been no worse than the move: something had to
 //            be done at once, though there's no single threat to name
 //
 // The same answer is tried in both positions, and compared with the best one
 // after it. All of it is measured, nothing is a rule of thumb.
 //
-// How often does Stockfish agree? Measured by tools/mistake_check on mistakes
-// from real games: see there, and quiet.h.
+// How often does Stockfish agree? Measured by tools/mistake_check on 779
+// mistakes from 800 games that nothing here was chosen on: THREAT 18 of 23,
+// URGENT 138 of 161 (86%). ALLOWED was only right 34 of 51 times on those and
+// 800 others, so now it's told only with a reason on the board, "The knight on
+// f3 was keeping the pawn out of g5". Those are rare: 4 of 6 were right, too
+// few to know how sure they are.
 //
 // Used like PlanBuilder: search position() with line_count() lines and
 // nodes() nodes, and give the lines to answer(), until done().

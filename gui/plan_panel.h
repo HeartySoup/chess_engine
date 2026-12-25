@@ -43,6 +43,7 @@ Q_SIGNALS:
 
 private:
     void clear();
+    void settle();  // gives what was added its place (settle_parts)
     void add_heading(const QString& text);
     void add_text(const QString& text, const char* name);
     // A part of the plan that can be clicked.
@@ -52,7 +53,8 @@ private:
     void make_clickable(QWidget* part, std::function<void()>& clicked, Bitboard squares, const std::vector<Move>& moves);
 
     QPushButton* sideButtons[2];
-    QVBoxLayout* rows;
+    QWidget* inside;  // what scrolls ...
+    QVBoxLayout* rows;  // ... and its parts, one below the other
     std::vector<QWidget*> parts;  // the ones that can be clicked
     int chosen = -1;              // ... and the one shown on the board
     std::vector<std::pair<int, QLabel*>> worths;  // of which idea, and where it's shown

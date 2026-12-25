@@ -8,6 +8,7 @@
 #include "pass_test.h"
 #include "plan.h"
 #include "purpose.h"
+#include "why_lost.h"
 
 // ---------------------------------------------------------------------------
 // Why was a move a mistake, if there is no tactic to tell (explain.h)? Often
@@ -31,14 +32,22 @@
 // with more thinking, and the idea must again be there after the one and not
 // after the other.
 //
-// Measured by tools/quiet_check --human on 509 mistakes (0.1 points or more)
-// from 800 games between people that nothing here was chosen on. 16% have a
-// tactic, 42% simply lose something, 7% get an idea as the reason, 1% have a
-// tactic that only the plans came across. For the other 34% it's better to
-// say nothing. Checked by our engine with five times the thinking:
-//   losses   93% lose a pawn or more again, 85% just what was told
-//   ideas    86% held in every way: the idea is there after the one move, not
-//            after the other, and costs as much to do without
+// If there's no such idea either, there is still the question what would have
+// happened if the player had passed: pass_test.h.
+//
+// (Careful with "0.1 points" below: mistake_check uses win_chances of explain.h,
+// where that is about 0.6 pawns in an even game. The app uses points_for_score of
+// review.h, where it's about 0.9. So the app's mistakes are a bit bigger ones.)
+//
+// Measured by tools/mistake_check on 779 mistakes (0.1 points or more) from 800
+// games between people that nothing here was chosen on. 14% have a tactic, 42%
+// lose something, 3% get an idea as the reason, 24% something from the pass
+// test. For the other 17% it's better to say nothing. Another engine,
+// Stockfish, was asked about all of it, and it calls 87% of them mistakes, too:
+//   losses   it loses a pawn or more in 86%, and in 93% in one of its two
+//            play-outs. (Its second play-out confirms the first in 94%.)
+//   causes   why_lost.h: 97 of 108 right. If it loses something at all, 97 of 101
+//   ideas    19 of 24 cost Stockfish about as much to do without
 //
 // Used like PlanBuilder: search position() with line_count() lines and
 // nodes() nodes, and give the lines to answer(), until done().
@@ -78,6 +87,11 @@ std::optional<PlainLoss> plain_loss(const Board& before, const std::vector<Move>
 // The same, but only if all lines of play agree on it: the best move and the
 // mistake, each played out a few times, and the second opinion.
 std::optional<PlainLoss> agreed_loss(const Board& before, Move played, const std::vector<std::vector<Move>>& bests, const std::vector<std::vector<Move>>& answers, const std::vector<Move>& best, const std::vector<Move>& bad);
+
+// "This loses a knight. The pawn on g2 was protecting the knight on f3."
+// Without a cause it says how it's won, if that has a name. `explained`: did
+// it say more than what is lost?
+std::string loss_text(const Board& before, Move played, const PlainLoss& loss, const std::optional<LossCause>& cause, bool* explained = nullptr);
 
 class QuietMistake {
 public:
@@ -119,6 +133,7 @@ public:
         bool missed = false;     // it's about the best move, or else about the answer
         std::string text;
         std::vector<Move> line;  // from before the mistake if missed, or else after it
+        std::optional<LossCause> cause = std::nullopt;  // LOSS: what the move had to do with it, if that's known
     };
     Told told() const;
 

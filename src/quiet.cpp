@@ -253,6 +253,23 @@ std::string small(std::string s) {
 std::string name_of(Color c) { return c == WHITE ? "White" : "Black"; }
 }  // namespace
 
+std::string loss_text(const Board& before, Move played, const PlainLoss& l, const std::optional<LossCause>& cause, bool* explained) {
+    const Color mover = before.side_to_move();
+    const char* least = l.amount >= 900 ? "a queen's worth" : l.amount >= 500 ? "a rook's worth" : l.amount >= 300 ? "a piece's worth" : l.amount >= 200 ? "two pawns' worth" : "a pawn";
+    const std::string won = l.exact ? l.won : std::string("wins at least ") + least;
+    const bool plain = won.rfind("wins ", 0) == 0 && won.find(" gets ") == std::string::npos;
+    std::string text;
+    if (!l.missed) text = plain ? "This loses " + won.substr(5) : "After this, " + name_of(opposite(mover)) + " " + won;
+    else if (l.back) text = "Better was to take back" + (plain && won.find(" for ") == std::string::npos ? " " + won.substr(5) : "");
+    else text = "Instead, " + name_of(mover) + " " + won;
+    text += ".";
+    // Why? Best is what the move had to do with it.
+    const std::string why = cause ? cause->text : l.missed ? why_free(before, l.line) : how_won(before, played, l.line);
+    if (!why.empty()) text += " " + why;
+    if (explained) *explained = !why.empty();
+    return text;
+}
+
 QuietMistake::Told QuietMistake::told() const {
     if (stage != DONE) return {};
     const Color mover = before.side_to_move();
@@ -263,21 +280,12 @@ QuietMistake::Told QuietMistake::told() const {
     const std::optional<QuietReason> r = reason();
     if (lossFound) {
         const PlainLoss& l = *lossFound;
-        const char* least = l.amount >= 900 ? "a queen's worth" : l.amount >= 500 ? "a rook's worth" : l.amount >= 300 ? "a piece's worth" : l.amount >= 200 ? "two pawns' worth" : "a pawn";
-        const std::string won = l.exact ? l.won : std::string("wins at least ") + least;
-        const bool plain = won.rfind("wins ", 0) == 0 && won.find(" gets ") == std::string::npos;
-        std::string text;
-        if (!l.missed) text = plain ? "This loses " + won.substr(5) : "After this, " + name_of(opposite(mover)) + " " + won;
-        else if (l.back) text = "Better was to take back" + (plain && won.find(" for ") == std::string::npos ? " " + won.substr(5) : "");
-        else text = "Instead, " + name_of(mover) + " " + won;
-        text += ".";
-        // Why? Best is what the move had to do with it.
         const std::optional<LossCause> cause = l.missed ? std::nullopt : why_lost(before, played, l.line, passes);
-        const std::string why = cause ? cause->text : l.missed ? why_free(before, l.line) : how_won(before, played, l.line);
-        if (!why.empty()) text += " " + why;
-        else if (r && r->idea.kind == IdeaKind::WIN_MATERIAL && r->missed == l.missed && !r->idea.because.empty())
+        bool explained = false;
+        std::string text = loss_text(before, played, l, cause, &explained);
+        if (!explained && r && r->idea.kind == IdeaKind::WIN_MATERIAL && r->missed == l.missed && !r->idea.because.empty())
             text += " Why: " + small(in_names(r->idea.because[0].text, l.missed ? mover : opposite(mover))) + ".";
-        return {Told::LOSS, l.missed, text, l.line};
+        return {Told::LOSS, l.missed, text, l.line, cause};
     }
     if (r) return {Told::REASON, r->missed, reason_text(*r), r->missed ? best_line() : answer_line()};
     if (passing().kind != PassTest::NOTHING) return {Told::PASSING, false, passing().text, passing().line};

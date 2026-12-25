@@ -38,12 +38,15 @@
 #include <algorithm>
 #include <cmath>
 #include <functional>
+#include <map>
 #include <optional>
 #include <unordered_map>
 
+#include "bitboard.h"
 #include "board_widget.h"
 #include "engine.h"
 #include "explainer.h"
+#include "habit_panel.h"
 #include "quiet_explainer.h"
 #include "line_label.h"
 #include "plan_panel.h"
@@ -58,6 +61,7 @@
 #include "player_bar.h"
 #include "review_graph.h"
 #include "reviewer.h"
+#include "studier.h"
 #include "setup.h"
 #include "setup_dialog.h"
 #include "style.h"
@@ -441,6 +445,21 @@ MainWindow::MainWindow(const QString& engineProgram) {
     });
     connect(planner, &Planner::failed, this, [this](const QString& reason) { planPanel->show_message("No plan. " + reason); });
 
+    studier = new Studier(engineProgram, this);
+    habitPanel = new HabitPanel;
+    connect(habitPanel, &HabitPanel::player_changed, this, &MainWindow::show_habits);
+    connect(habitPanel, &HabitPanel::study_wanted, this, &MainWindow::study_games);
+    connect(habitPanel, &HabitPanel::example_clicked, this, &MainWindow::open_example);
+    connect(studier, &Studier::game_done, this, [this](const StudiedGame& studied) {
+        if (!habitBook.add(studied)) statusBar()->showMessage("Couldn't save to " + habitBook.file());
+        habitPanel->show_working(studier->done(), studier->of(), studier->minutes_left());
+    });
+    connect(studier, &Studier::finished, this, &MainWindow::show_habits);
+    connect(studier, &Studier::failed, this, [this](const QString& reason) {
+        show_habits();
+        habitPanel->show_status("Stopped. " + reason);
+    });
+
     reviewButton = new QPushButton;
     reviewButton->setObjectName("primary");
 
@@ -611,6 +630,7 @@ MainWindow::MainWindow(const QString& engineProgram) {
     gamesScroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     tabs->addTab(gamesScroll, "Games");
     tabs->addTab(planPanel, "Plan");
+    tabs->addTab(habitPanel, "Habits");
 
     auto* buttons = new QHBoxLayout;
     buttons->setSpacing(6);
@@ -645,9 +665,10 @@ MainWindow::MainWindow(const QString& engineProgram) {
     panelColumn->addWidget(reviewButton);
     panelColumn->addLayout(actions);
 
-    // The Games tab is about other games, and the Plan tab about what comes
-    // next: there the room goes to them instead of to the review.
+    // The Games and Habits tabs are about other games, and the Plan tab about
+    // what comes next: there the room goes to them instead of to the review.
     connect(tabs, &QTabWidget::currentChanged, this, &MainWindow::show_review_top);
+    connect(tabs, &QTabWidget::currentChanged, this, [this] { if (tabs->currentWidget() == habitPanel) show_habits(); });
 
     // Side by side. A QMainWindow has one widget in its middle, which holds the rest.
     auto* page = new Page(new BoardArea(evalBar, boardWidget, topBar, bottomBar), panel);
@@ -1136,6 +1157,7 @@ void MainWindow::show_games() {
         gamesHint->setText("Open a file with several games (Ctrl+O), or load the games of a Chess.com or Lichess account. "
                            "Double-click a game to review it.");
     show_file_name();
+    find_players();
 }
 
 void MainWindow::load_game(int index) {
@@ -1453,7 +1475,7 @@ void MainWindow::show_verdict() {
 }
 
 void MainWindow::show_review_top() {
-    const bool onGames = tabs->currentIndex() == 2, onPlan = tabs->currentWidget() == planPanel;
+    const bool onGames = tabs->currentIndex() == 2, onPlan = tabs->currentWidget() == planPanel || tabs->currentWidget() == habitPanel;
     cardScroll->setVisible(!reviewCard->isHidden() && !onPlan);
     reviewTop->setVisible(!onGames && (!cardScroll->isHidden() || !reviewGraph->isHidden()));
 }
@@ -1613,6 +1635,116 @@ void MainWindow::update_grades() {
     movesWidget->set_grades(grades);
 }
 
+// ---------------------------------------------------------------------------
+// Habits
+//
+// The studier works through the games of the list in the background, the book
+// keeps what it finds, and habits.h makes a report of it.
+// ---------------------------------------------------------------------------
+
+namespace {
+bool same_name(const std::string& a, const QString& b) { return QString::fromStdString(a).compare(b, Qt::CaseInsensitive) == 0; }
+// A game this short has hardly anything to study: ten moves each.
+constexpr int SHORTEST = 20;
+}  // namespace
+
+void MainWindow::find_players() {
+    std::map<QString, std::pair<int, QString>> count;  // by the name in small letters: how often, and as it's written
+    if (games.size() > 1)
+        for (const std::string& text : games) {
+            const Game tags = read_pgn_tags(text);
+            for (const char* side : { "White", "Black" }) {
+                const QString name = QString::fromStdString(tags.tag(side));
+                if (name.isEmpty() || name.startsWith('?')) continue;
+                auto& [times, written] = count[name.toLower()];
+                if (++times == 1) written = name;
+            }
+        }
+    std::vector<std::pair<int, QString>> often;
+    for (const auto& [name, seen] : count) if (seen.first > 1) often.push_back({ -seen.first, seen.second });
+    std::sort(often.begin(), often.end());
+    // The account's player, then who played most of these games, and then who
+    // was studied before.
+    QStringList players;
+    const auto add = [&](const QString& name) { if (!name.isEmpty() && !players.contains(name, Qt::CaseInsensitive)) players << name; };
+    if (count.size() > 0) add(accountName);
+    for (std::size_t i = 0; i < often.size() && i < 10; ++i) add(often[i].second);
+    for (const StudiedGame& studied : habitBook.games()) add(QString::fromStdString(studied.player()));
+    habitPanel->set_players(players);
+}
+
+std::vector<std::pair<Game, bool>> MainWindow::games_to_study() const {
+    std::vector<std::pair<Game, bool>> found;
+    const QString player = habitPanel->player();
+    if (player.isEmpty() || games.size() < 2) return found;
+    int seen = 0;
+    for (const std::string& text : games) {
+        const Game tags = read_pgn_tags(text);
+        const bool white = same_name(tags.tag("White"), player), black = same_name(tags.tag("Black"), player);
+        if (white == black) continue;
+        if (++seen > MOST_GAMES) break;  // an account's games come newest first
+        Game one = read_pgn(text).game;
+        if (int(one.line_through(Game::ROOT).size()) <= SHORTEST || habitBook.has(study_key(one, white))) continue;
+        found.push_back({ std::move(one), white });
+    }
+    return found;
+}
+
+void MainWindow::show_habits() {
+    if (tabs->currentWidget() != habitPanel || studier->running()) return;  // when it's looked at
+    const QString player = habitPanel->player();
+    const int waiting = int(games_to_study().size());
+    habitPanel->show_waiting(waiting);
+    habitGames.clear();
+    for (const StudiedGame& studied : habitBook.games()) if (same_name(studied.player(), player)) habitGames.push_back(studied);
+    habitPanel->show_status(player.isEmpty() ? "First load your games in the Games tab: from Chess.com or Lichess, or a file with several games."
+                                             : QString());
+    habitPanel->show_report(player.isEmpty() ? HabitReport() : habit_report(habitGames));
+}
+
+void MainWindow::study_games() {
+    if (studier->running()) {
+        studier->stop();  // what is done is kept
+        show_habits();
+        return;
+    }
+    studier->start(games_to_study());
+    if (studier->running()) habitPanel->show_working(studier->done(), studier->of(), 0);
+}
+
+void MainWindow::open_example(int index, int ply) {
+    if (index < 0 || index >= int(habitGames.size())) return;
+    const StudiedGame wanted = habitGames[index];
+    const std::string key = wanted.key();
+    if (study_key(game, wanted.playerWhite) != key) {
+        // Is it in the list? Names first, that's quicker than reading the moves.
+        int found = -1;
+        for (int i = 0; i < int(games.size()) && found < 0; ++i) {
+            const Game tags = read_pgn_tags(games[i]);
+            if (tags.tag("White") == wanted.white && tags.tag("Black") == wanted.black && study_key(read_pgn(games[i]).game, wanted.playerWhite) == key) found = i;
+        }
+        if (found >= 0) choose_game(found);
+        else {
+            // It was studied some other time. Then it's opened on its own.
+            if (!may_leave()) return;
+            Game old(wanted.start);
+            old.set_tag("White", wanted.white);
+            old.set_tag("Black", wanted.black);
+            old.set_tag("Date", wanted.date);
+            old.set_tag("Result", wanted.result);
+            int at = Game::ROOT;
+            for (Move m : wanted.moves) at = old.add_move(at, m);
+            accountName.clear();
+            open_games({ write_pgn(old) }, QString());
+        }
+    }
+    if (boardWidget->is_flipped() == wanted.playerWhite) flip_board();
+    const std::vector<int> moves = game.line_through(Game::ROOT);
+    if (ply < int(moves.size())) go_to(moves[ply]);
+    // What the opponent can do now, as an arrow.
+    for (const StudiedMistake& m : wanted.mistakes)
+        if (m.ply + 1 == ply && !m.line.empty()) boardWidget->set_marks(square_bb(m.line[0].to()), { m.line[0] });
+}
 
 // ---------------------------------------------------------------------------
 // The engine

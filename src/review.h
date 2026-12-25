@@ -28,6 +28,8 @@ enum class Judgment { FINE, INACCURACY, MISTAKE, BLUNDER };
 
 // By how many points the player can expect less after the move.
 Judgment judge(double pointsLost);
+// What a side can expect with this score, in centipawns from its view.
+double points_for_score(int centipawns);
 
 // A finer word for a move, for the icons of the review, like the websites
 // have. The bad ones are the judgments above. Of the others, a book move is

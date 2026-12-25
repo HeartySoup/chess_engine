@@ -72,6 +72,8 @@ int main() {
         // After the mistake there's nothing that stands out: nothing to tell.
         CHECK(run(knight, "f4", 200, {{"Ng3+", 200}, {"Kg7", 200}}, {{"Kg7", -190}, {"Kg8", -195}}, 700).kind == PassTest::NOTHING);
     }
+    // The same, but nothing on the board shows what the move has to do with it.
+    CHECK(run(knight, "Kg1", 200, {{"Nd2", 200}, {"Kg7", -150}}, {{"Kg7", -190}, {"Kg8", -195}}, 700).kind == PassTest::NOTHING);
     // Hardly a mistake, when looked at again.
     CHECK(run(knight, "Kg1", 20, {{"Nd2", -15}, {"Kg7", -150}}, {{"Nd2", -15}, {"Kg7", -150}}).kind == PassTest::NOTHING);
     {   // In check nobody can pass, and without an answer there's nothing to say.

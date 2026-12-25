@@ -73,6 +73,9 @@ public:
     // Forget all earlier positions before the next one: then what it says
     // doesn't depend on what it was asked before.
     void forget() { forgetFirst = true; }
+    // For long work in the background: everything else on the computer goes
+    // first. To be called before the program starts.
+    void set_low_priority();
 
 Q_SIGNALS:
     // The engine knows more about the position it was last given.

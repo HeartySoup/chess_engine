@@ -54,9 +54,14 @@
 #include "main_window.h"
 #include "movegen.h"
 #include "moves_widget.h"
+#include "notation.h"
 #include "online.h"
 #include "pgn.h"
 #include "review_graph.h"
+#include "cards.h"
+#include "habit_panel.h"
+#include "studier.h"
+#include "plan_panel.h"
 #include "planner.h"
 #include "quiet_explainer.h"
 #include "reviewer.h"
@@ -526,6 +531,128 @@ static void layout_test(Ui& ui) {
     tabs->setCurrentIndex(0);
 }
 
+// The cards of a plan are always shown whole, however quickly the plan follows
+// on the progress text, and however many cards there are. (No engine: the plans
+// are made up, so that a hundred can be shown quickly.)
+static void cards_test(Ui& ui) {
+    auto* panel = ui.window.findChild<PlanPanel*>();
+    auto* tabs = ui.window.findChild<QTabWidget*>();
+    tabs->setCurrentWidget(panel);
+    std::mt19937 random(1);
+    int cut = 0, shown = 0;
+    for (int round = 0; round < 100; ++round) {
+        GamePlan plan;
+        plan.start.set_fen("r1bqk2r/1pppbppp/p1n2n2/4p3/B3P3/5N2/PPPP1PPP/RNBQ1RK1 w kq - 0 6");
+        std::string error;
+        plan.line = {parse_san(plan.start, "d4", error)};
+        for (int i = int(random() % 4); i >= 0; --i) {
+            Idea idea{};
+            idea.goal = "Get your last pieces into the game"; idea.how = "10. Nxc3"; idea.weight = random() % 2;
+            for (int r = int(random() % 4); r > 0; --r) idea.because.push_back(Reason{.text = "Your rooks don't protect each other yet: there are pieces between them"});
+            plan.ideas.push_back(idea);
+        }
+        plan.purpose = int(random() % 2) - 1;
+        for (int n = int(random() % 3); n > 0; --n) { panel->show_progress(0.5); for (int k = int(random() % 3); k > 0; --k) QCoreApplication::processEvents(); }
+        panel->show_plan(plan);
+        for (int k = int(random() % 3); k > 0; --k) QCoreApplication::processEvents();
+        if (random() % 2) panel->show_worths(plan);
+        QCoreApplication::processEvents();  // at once: a user would see it otherwise
+        int here = 0;
+        for (QLabel* l : panel->findChildren<QLabel*>()) here += l->isVisible() && l->wordWrap() && l->height() < l->heightForWidth(l->width());
+        if (here && !cut++) ui.picture("cards_cut");
+        ++shown;
+    }
+    std::printf("%d of %d plans were cut off\n", cut, shown);
+    CHECK(cut == 0);
+}
+
+// The Habits tab. Also on its own: test_gui --habits [folder for pictures]
+static void habits_test(Ui& ui) {
+    auto* tabs = ui.window.findChild<QTabWidget*>();
+    auto* studier = ui.window.findChild<Studier*>();
+    auto* panel = ui.window.findChild<HabitPanel*>();
+    auto* study = panel->findChild<QPushButton*>("study");
+    auto* who = panel->findChild<QComboBox*>("habitPlayer");
+    const auto examples = [&] {
+        std::vector<PartLabel*> found;
+        for (QLabel* l : panel->findChildren<QLabel*>("planPart")) if (l->isVisible()) found.push_back(static_cast<PartLabel*>(l));
+        return found;
+    };
+    studier->set_part(4);
+    ui.button("Engine")->click();  // off: it would take most of the processor
+    // One game isn't enough to choose a player from.
+    CHECK(ui.window.open_text("1. e4 e5"));
+    tabs->setCurrentWidget(panel);
+    CHECK(who->count() == 0); CHECK(!study->isEnabled()); CHECK(ui.label_text("habitStatus").startsWith("First load your games"));
+
+    // Three games in which Bob leaves the same knight to be taken, one of
+    // another player's, and one that is too short.
+    const std::string rest = " 6. d3 d6 7. c3 O-O 8. h3 h6 9. Be3 Bd7 10. Nbd2 Re8 1-0\n\n";
+    const auto game = [&](const char* white, const char* black, const char* date, const std::string& moves) {
+        return "[White \"" + std::string(white) + "\"]\n[Black \"" + black + "\"]\n[Date \"" + date + "\"]\n[Result \"1-0\"]\n\n" + moves;
+    };
+    const std::string all = game("Ann", "Bob", "2024.01.01", "1. e4 e5 2. Nf3 Nc6 3. Bb5 a6 4. Ba4 Nd4 5. Nxd4 exd4 6. O-O c5 7. c3 Nf6 8. e5 Ng4 9. Qxg4 Be7 10. Qg3 O-O 1-0\n\n")
+                          + game("Cid", "bob", "2024.01.02", "1. d4 Nf6 2. c4 e6 3. Nc3 Bb4 4. e3 Ne4 5. Qc2 Nxc3 6. bxc3 Bd6 7. e4 Qh4 8. Nf3 Qh5 9. e5 Bxe5 10. Nxe5 f6 1-0\n\n")
+                          + game("Bob", "Dan", "2024.01.03", "1. e4 e5 2. Nf3 Nc6 3. Nxe5 Nxe5 4. d4 Ng6 5. Bc4 Nf6 6. Nc3 Bb4 7. O-O O-O 8. f3 d5 9. exd5 h6 10. Ne4 Nxe4 0-1\n\n")
+                          + game("Ann", "Dan", "2024.01.04", "1. e4 e5 2. Nf3 Nc6 3. Bb5 a6 4. Ba4 Nf6 5. O-O Be7" + rest) + game("Ann", "Bob", "2024.01.05", "1. e4 e5 1-0\n");
+    CHECK(ui.window.open_text(QString::fromStdString(all)));
+    tabs->setCurrentWidget(panel);
+    CHECK(who->count() == 3); CHECK(who->itemText(0) == "Ann" || who->itemText(0) == "Bob");
+    who->setCurrentIndex(who->findText("Bob")); CHECK(study->text() == "Study 3 games"); CHECK(study->isEnabled());
+    CHECK(examples().empty());
+
+    // Stopping keeps what is done, and going on does only the rest.
+    study->click(); CHECK(studier->running()); CHECK(study->text() == "Stop"); CHECK(ui.label_text("habitStatus").startsWith("Studying: 0 of 3 games."));
+    CHECK(!who->isEnabled());
+    tabs->setCurrentIndex(0); ui.forward(2); tabs->setCurrentWidget(panel);  // the app works meanwhile
+    CHECK(study->text() == "Stop");
+    CHECK(wait_until([&] { return studier->done() >= 1; }, 120000)); ui.picture("habits_running");
+    if (studier->running()) study->click();
+    CHECK(!studier->running()); CHECK(who->isEnabled());
+    if (study->isEnabled()) { CHECK(study->text() == "Study 2 games" || study->text() == "Study 1 game"); study->click(); }
+    CHECK(wait_until([&] { return !studier->running(); }, 180000));
+    if (!ui.label_text("habitStatus").isEmpty()) std::printf("button: %s, status: %s, done %d of %d\n", study->text().toStdString().c_str(), ui.label_text("habitStatus").toStdString().c_str(), studier->done(), studier->of());
+    CHECK(study->text() == "Study games"); CHECK(!study->isEnabled()); CHECK(ui.label_text("habitStatus").isEmpty());
+
+    // The report, with moves to look at.
+    CHECK(!examples().empty());
+    for (PartLabel* e : examples()) std::printf("  %s\n", e->text().toStdString().c_str());
+    run_for(50); ui.picture("habits");
+    if (!examples().empty()) {
+        PartLabel* example = examples()[0];
+        const QPointF at(20, example->height() / 2.0);
+        QMouseEvent press(QEvent::MouseButtonPress, at, example->mapToGlobal(at), Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+        QCoreApplication::sendEvent(example, &press);
+        CHECK(ui.fen() != START_FEN); CHECK(tabs->currentWidget() == panel); CHECK(!examples().empty());  // the report stays
+        CHECK(example->property("chosen").toBool());
+        run_for(50); ui.picture("habits_example");
+        ui.flipped = ui.board->is_flipped();
+    }
+    // Kept in a file: a new window knows them, also without the games.
+    {
+        Ui second(QCoreApplication::applicationDirPath() + "/engine");
+        second.button("Engine")->click();
+        auto* other = second.window.findChild<HabitPanel*>();
+        second.window.findChild<QTabWidget*>()->setCurrentWidget(other);
+        CHECK(other->player().compare("Bob", Qt::CaseInsensitive) == 0);
+        int shown = 0;
+        PartLabel* first = nullptr;
+        for (QLabel* l : other->findChildren<QLabel*>("planPart")) { ++shown; if (!first) first = static_cast<PartLabel*>(l); }
+        CHECK(shown > 0);
+        if (first) { first->clicked(); CHECK(second.fen() != START_FEN); CHECK(second.move_text().size() > 40); }
+        CHECK(!other->findChild<QPushButton*>("study")->isEnabled());
+    }
+    // Another player: nothing known yet.
+    CHECK(ui.window.open_text(QString::fromStdString(all))); tabs->setCurrentWidget(panel);
+    who->setCurrentIndex(who->findText("Dan")); CHECK(study->text() == "Study 2 games"); CHECK(examples().empty());
+    // Without an engine it says so, and the next try works.
+    study->click(); studier->findChild<QProcess*>()->kill();
+    CHECK(wait_until([&] { return !studier->running(); })); CHECK(ui.label_text("habitStatus").startsWith("Stopped. "));
+    study->click(); CHECK(studier->running()); study->click(); CHECK(!studier->running());
+    ui.button("Engine")->click();
+    tabs->setCurrentIndex(0);
+}
+
 int main(int argc, char* argv[]) {
     std::setvbuf(stdout, nullptr, _IONBF, 0);  // if it hangs, what it said before is still there
     init_attack_tables();
@@ -537,11 +664,18 @@ int main(int argc, char* argv[]) {
     QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, settingsFolder.path());
     app.setOrganizationName("Test");
     app.setApplicationName("Test");
+    QSettings().setValue("habits/file", settingsFolder.path() + "/data/habits.txt");
     Hider hider;
     app.installEventFilter(&hider);
     const QString engineProgram = QCoreApplication::applicationDirPath() + "/engine";
     auto owner = std::make_unique<Ui>(engineProgram);
     Ui& ui = *owner;
+    if (argc > 1 && std::string(argv[1]) == "--cards") {
+        if (argc > 2) ui.folder = argv[2];
+        cards_test(ui);
+        std::printf(failures ? "%d FAILURES\n" : "all checks passed\n", failures);
+        return failures != 0;
+    }
     if (argc > 1 && std::string(argv[1]) == "--plan") {
         if (argc > 2) ui.folder = argv[2];
         plan_test(ui);
@@ -557,6 +691,12 @@ int main(int argc, char* argv[]) {
     if (argc > 1 && std::string(argv[1]) == "--quiet") {
         if (argc > 2) ui.folder = argv[2];
         quiet_test(ui);
+        std::printf(failures ? "%d FAILURES\n" : "all checks passed\n", failures);
+        return failures != 0;
+    }
+    if (argc > 1 && std::string(argv[1]) == "--habits") {
+        if (argc > 2) ui.folder = argv[2];
+        habits_test(ui);
         std::printf(failures ? "%d FAILURES\n" : "all checks passed\n", failures);
         return failures != 0;
     }
@@ -1280,6 +1420,8 @@ int main(int argc, char* argv[]) {
     // ---- 18. The game plan ----
     if (!rest) {
         plan_test(ui);
+        cards_test(ui);
+        habits_test(ui);
         layout_test(ui);
     }
 

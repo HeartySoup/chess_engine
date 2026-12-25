@@ -94,8 +94,9 @@ void PassTest::judge() {
     const Try& first = afterMove[0];
     const Try* then = find(afterPass, first.move);
     if (others(afterMove, first.move) - first.points >= ALLOWED_ALONE && (then ? then->points : 1) - first.points >= PART * lost && afterPass[0].points - first.points >= PART * lost) {
-        found = {ALLOWED, first.move, first.line, "This is what makes " + line_to_san(after, {first.move}) + " strong."};
-        if (const auto why = why_possible(before, played, first.move)) found.text += " " + why->text;
+        // Only told if the board shows why (see pass_test.h).
+        if (const auto why = why_possible(before, played, first.move))
+            found = {ALLOWED, first.move, first.line, "This is what makes " + line_to_san(after, {first.move}) + " strong. " + why->text};
         return;
     }
     if (afterPass[0].points - first.points <= AS_BAD * lost)

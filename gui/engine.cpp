@@ -6,6 +6,12 @@
 
 #include "notation.h"
 
+#ifdef Q_OS_WIN
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>  // for BELOW_NORMAL_PRIORITY_CLASS
+#endif
+
 Engine::Engine(const QString& programPath, QObject* parent, int hashMb, int threadCount)
     : QObject(parent), path(programPath), hash(hashMb), threads(threadCount), process(this) {
     process.setStandardErrorFile(QProcess::nullDevice());  // we only read its normal output
@@ -27,6 +33,12 @@ Engine::~Engine() {
         process.kill();
         process.waitForFinished(2000);
     }
+}
+
+void Engine::set_low_priority() {
+#ifdef Q_OS_WIN
+    process.setCreateProcessArgumentsModifier([](QProcess::CreateProcessArguments* how) { how->flags |= BELOW_NORMAL_PRIORITY_CLASS; });
+#endif
 }
 
 // ---------------------------------------------------------------------------

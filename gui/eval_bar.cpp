@@ -8,15 +8,12 @@
 #include <cstdlib>
 
 #include "engine.h"
+#include "review.h"
 #include "style.h"
 
-// This is the tuner's formula, with the K it found in our own games
-// (tools/tune.cpp). It says more than the score itself: the step from 0 to +2
-// decides most games, the step from +8 to +10 changes nothing.
 double expected_points(const AnalysisLine& line) {
     if (line.mate) return line.score > 0 ? 1 : 0;
-    constexpr double K = 0.794;
-    return 1.0 / (1.0 + std::pow(10.0, -K * line.score / 400.0));
+    return points_for_score(line.score);
 }
 
 void EvalBar::show_score(const AnalysisLine& line) {
