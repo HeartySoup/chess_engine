@@ -70,6 +70,9 @@ public:
     // How many lines to look for (fewer if the position has fewer moves). It
     // counts from the next call to analyze.
     void set_line_count(int count) { lineCount = count; }
+    // Forget all earlier positions before the next one: then what it says
+    // doesn't depend on what it was asked before.
+    void forget() { forgetFirst = true; }
 
 Q_SIGNALS:
     // The engine knows more about the position it was last given.
@@ -97,6 +100,7 @@ private:
     bool searching = false;  // we sent "go", and its "bestmove" hasn't come yet
     bool stopping = false;   // ... and we sent "stop" since
     int lineCount = 1;
+    bool forgetFirst = false;
     Board current;               // the position being searched
     Analysis analysis;           // what it has said about it so far
     bool changed = false;        // ... and it said something new, not reported yet

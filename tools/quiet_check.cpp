@@ -36,71 +36,10 @@
 #include "plan_cases.h"
 #include "play_out.h"
 #include "quiet.h"
+#include "real_mistakes.h"
 #include "reasons.h"
 
 namespace {
-double points(LineScore s) { return (win_chances(s) + 1) / 2; }
-
-// Is there a clear win in the line after `m`, as the review card tells it?
-bool is_tactic(const Board& b, Move m, TranspositionTable& tt) {
-    WinningLine w(b, {m});
-    while (!w.done()) {
-        const auto lines = plan_lines(look(w.position(), 200000, 2, tt));
-        if (lines.empty()) break;
-        w.answer(lines[0].moves, lines[0].score, lines.size() > 1 ? std::optional(lines[1].score) : std::nullopt);
-    }
-    return !tell(b, w.line(), 1).empty();
-}
-
-struct Mistake {
-    std::string id;
-    Board before;
-    Move played;
-    double lost = 0;
-    std::optional<Board> earlier = std::nullopt;  // before the opponent's last move ...
-    Move last = Move();                           // ... which was this one
-};
-
-// By how many points the side to move can expect less after `m`.
-double cost(const Board& b, Move m, std::uint64_t nodes, TranspositionTable& tt) {
-    const auto best = plan_lines(look(b, nodes, 1, tt));
-    if (best.empty() || best[0].moves[0] == m) return 0;
-    Board after = b;
-    after.make_move(m);
-    if (over(after)) return 0;
-    const auto answer = plan_lines(look(after, nodes, 1, tt));
-    return answer.empty() ? 0 : points(best[0].score) - (1 - points(answer[0].score));
-}
-
-// One mistake of a game from human_games.py, picked at random from those that
-// a quick look finds and a longer one confirms.
-std::optional<Mistake> human_mistake(const std::string& game, std::mt19937& random, TranspositionTable& tt) {
-    if (game.empty()) return std::nullopt;  // (left out, to look at the others again)
-    std::istringstream words(game);
-    std::string number, white, black, san;
-    words >> number >> white >> black;
-    Board b;
-    std::vector<Mistake> maybe;
-    Board earlier;
-    Move last;
-    for (int ply = 0; words >> san; ++ply) {
-        std::string error;
-        const Move m = parse_san(b, san, error);
-        if (m.is_null()) { std::printf("game %s: can't read %s\n", number.c_str(), san.c_str()); return std::nullopt; }
-        if (ply >= 12 && cost(b, m, 30000, tt) >= 0.04) maybe.push_back({number + "_" + (b.side_to_move() == WHITE ? white : black), b, m, 0, earlier, last});
-        earlier = b;
-        last = m;
-        b.make_move(m);
-    }
-    std::shuffle(maybe.begin(), maybe.end(), random);
-    for (Mistake& x : maybe) {
-        tt.clear();
-        x.lost = cost(x.before, x.played, 1000000, tt);
-        if (x.lost >= 0.05) return x;
-    }
-    return std::nullopt;
-}
-
 // ... or one that is made up.
 std::optional<Mistake> made_up_mistake(const Case& c, std::mt19937& random, TranspositionTable& tt) {
     const auto lines = plan_lines(look(c.start, 1000000, 10, tt));
@@ -162,8 +101,8 @@ int main(int argc, char** argv) {
                     ++tactical;
                     text[k] = id + "\t" + b.fen() + "\t" + line_to_san(b, {m}) + "\t" + std::to_string(lost) + "\ttactic\t" + how + std::string(11, '\t') + "\n";
                 };
-                if (is_tactic(b, m, tt)) { by_tactic("after"); continue; }
-                if (mistake->earlier && is_tactic(*mistake->earlier, mistake->last, tt)) { by_tactic("instead"); continue; }
+                if (!tactic_after(b, m, tt).empty()) { by_tactic("after"); continue; }
+                if (mistake->earlier && !tactic_after(*mistake->earlier, mistake->last, tt).empty()) { by_tactic("instead"); continue; }
                 QuietMistake q(b, m, lost);
                 while (!q.done()) q.answer(plan_lines(look(q.position(), q.nodes(), q.line_count(), tt)));
                 const auto reason = q.reason();

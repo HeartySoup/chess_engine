@@ -5,6 +5,7 @@
 #include <vector>
 
 #include "board.h"
+#include "pass_test.h"
 #include "plan.h"
 #include "purpose.h"
 
@@ -74,6 +75,9 @@ struct PlainLoss {
 // The loss in these lines, if there is one: both from `before`, `bad` with the
 // mistake in front.
 std::optional<PlainLoss> plain_loss(const Board& before, const std::vector<Move>& best, const std::vector<Move>& bad);
+// The same, but only if all lines of play agree on it: the best move and the
+// mistake, each played out a few times, and the second opinion.
+std::optional<PlainLoss> agreed_loss(const Board& before, Move played, const std::vector<std::vector<Move>>& bests, const std::vector<std::vector<Move>>& answers, const std::vector<Move>& best, const std::vector<Move>& bad);
 
 class QuietMistake {
 public:
@@ -90,9 +94,17 @@ public:
     const std::vector<QuietReason>& differences() const { return found; }
     // The one that explains the mistake, if there is one.
     std::optional<QuietReason> reason() const;
+    // If it loses nothing and there's no reason: what if the player had passed?
+    const PassTest::Result& passing() const { static const PassTest::Result none; return passTest ? passTest->result() : none; }
     // The best move and how it goes on; and the same after the mistake.
     const std::vector<Move>& best_line() const { return mine->plan().line; }
     const std::vector<Move>& answer_line() const { return theirs->plan().line; }
+    // All of it, for the tools: the two plans, and the second opinion (from
+    // before the mistake, empty if it wasn't needed).
+    const GamePlan& best_plan() const { return mine->plan(); }
+    const GamePlan& answer_plan() const { return theirs->plan(); }
+    const std::vector<Move>& second_best() const { return best; }
+    const std::vector<Move>& second_played() const { return bad; }
 
     // What it loses, if all lines agree on it: those of both plans, and the
     // second opinion.
@@ -103,7 +115,7 @@ public:
     // put a rook on the open d-file (15... Rd8). Why it works: ..."
     // (The moves that show it aren't in the text: they are in `line`.)
     struct Told {
-        enum Kind { NOTHING, TACTIC, LOSS, REASON } kind = NOTHING;
+        enum Kind { NOTHING, TACTIC, LOSS, REASON, PASSING } kind = NOTHING;
         bool missed = false;     // it's about the best move, or else about the answer
         std::string text;
         std::vector<Move> line;  // from before the mistake if missed, or else after it
@@ -112,22 +124,24 @@ public:
 
     // What the idea has to be worth: this part of what was lost, and at least
     // this much. What the opponent gets must be worth more to be believed.
-    static constexpr double PART = 0.5, LEAST_MISSED = 0.03, LEAST_ALLOWED = 0.1;
+    static constexpr double PART = 0.5, LEAST = 0.15;
     // Smaller mistakes aren't explained: only 68% of the ideas held, and 69%
     // of what they were said to lose.
     static constexpr double LEAST_LOST = 0.1;
     static constexpr int MOST = 3;  // differences of each kind that are looked at
     static constexpr int SECOND_OPINION = 300000;  // nodes per move
+    static constexpr int PASS[] = {100000, 300000};  // ... each time passing is played out
 
 private:
-    enum Stage { MINE, THEIRS, WORTH, AGAIN_BEST, AGAIN_PLAYED, DONE };
+    enum Stage { MINE, THEIRS, WORTH, AGAIN_BEST, AGAIN_PLAYED, PASSED, PASS_TEST, DONE };
     void compare();     // both plans are there
     void next_worth();
-    double enough(const QuietReason& r) const;  // to explain the mistake
+    double enough() const;  // to explain the mistake
     void play_again(Stage which);
     void confirm();     // both are played out again
+    void next_pass();   // would it be lost after a pass too?
+    void try_pass();    // nothing else to tell: would passing have been as bad?
     bool loses_in_plans() const;
-    void weigh_loss();  // is it the same in all lines?
     std::string reason_text(const QuietReason& r) const;
 
     Board before, after;
@@ -141,4 +155,6 @@ private:
     Board now;                          // the second opinion: where it is,
     std::vector<Move> best, bad;        // and the lines so far, both from `before`
     std::optional<PlainLoss> lossFound;
+    std::vector<std::vector<Move>> passes;  // from passed_position(before)
+    std::optional<PassTest> passTest;
 };

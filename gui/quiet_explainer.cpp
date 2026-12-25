@@ -39,6 +39,7 @@ void QuietExplainer::start_next() {
     waiting.pop_front();
     busy = next.key;
     building.emplace(next.before, next.played, next.lost);
+    engine->forget();  // each mistake anew: it's how it was measured, and comes out the same every time
     look();
 }
 

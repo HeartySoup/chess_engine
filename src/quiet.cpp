@@ -6,6 +6,7 @@
 #include "explain.h"
 #include "movegen.h"
 #include "notation.h"
+#include "why_lost.h"
 
 namespace {
 bool over(const Board& b) {
@@ -62,6 +63,35 @@ std::optional<PlainLoss> plain_loss(const Board& before, const std::vector<Move>
     return std::nullopt;
 }
 
+namespace {
+std::vector<Move> with_first(Move first, const std::vector<Move>& rest) {
+    std::vector<Move> whole = {first};
+    whole.insert(whole.end(), rest.begin(), rest.end());
+    return whole;
+}
+// Whichever way both sides go on: it's never less than a pawn.
+bool always_loses(const Board& before, Move played, const std::vector<std::vector<Move>>& bests, const std::vector<std::vector<Move>>& answers) {
+    for (const std::vector<Move>& answer : answers)
+        for (const std::vector<Move>& good : bests) if (!plain_loss(before, good, with_first(played, answer))) return false;
+    return !answers.empty() && !bests.empty();
+}
+}  // namespace
+
+std::optional<PlainLoss> agreed_loss(const Board& before, Move played, const std::vector<std::vector<Move>>& bests, const std::vector<std::vector<Move>>& answers, const std::vector<Move>& best, const std::vector<Move>& bad) {
+    if (!always_loses(before, played, bests, answers)) return std::nullopt;
+    std::optional<PlainLoss> loss = plain_loss(before, best, bad);
+    if (!loss) return loss;
+    const int first = loss->missed ? 0 : 1;
+    for (const std::vector<Move>& moves : loss->missed ? bests : answers) {
+        const std::vector<Move> line = to_quiet_end(before, loss->missed ? moves : with_first(played, moves));
+        loss->exact = loss->exact && tell(before, line, first).won == loss->won;
+        loss->amount = std::min(loss->amount, material_won(before, line, first));
+    }
+    // It isn't lost in all of them, after all (the other kind of loss is).
+    if (loss->amount < 100) return std::nullopt;
+    return loss;
+}
+
 QuietMistake::QuietMistake(const Board& from, Move move, double points)
     : before(from), after(after_move(from, move)), played(move), lost(points) {
     mine.emplace(before, before.side_to_move());
@@ -74,11 +104,12 @@ const Board& QuietMistake::position() const {
         case MINE: return mine->position();
         case THEIRS: return theirs->position();
         case WORTH: return without->position();
+        case PASS_TEST: return passTest->position();
         default: return now;
     }
 }
-int QuietMistake::line_count() const { return stage == MINE ? mine->line_count() : stage == THEIRS ? theirs->line_count() : stage == WORTH ? without->line_count() : 1; }
-int QuietMistake::nodes() const { return stage == MINE ? mine->nodes() : stage == THEIRS ? theirs->nodes() : stage == WORTH ? without->nodes() : SECOND_OPINION; }
+int QuietMistake::line_count() const { return stage == MINE ? mine->line_count() : stage == THEIRS ? theirs->line_count() : stage == WORTH ? without->line_count() : stage == PASS_TEST ? passTest->line_count() : 1; }
+int QuietMistake::nodes() const { return stage == MINE ? mine->nodes() : stage == THEIRS ? theirs->nodes() : stage == WORTH ? without->nodes() : stage == PASSED ? PASS[passes.size() - 1] : stage == PASS_TEST ? passTest->nodes() : SECOND_OPINION; }
 
 void QuietMistake::answer(const std::vector<PlanLine>& lines) {
     if (stage == MINE) {
@@ -112,7 +143,30 @@ void QuietMistake::answer(const std::vector<PlanLine>& lines) {
         if (!stuck && int(line.size()) < PlanBuilder::PLIES && !over(now)) return;
         if (stage == AGAIN_BEST) play_again(AGAIN_PLAYED);
         else confirm();
+    } else if (stage == PASSED) {
+        std::vector<Move>& line = passes.back();
+        const bool stuck = lines.empty() || lines[0].moves.empty();
+        if (!stuck) {
+            line.push_back(lines[0].moves[0]);
+            now.make_move(line.back());
+        }
+        if (stuck || int(line.size()) >= PlanBuilder::PLIES || over(now)) next_pass();
+    } else if (stage == PASS_TEST) {
+        passTest->answer(lines);
+        if (passTest->done()) stage = DONE;
     }
+}
+
+void QuietMistake::next_pass() {
+    now = passed_position(before);
+    if (passes.size() == std::size(PASS) || over(now)) { stage = DONE; return; }
+    stage = PASSED;
+    passes.emplace_back();
+}
+
+void QuietMistake::try_pass() {
+    passTest.emplace(before, played);
+    stage = passTest->done() ? DONE : PASS_TEST;
 }
 
 void QuietMistake::play_again(Stage which) {
@@ -131,8 +185,7 @@ void QuietMistake::confirm() {
     const auto shown = [](const Board& from, const std::vector<Move>& line, const Idea& idea) { return among(find_ideas(from, to_quiet_end(from, line)), idea); };
     const Board good = after_move(before, best[0]);
     const std::vector<Move> restOfBest(best.begin() + 1, best.end()), answers(bad.begin() + 1, bad.end());
-    if (loses_in_plans()) lossFound = plain_loss(before, best, bad);
-    if (lossFound) weigh_loss();
+    lossFound = agreed_loss(before, played, mine->plan().played, theirs->plan().played, best, bad);
     for (QuietReason& r : found) {
         r.confirmed = r.missed ? shown(before, best, r.idea) && !shown(before, bad, r.idea)
                                : shown(after, answers, r.idea) && !shown(good, restOfBest, r.idea);
@@ -141,30 +194,11 @@ void QuietMistake::confirm() {
         // (Without a loss that all lines agree on, only half of these held.)
         if (r.material < 100 || !lossFound) r.confirmed = false;
     }
+    if (!lossFound && !reason()) try_pass();
+    else if (lossFound && !lossFound->missed && !before.in_check()) next_pass();
 }
 
-void QuietMistake::weigh_loss() {
-    PlainLoss& loss = *lossFound;
-    const int first = loss.missed ? 0 : 1;
-    for (std::vector<Move> line : loss.missed ? mine->plan().played : theirs->plan().played) {
-        if (!loss.missed) line.insert(line.begin(), played);
-        line = to_quiet_end(before, line);
-        loss.exact = loss.exact && tell(before, line, first).won == loss.won;
-        loss.amount = std::min(loss.amount, material_won(before, line, first));
-    }
-    // It isn't lost in all of them, after all (the other kind of loss is).
-    if (loss.amount < 100) lossFound.reset();
-}
-
-bool QuietMistake::loses_in_plans() const {
-    // Whichever way both sides go on: it's never less than a pawn.
-    for (const std::vector<Move>& answers : theirs->plan().played) {
-        std::vector<Move> whole = {played};
-        whole.insert(whole.end(), answers.begin(), answers.end());
-        for (const std::vector<Move>& good : mine->plan().played) if (!plain_loss(before, good, whole)) return false;
-    }
-    return !theirs->plan().played.empty() && !mine->plan().played.empty();
-}
+bool QuietMistake::loses_in_plans() const { return always_loses(before, played, mine->plan().played, theirs->plan().played); }
 
 void QuietMistake::compare() {
     const GamePlan &my = mine->plan(), &their = theirs->plan();
@@ -193,22 +227,22 @@ void QuietMistake::compare() {
 
 void QuietMistake::next_worth() {
     for (; at < found.size(); ++at) {
-        without.emplace(found[at].missed ? before : after, found[at].idea, enough(found[at]));
+        without.emplace(found[at].missed ? before : after, found[at].idea, enough());
         if (!without->done()) return;
     }
     std::stable_sort(found.begin(), found.end(), [](const QuietReason& a, const QuietReason& b) { return a.worth > b.worth; });
     // Only worth the time if there is something to confirm.
-    if (loses_in_plans() || std::any_of(found.begin(), found.end(), [&](const QuietReason& r) { return r.always || r.worth >= enough(r); })) play_again(AGAIN_BEST);
-    else stage = DONE;
+    if (loses_in_plans() || std::any_of(found.begin(), found.end(), [&](const QuietReason& r) { return r.always || r.worth >= enough(); })) play_again(AGAIN_BEST);
+    else try_pass();
 }
 
 std::optional<QuietReason> QuietMistake::reason() const {
     if (stage == DONE)
-        for (const QuietReason& r : found) if (r.confirmed && (r.always || r.worth >= enough(r))) return r;
+        for (const QuietReason& r : found) if (r.confirmed && (r.always || r.worth >= enough())) return r;
     return std::nullopt;
 }
 
-double QuietMistake::enough(const QuietReason& r) const { return std::max(r.missed ? LEAST_MISSED : LEAST_ALLOWED, PART * lost); }
+double QuietMistake::enough() const { return std::max(LEAST, PART * lost); }
 
 namespace {
 std::string small(std::string s) {
@@ -237,12 +271,16 @@ QuietMistake::Told QuietMistake::told() const {
         else if (l.back) text = "Better was to take back" + (plain && won.find(" for ") == std::string::npos ? " " + won.substr(5) : "");
         else text = "Instead, " + name_of(mover) + " " + won;
         text += ".";
-        // Why, if that was proven too.
-        if (r && r->idea.kind == IdeaKind::WIN_MATERIAL && r->missed == l.missed && !r->idea.because.empty())
+        // Why? Best is what the move had to do with it.
+        const std::optional<LossCause> cause = l.missed ? std::nullopt : why_lost(before, played, l.line, passes);
+        const std::string why = cause ? cause->text : l.missed ? why_free(before, l.line) : how_won(before, played, l.line);
+        if (!why.empty()) text += " " + why;
+        else if (r && r->idea.kind == IdeaKind::WIN_MATERIAL && r->missed == l.missed && !r->idea.because.empty())
             text += " Why: " + small(in_names(r->idea.because[0].text, l.missed ? mover : opposite(mover))) + ".";
         return {Told::LOSS, l.missed, text, l.line};
     }
     if (r) return {Told::REASON, r->missed, reason_text(*r), r->missed ? best_line() : answer_line()};
+    if (passing().kind != PassTest::NOTHING) return {Told::PASSING, false, passing().text, passing().line};
     return {};
 }
 

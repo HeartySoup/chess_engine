@@ -47,6 +47,8 @@ set(CORE_FILES
     src/plan.cpp
     src/purpose.cpp
     src/quiet.cpp
+    src/why_lost.cpp
+    src/pass_test.cpp
     src/squares.cpp
     src/causes.cpp
     src/events.cpp
@@ -124,6 +126,14 @@ add_test(NAME reasons COMMAND test_reasons)
 add_executable(test_purpose tests/test_purpose.cpp)
 target_link_libraries(test_purpose PRIVATE chess_core)
 add_test(NAME purpose COMMAND test_purpose)
+
+add_executable(test_why_lost tests/test_why_lost.cpp)
+target_link_libraries(test_why_lost PRIVATE chess_core)
+add_test(NAME why_lost COMMAND test_why_lost)
+
+add_executable(test_pass_test tests/test_pass_test.cpp)
+target_link_libraries(test_pass_test PRIVATE chess_core)
+add_test(NAME pass_test COMMAND test_pass_test)
 add_executable(test_setup tests/test_setup.cpp)
 target_link_libraries(test_setup PRIVATE chess_core)
 add_test(NAME setup COMMAND test_setup)
@@ -159,6 +169,10 @@ add_fast_program(cause_together tools/cause_together.cpp)
 # openings from openings.txt next to it, copied here from tools/.
 if(WIN32)
     add_fast_program(match tools/match.cpp)
+    # What both our engine and Stockfish make of real mistakes (slow), for
+    # checking the review's explanations against another engine.
+    add_fast_program(mistake_lines tools/mistake_lines.cpp)
+    add_fast_program(mistake_check tools/mistake_check.cpp)
     if(EXISTS ${CMAKE_SOURCE_DIR}/tools/openings.txt)
         configure_file(tools/openings.txt ${CMAKE_BINARY_DIR}/openings.txt COPYONLY)
     endif()

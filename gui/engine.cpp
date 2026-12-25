@@ -70,6 +70,8 @@ void Engine::start_search() {
         moves.prepend(' ' + QString::fromStdString(start.last_move().to_uci()));
         start.undo_move();
     }
+    if (forgetFirst) send("ucinewgame");
+    forgetFirst = false;
     send(QString("setoption name MultiPV value %1").arg(lineCount));
     send("position fen " + QString::fromStdString(start.fen()) + (moves.isEmpty() ? "" : " moves" + moves));
     send("go " + nextLimit);

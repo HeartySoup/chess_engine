@@ -443,11 +443,22 @@ static void quiet_test(Ui& ui) {
     CHECK(wait_until([&] { return ui.label_text("bestExplanation").startsWith("No tactic here"); }, 60000));
     CHECK(wait_until([&] { return !quiet->running(); }, 120000)); run_for(150);
     std::printf("8. g3: %s\n", ui.label_text("explanation").toStdString().c_str());
-    CHECK(ui.label_text("explanation").startsWith("This loses a knight")); CHECK(ui.label_text("bestExplanation").isEmpty());
+    // (How much exactly, not all lines agree on: "a knight" or "at least a piece's worth".)
+    CHECK(ui.label_text("explanation").startsWith("This loses ")); CHECK(ui.label_text("explanation").endsWith("The pawn on g2 was protecting the knight on f3.")); CHECK(ui.label_text("bestExplanation").isEmpty());
     line = false;
     for (QLabel* l : ui.window.findChildren<QLabel*>("line")) line = line || (l->isVisible() && l->text().startsWith("8... Bg4"));
     CHECK(line);
     ui.picture("review_loss");
+    // Nothing is lost by force, but the answer only works because of the move.
+    CHECK(ui.window.open_text("[SetUp \"1\"]\n[FEN \"r2qkb1r/1p1n1pp1/p3pn1p/2pp1b2/3P1B2/P1P1PN1P/1P1N1PP1/R2QKB1R w KQkq - 0 9\"]\n\n9. Nh4 g5 *"));
+    ui.window.findChild<QPushButton*>("primary")->click();
+    CHECK(wait_until([&] { return !ui.window.findChild<Reviewer*>()->running(); }, 120000));
+    ui.click_move(1);
+    CHECK(wait_until([&] { return ui.label_text("bestExplanation").startsWith("No tactic here"); }, 60000));
+    CHECK(wait_until([&] { return !quiet->running(); }, 120000)); run_for(150);
+    std::printf("9. Nh4: %s\n", ui.label_text("explanation").toStdString().c_str());
+    CHECK(ui.label_text("explanation") == "This is what makes 9... g5 strong. The knight on f3 was keeping the pawn out of g5.");
+    ui.picture("review_allowed");
 }
 
 // Is all text in the panel shown whole, at several window sizes? Also on its

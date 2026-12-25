@@ -200,7 +200,7 @@ int main() {
             if (i) CHECK(q.differences()[i - 1].worth >= r.worth);
         }
         if (q.reason()) CHECK(!q.told().text.empty());
-        if (q.reason()) { CHECK(q.reason()->always || q.reason()->worth >= std::max(q.reason()->missed ? QuietMistake::LEAST_MISSED : QuietMistake::LEAST_ALLOWED, QuietMistake::PART * lost)); std::printf("%s: %s\n", played, q.told().text.c_str()); }
+        if (q.reason()) { CHECK(q.reason()->always || q.reason()->worth >= std::max(QuietMistake::LEAST, QuietMistake::PART * lost)); std::printf("%s: %s\n", played, q.told().text.c_str()); }
         return q;
     };
     const Board ruy = position("r1bqkb1r/1ppp1ppp/p1n2n2/4p3/B3P3/5N2/PPPP1PPP/RNBQK2R w KQkq - 2 5");
