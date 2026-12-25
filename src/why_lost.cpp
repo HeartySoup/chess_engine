@@ -77,16 +77,19 @@ Square lost_piece(const Board& start, const std::vector<Move>& line, int first) 
     return best == t.taken.end() ? NO_SQUARE : best->from;
 }
 
-bool is_taken(const Board& start, const std::vector<Move>& line, Square s) {
+// Which move of the line takes the piece on `s`? -1 if none does.
+static int when_taken(const Board& start, const std::vector<Move>& line, Square s) {
     Board b = start;
     const Color owner = color_of(b.piece_on(s));
-    for (Move m : line) {
+    for (std::size_t i = 0; i < line.size(); ++i) {
+        const Move m = line[i];
         if (b.side_to_move() == owner) { if (m.from() == s) s = m.to(); }
-        else if (m.is_capture() && (m.flag() == EP_CAPTURE ? Square(int(m.to()) + (owner == WHITE ? 8 : -8)) : m.to()) == s) return true;
+        else if (m.is_capture() && (m.flag() == EP_CAPTURE ? Square(int(m.to()) + (owner == WHITE ? 8 : -8)) : m.to()) == s) return int(i);
         b.make_move(m);
     }
-    return false;
+    return -1;
 }
+bool is_taken(const Board& start, const std::vector<Move>& line, Square s) { return when_taken(start, line, s) >= 0; }
 
 std::string how_won(const Board& before, Move last, const std::vector<Move>& line) {
     std::vector<Move> whole = {last};
@@ -143,17 +146,24 @@ std::optional<LossCause> why_lost(const Board& before, Move played, const std::v
     const bool moved = lost == played.to();
     const Square was = moved ? played.from() : lost;  // where it stood before
     const PieceType type = type_of(after.piece_on(lost));
+    // What happens much later has more to do with the moves in between.
+    constexpr int SOON = 4;
+    if (when_taken(after, answer, lost) > SOON) return std::nullopt;
 
-    // Would it be lost anyway?
-    int anyway = 0;
+    // Would it be lost anyway, or something else?
+    int anyway = 0, other = 0;
+    bool soon = true;
     const Board passed = passes.empty() ? before : passed_position(before);
     for (const std::vector<Move>& line : passes) {
         const std::vector<Move> end = to_quiet_end(passed, line);
-        anyway += material_won(passed, end, 0) >= 100 && lost_piece(passed, end, 0) == was;
+        if (material_won(passed, end, 0) < 100) continue;
+        ++(lost_piece(passed, end, 0) == was ? anyway : other);
+        soon = soon && when_taken(passed, end, was) <= SOON;
     }
     const bool always = !passes.empty() && anyway == int(passes.size());
     const auto cause = [&](LossCause::Kind kind, std::string text, Square other = NO_SQUARE) { return LossCause{kind, lost, other, text + "."}; };
     if (always) {
+        if (!soon) return std::nullopt;
         const bool attacked = before.is_attacked(was, them);
         const std::string piece = the_piece_on(before, was);
         if (moved) return cause(LossCause::STILL_LOST, std::string("The ") + word(type) + (attacked ? " was under attack on " : " was in danger on ") + square_to_string(was) + ", but " + square_to_string(lost) + " isn't safe either");
@@ -164,8 +174,9 @@ std::optional<LossCause> why_lost(const Board& before, Move played, const std::v
         if (played.is_capture() && played.flag() != EP_CAPTURE) return cause(LossCause::TOOK_GUARDED, capital(the_piece_on(before, played.to())) + " was protected");
         return cause(LossCause::CAN_BE_TAKEN, std::string("The ") + word(type) + " can be taken on " + square_to_string(lost));
     }
-    // The rest is only sure if passing would have kept it.
-    if (passes.empty() || anyway) return std::nullopt;
+    // The rest is only sure if passing would have kept it. And if passing loses
+    // something else, there was a threat, and that may be what it's about.
+    if (passes.empty() || anyway || other) return std::nullopt;
     if (moved) return cause(LossCause::NOT_SAFE, std::string("The ") + word(type) + " was safe on " + square_to_string(was) + ", but it isn't on " + square_to_string(lost));
     if (type_of(before.piece_on(lost)) != type) return std::nullopt;
 

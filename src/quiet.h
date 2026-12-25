@@ -124,7 +124,7 @@ public:
 
     // What the idea has to be worth: this part of what was lost, and at least
     // this much. What the opponent gets must be worth more to be believed.
-    static constexpr double PART = 0.5, LEAST = 0.15;
+    static constexpr double PART = 0.5, LEAST = 0.2;
     // Smaller mistakes aren't explained: only 68% of the ideas held, and 69%
     // of what they were said to lose.
     static constexpr double LEAST_LOST = 0.1;

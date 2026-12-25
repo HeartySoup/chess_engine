@@ -57,6 +57,12 @@ int main() {
         // If it isn't clear whether passing would have kept it, say nothing.
         CHECK(story(knight, {"g3", "Rxf3"}, {}).text.empty());
         CHECK(story("5r1k/8/8/8/8/5N2/7P/7K w - - 0 1", {"h3", "Rxf3"}, {{"Kg7"}, {"Rxf3"}}).text.empty());
+        // Nor if passing loses something else: then there was another threat.
+        CHECK(story("r4r1k/8/8/8/8/P4N2/6P1/7K w - - 0 1", {"g3", "Rxf3"}, {{"Kg7"}, {"Rxa3"}}).text.empty());
+        // And nor if it's lost much later: the moves in between had more to do with it.
+        CHECK_TEXT(story(knight, {"g3", "Kg7", "Kh2", "Kg8", "Kh1", "Rxf3"}, {{"Kg7"}, {"Rf7"}}).text, "The pawn on g2 was protecting the knight on f3.");
+        CHECK(story(knight, {"g3", "Kg7", "Kh2", "Kg8", "Kh1", "Kg7", "Kh2", "Rxf3"}, {{"Kg7"}, {"Rf7"}}).text.empty());
+        CHECK(story("5r1k/8/8/8/8/5N2/7P/7K w - - 0 1", {"h3", "Rxf3"}, {{"Kg7", "h3", "Kg8", "Kg1", "Kg7", "Kh1", "Rxf3"}}).text.empty());
     }
     {   // The threat was there already: against a piece that stays, or one that moves.
         CHECK_TEXT(story("5r1k/8/8/8/8/5N2/7P/7K w - - 0 1", {"h3", "Rxf3"}, {{"Rxf3"}, {"Rxf3"}}).text, "The knight on f3 was already under attack.");
