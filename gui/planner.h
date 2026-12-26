@@ -30,18 +30,18 @@ class Planner : public QObject {
 public:
     explicit Planner(const QString& engineProgram, QObject* parent = nullptr);
 
-    // The plan for this side in this position, if it is ready.
-    const GamePlan* find(const Board& position, Color side) const;
+    // The plan of the side to move in this position, if it is ready.
+    const GamePlan* find(const Board& position) const;
     // The explanation that belongs to it, of the position where the plan
     // starts, if that is ready too.
-    const Commentary* explanation(const Board& position, Color side) const;
+    const Commentary* explanation(const Board& position) const;
     // ... and what is on the board there.
-    const BoardStudy* study(const Board& position, Color side) const;
+    const BoardStudy* study(const Board& position) const;
     // Starts making it, instead of any plan it was working on.
-    void make(const Board& position, Color side);
+    void make(const Board& position);
     // Goes on with a plan that is ready: its labels and its explanation. Does nothing if
     // that's done already, or while it's working on something.
-    void go_on(const Board& position, Color side);
+    void go_on(const Board& position);
     void stop();
     bool running() const { return builder || student || commentator; }
 
@@ -52,7 +52,7 @@ Q_SIGNALS:
     void failed(const QString& reason);
 
 private:
-    static std::string key_of(const Board& position, Color side);
+    static std::string key_of(const Board& position);
     void look();
     void try_out();
     void explain();

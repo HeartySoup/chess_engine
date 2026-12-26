@@ -16,8 +16,8 @@ class QPushButton;
 class QVBoxLayout;
 
 // ---------------------------------------------------------------------------
-// The Plan tab: two buttons, "Plan for White" and "Plan for Black", and under
-// them the plan as a short story (plan_story.h): what kind it is, one title,
+// The Plan tab: whose plan it is (always the side to move), a button that has
+// it made, and under them the plan as a short story (plan_story.h): what kind it is, one title,
 // what on the board leads to it, a few sections, and the line. A click on a
 // part shows on the board what it's about, and so does pointing at one of the
 // labels ("Pinned: knight on f6").
@@ -31,6 +31,7 @@ class PlanPanel : public QWidget {
 public:
     PlanPanel();
 
+    void set_side(Color side);         // who is to move, so whose plan it is
     void show_hint();                  // there's no plan yet
     void show_progress(double done);   // 0 to 1: one is being made
     void show_message(const QString& text);
@@ -43,7 +44,7 @@ public:
     void show_explaining(double done);  // 0 to 1: how far that is
 
 Q_SIGNALS:
-    void plan_wanted(Color side);
+    void plan_wanted();
     // Mark this on the board (nothing: take the marks away).
     void marks_wanted(Bitboard squares, const std::vector<Move>& moves);
     void labels_wanted(bool on);
@@ -63,7 +64,7 @@ private:
     // Shows `squares` and `moves` on the board while this part is chosen.
     void make_clickable(QWidget* part, std::function<void()>& clicked, Bitboard squares, const std::vector<Move>& moves);
 
-    QPushButton* sideButtons[2];
+    QLabel* sideLabel;  // "Plan for White", in the color of the side
     QPushButton* labelsButton;
     QWidget* inside;  // what scrolls ...
     QVBoxLayout* rows;  // ... and its parts, one below the other

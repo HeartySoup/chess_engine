@@ -115,6 +115,7 @@ QLabel[chip="black"] { background: #403d39; color: #f5f5f5; border: 1px solid #4
 QLabel#line { font-size: 10.5pt; }
 #card, #engineBox { background: @sunken; border-radius: 8px; }
 #verdict { color: @muted; }
+#planSide[chip="black"] { background: #0c0b0a; border-color: #6b6762; }
 #planKind { color: @muted; }
 #planHeadline { font-size: 13pt; font-weight: 700; }
 #planPart { background: @sunken; border: 1px solid @sunken; border-radius: 6px; }

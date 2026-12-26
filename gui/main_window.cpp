@@ -782,7 +782,7 @@ void MainWindow::make_actions() {
     forwardAction = add(movesMenu, "&Forward", { QKeySequence("Right"), QKeySequence("D"), QKeySequence("Ctrl+Y") }, &MainWindow::forward);
     endAction = add(movesMenu, "To the &end", { QKeySequence("End"), QKeySequence("S") }, [this] { go_to(line.back()); });
     movesMenu->addSeparator();
-    add(movesMenu, "Make a game &plan", { QKeySequence("P") }, [this] { make_plan(board.side_to_move()); });
+    add(movesMenu, "Make a game &plan", { QKeySequence("P") }, [this] { make_plan(); });
     startAction->setIconText("|<");  // what the buttons say
     backAction->setIconText("<");
     forwardAction->setIconText(">");
@@ -1038,34 +1038,31 @@ void MainWindow::go_to(int node) {
     update_engine();
 }
 
-void MainWindow::make_plan(Color side) {
-    planSide = side;
+void MainWindow::make_plan() {
     tabs->setCurrentWidget(planPanel);
     planner->stop();
-    if (planner->find(board, side)) show_plan();
-    else planner->make(board, side);
+    if (planner->find(board)) show_plan();
+    else planner->make(board);
 }
 
 void MainWindow::show_plan() {
-    // The side asked for last, or else the other one.
-    const GamePlan* plan = planner->find(board, planSide);
-    if (!plan) plan = planner->find(board, opposite(planSide));
+    planPanel->set_side(board.side_to_move());
+    const GamePlan* plan = planner->find(board);
     if (!plan) { planPanel->show_hint(); show_labels(); return; }
-    planPanel->show_plan(*plan, planner->explanation(board, plan->side), planner->study(board, plan->side));
+    planPanel->show_plan(*plan, planner->explanation(board), planner->study(board));
     show_labels();
-    planner->go_on(board, plan->side);
+    planner->go_on(board);
 }
 
 void MainWindow::show_labels() {
     if (!labelsShown || tabs->currentWidget() != planPanel) { boardWidget->set_tags({}); return; }
-    const GamePlan* plan = planner->find(board, planSide);
-    if (!plan) plan = planner->find(board, opposite(planSide));
-    if (const BoardStudy* study = plan ? planner->study(board, plan->side) : nullptr) {
+    const GamePlan* plan = planner->find(board);
+    if (const BoardStudy* study = plan ? planner->study(board) : nullptr) {
         boardWidget->set_tags(board_tags(study->start, study->labels, planPanel->labels(), plan->side, board, plan));
         return;
     }
     const std::vector<BoardLabel> labels = board_labels(board);
-    boardWidget->set_tags(board_tags(board, labels, main_labels(labels, 4), plan ? plan->side : board.side_to_move(), board));
+    boardWidget->set_tags(board_tags(board, labels, main_labels(labels, 4), board.side_to_move(), board));
 }
 
 void MainWindow::set_labels_shown(bool shown) {

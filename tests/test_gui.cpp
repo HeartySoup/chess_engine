@@ -329,7 +329,8 @@ static void plan_test(Ui& ui, bool first = true, bool second = true) {
     ui.load("8/2q1k1pp/8/8/8/2N5/PP3PPP/6K1 w - - 0 1");
     CHECK(headline().isEmpty());
     QElapsedTimer timer; timer.start();
-    ui.button("Plan for White")->click();
+    CHECK(ui.label_text("planSide") == "Plan for White");
+    ui.button("Find the plan")->click();
     CHECK(planner->running()); CHECK(tabs->tabText(tabs->currentIndex()) == "Plan"); CHECK(ui.shows("Playing the position out"));
     CHECK(planned());
     std::printf("a plan in %.1f s\n", timer.elapsed() / 1000.0);
@@ -344,22 +345,22 @@ static void plan_test(Ui& ui, bool first = true, bool second = true) {
     press(parts()[0], QPointF(5, 5));
     labelled();
     // Another position: the plan and the marks are gone, and come back with it.
-    ui.drag("c3", "d5"); CHECK(headline().isEmpty()); CHECK(parts().empty());
+    ui.drag("c3", "d5"); CHECK(headline().isEmpty()); CHECK(parts().empty()); CHECK(ui.label_text("planSide") == "Plan for Black");
     ui.back(); run_for(600);  // (the knight slides back)
-    CHECK(headline() == "One move stands out: 1. Nd5+"); CHECK(ui.board->grab().toImage() == before);
+    CHECK(headline() == "One move stands out: 1. Nd5+"); CHECK(ui.board->grab().toImage() == before); CHECK(ui.label_text("planSide") == "Plan for White");
     CHECK(!planner->running());
 
-    // For the side that isn't to move: the plan after the other's move.
+    // Always for the side to move: Black's plan, and a move later White's.
     CHECK(ui.window.open_text("1. e4 e5 2. Nf3 Nc6 3. Bb5 a6 4. Ba4 Nf6 5. O-O Be7")); ui.action("To the end")->trigger();
-    ui.button("Plan for Black")->click(); CHECK(planned());
-    CHECK(ui.shows("After the best move, 6. "));
-    CHECK(!headline().isEmpty()); ui.picture("plan_black");
-    ui.button("Plan for White")->click(); CHECK(planned()); CHECK(!w_text("planKind").contains("After the best move")); ui.picture("plan_white");
+    ui.back(); CHECK(ui.label_text("planSide") == "Plan for Black");
+    ui.button("Find the plan")->click(); CHECK(planned()); CHECK(!headline().isEmpty()); CHECK(ui.shows("5... ")); ui.picture("plan_black");
+    ui.action("To the end")->trigger(); CHECK(w_text("planSide") == "Plan for White"); CHECK(headline().isEmpty());
+    ui.button("Find the plan")->click(); CHECK(planned()); ui.picture("plan_white");
     shown_whole("Ruy Lopez");
     const QSize size = ui.window.size();
     for (int width : {1000, 1200, 1300, 1375, 1500, 1920}) {
         ui.window.resize(width, 1000); run_for(80);
-        ui.button("Plan for White")->click(); CHECK(planned()); shown_whole(("made at a width of " + std::to_string(width)).c_str());
+        ui.button("Find the plan")->click(); CHECK(planned()); shown_whole(("made at a width of " + std::to_string(width)).c_str());
     }
     ui.window.resize(size); run_for(80);
     std::printf("Ruy Lopez, White: %s\n", headline().toStdString().c_str());
@@ -392,17 +393,17 @@ static void plan_test(Ui& ui, bool first = true, bool second = true) {
         }
     CHECK(ui.fen() != at); ui.back(); CHECK(ui.fen() == at);
     // Going on while it thinks stops it; asking again right away works too.
-    ui.back(); ui.button("Plan for White")->click(); run_for(100); CHECK(planner->running());
+    ui.back(); ui.back(); ui.button("Find the plan")->click(); run_for(100); CHECK(planner->running());
     ui.back(); CHECK(!planner->running()); run_for(300); CHECK(headline().isEmpty());
-    ui.button("Plan for Black")->click(); run_for(50); ui.button("Plan for White")->click(); CHECK(planned()); CHECK(!headline().isEmpty());
+    ui.button("Find the plan")->click(); run_for(50); ui.button("Find the plan")->click(); CHECK(planned()); CHECK(!headline().isEmpty());
     }
     if (second) {
     if (ui.button("Engine")->isChecked()) ui.button("Engine")->click();  // its arrows would change the pictures
     // Both sides of a Sveshnikov: a click on any part that has squares marks them.
-    ui.load("r1bqk2r/5ppp/p1np1b2/1p1Np3/4P3/N1P5/PP3PPP/R2QKB1R b KQkq - 0 11");
     int seen = 0;
     for (const char* side : {"Plan for Black", "Plan for White"}) {
-        ui.button(side)->click(); CHECK(planned());
+        ui.load(side == std::string("Plan for Black") ? "r1bqk2r/5ppp/p1np1b2/1p1Np3/4P3/N1P5/PP3PPP/R2QKB1R b KQkq - 0 11" : "r1bq1rk1/5ppp/p1np1b2/1p1Np3/4P3/N1P5/PP3PPP/R2QKB1R w KQ - 1 12");
+        ui.button("Find the plan")->click(); CHECK(planned()); CHECK(w_text("planSide") == side);
         std::printf("Sveshnikov, %s: %s\n", side, headline().toStdString().c_str());
         for (QWidget* w : parts()) std::printf("  %s\n", said(w).toStdString().c_str());
         CHECK(!headline().isEmpty()); CHECK(!parts().empty()); shown_whole("Sveshnikov");
@@ -431,7 +432,7 @@ static void plan_test(Ui& ui, bool first = true, bool second = true) {
     }
     CHECK(seen > 0);
     // Much to say: a threat, labels, the plan after that, and an idea that fails. It still fits without scrolling.
-    ui.load("r3k2r/p3bp2/2p4p/1p3bp1/Q3p1n1/2NqP1P1/PP1B1PBP/2RR2K1 w kq b6 0 18"); ui.button("Plan for White")->click(); CHECK(planned());
+    ui.load("r3k2r/p3bp2/2p4p/1p3bp1/Q3p1n1/2NqP1P1/PP1B1PBP/2RR2K1 w kq b6 0 18"); ui.button("Find the plan")->click(); CHECK(planned());
     // Each label is told with what the plan does about it: in the row, and for whoever points at it.
     if (!chips().empty()) { CHECK(chips()[0]->text().contains("Hanging") && chips()[0]->text().contains(QString::fromUtf8("\u2192 18. "))); CHECK(chips()[0]->toolTip().contains("In the plan:")); }
     labelled(); CHECK(chips().size() >= 2); shown_whole("much to say"); ui.picture("plan_much");
@@ -444,11 +445,11 @@ static void plan_test(Ui& ui, bool first = true, bool second = true) {
         tip.grab().save(ui.folder + "/plan_tip.png");
     }
     // Nothing to plan when the game is over.
-    ui.load("R5k1/5ppp/8/8/8/8/8/6K1 b - - 0 1"); ui.button("Plan for White")->click(); CHECK(planned()); CHECK(ui.shows("there's nothing to plan"));
+    ui.load("R5k1/5ppp/8/8/8/8/8/6K1 b - - 0 1"); ui.button("Find the plan")->click(); CHECK(planned()); CHECK(ui.shows("there's nothing to plan"));
     // Without an engine it says so, and the next one works.
-    ui.load("8/2q1k1pp/8/8/8/2N5/PP3PPP/7K w - - 0 1"); ui.button("Plan for White")->click(); run_for(200);
+    ui.load("8/2q1k1pp/8/8/8/2N5/PP3PPP/7K w - - 0 1"); ui.button("Find the plan")->click(); run_for(200);
     planner->findChild<QProcess*>()->kill(); CHECK(wait_until([&] { return ui.shows("No plan. "); }));
-    ui.button("Plan for White")->click(); CHECK(planned()); CHECK(headline() == "One move stands out: 1. Nd5+");
+    ui.button("Find the plan")->click(); CHECK(planned()); CHECK(headline() == "One move stands out: 1. Nd5+");
     }
     if (ui.button("Engine")->isChecked() != engineOn) ui.button("Engine")->click();
     tabs->setCurrentIndex(0);
@@ -585,11 +586,11 @@ static void layout_test(Ui& ui) {
     quiet_test(ui);
     check("explained_quiet");
     // The plan.
-    ui.button("Plan for White")->click();
+    ui.button("Find the plan")->click();
     CHECK(wait_until([&] { return !ui.window.findChild<Planner*>()->running(); }, 120000)); run_for(50);
     check("plan_explained");
     ui.load("r1bqk2r/5ppp/p1np1b2/1p1Np3/4P3/N1P5/PP3PPP/R2QKB1R b KQkq - 0 11");
-    ui.button("Plan for White")->click();
+    ui.button("Find the plan")->click();
     CHECK(wait_until([&] { return !ui.window.findChild<Planner*>()->running(); }, 120000)); run_for(50);
     check("plan");
     tabs->setCurrentIndex(0);

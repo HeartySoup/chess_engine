@@ -11,6 +11,7 @@
 #include "line_label.h"
 #include "notation.h"
 #include "plan_story.h"
+#include "style.h"
 
 namespace {
 
@@ -39,19 +40,23 @@ PlanPanel::PlanPanel() {
     column->setContentsMargins(0, 8, 0, 0);
     column->setSpacing(8);
     auto* buttons = new QHBoxLayout;
-    for (int side : {WHITE, BLACK}) {
-        sideButtons[side] = new QPushButton(side == WHITE ? "Plan for White" : "Plan for Black");
-        sideButtons[side]->setToolTip("What should this side try to do here?");
-        connect(sideButtons[side], &QPushButton::clicked, this, [this, side] { Q_EMIT plan_wanted(Color(side)); });
-        buttons->addWidget(sideButtons[side]);
-    }
+    sideLabel = new QLabel;
+    sideLabel->setObjectName("planSide");
+    sideLabel->setAlignment(Qt::AlignCenter);
+    sideLabel->setToolTip("The plan is always for the side to move.");
+    set_side(WHITE);
+    buttons->addWidget(sideLabel, 1);
+    auto* findButton = new QPushButton("Find the plan");
+    findButton->setToolTip("What should the side to move try to do here? (P)");
+    connect(findButton, &QPushButton::clicked, this, &PlanPanel::plan_wanted);
+    buttons->addWidget(findButton, 1);
     labelsButton = new QPushButton("Labels");
     labelsButton->setObjectName("labels");
     labelsButton->setCheckable(true);
     labelsButton->setChecked(true);
     labelsButton->setToolTip("Signs on the pieces: what's pinned, poisoned, a target... Point at a piece to read what it means.");
     connect(labelsButton, &QPushButton::toggled, this, &PlanPanel::labels_wanted);
-    labelsButton->setSizePolicy(QSizePolicy::Maximum, QSizePolicy::Fixed);  // the other two are the main ones
+    labelsButton->setSizePolicy(QSizePolicy::Maximum, QSizePolicy::Fixed);  // the plan is the main thing
     buttons->addWidget(labelsButton);
     column->addLayout(buttons);
 
@@ -66,6 +71,11 @@ PlanPanel::PlanPanel() {
     scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     column->addWidget(scroll, 1);
     show_hint();
+}
+
+void PlanPanel::set_side(Color side) {
+    sideLabel->setText(side == WHITE ? "Plan for White" : "Plan for Black");
+    set_chip(sideLabel, side == WHITE ? "white" : "black");
 }
 
 void PlanPanel::clear() {
@@ -190,8 +200,7 @@ void PlanPanel::show_plan(const GamePlan& plan, const Commentary* why, const Boa
     if (story.kind == PlanStory::OVER) { add_text(score, "planHeadline"); rows->addStretch(); settle(); return; }
 
     // What kind it is, and who is better.
-    QString first = QString(puzzle ? "Puzzle" : "Positional plan") + QString::fromUtf8(" \u00b7 ") + score;
-    if (!plan.reply.is_null()) first += QString(" After the best move, %1.").arg(QString::fromStdString(plan.replyText));
+    const QString first = QString(puzzle ? "Puzzle" : "Positional plan") + QString::fromUtf8(" \u00b7 ") + score;
     add_text(first, "planKind");
     add_text(QString::fromStdString(story.title), "planHeadline");
     if (!story.meaning.empty()) {  // for whoever points at the title
@@ -226,16 +235,11 @@ void PlanPanel::show_plan(const GamePlan& plan, const Commentary* why, const Boa
     }
 
     // The line, to click through.
-    std::vector<Move> line = plan.line;
-    Board from = plan.start;
-    if (!plan.reply.is_null()) {
-        line.insert(line.begin(), plan.reply);
-        from.undo_move();
-    }
+    const std::vector<Move> line = plan.line;
     add_heading(puzzle ? "The solution" : "How it could go");
     auto* moves = new LineLabel(3);
     moves->setObjectName("line");
-    moves->setText(QString::fromStdString(line_to_san(from, line)));
+    moves->setText(QString::fromStdString(line_to_san(plan.start, line)));
     moves->clicked = [this, line](int count) { Q_EMIT line_clicked(line, count); };
     rows->addWidget(moves);
     moves->show();

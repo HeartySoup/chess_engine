@@ -15,33 +15,34 @@ Planner::Planner(const QString& engineProgram, QObject* parent) : QObject(parent
     });
 }
 
-std::string Planner::key_of(const Board& position, Color side) {
-    std::string key = position.fen() + (side == WHITE ? " W" : " B");
+std::string Planner::key_of(const Board& position) {
+    std::string key = position.fen();
     // The last move counts too: some tactics are there because of it.
     if (position.moves_made() > 0) key += position.last_move().to_uci();
     return key;
 }
 
-const GamePlan* Planner::find(const Board& position, Color side) const {
-    const auto known = plans.find(key_of(position, side));
+const GamePlan* Planner::find(const Board& position) const {
+    const auto known = plans.find(key_of(position));
     return known == plans.end() ? nullptr : &known->second;
 }
 
-const Commentary* Planner::explanation(const Board& position, Color side) const {
-    const auto known = explanations.find(key_of(position, side));
+const Commentary* Planner::explanation(const Board& position) const {
+    const auto known = explanations.find(key_of(position));
     return known == explanations.end() ? nullptr : &known->second;
 }
 
-const BoardStudy* Planner::study(const Board& position, Color side) const {
-    const auto known = studies.find(key_of(position, side));
+const BoardStudy* Planner::study(const Board& position) const {
+    const auto known = studies.find(key_of(position));
     return known == studies.end() ? nullptr : &known->second;
 }
 
-void Planner::make(const Board& position, Color side) {
+void Planner::make(const Board& position) {
+    const Color side = position.side_to_move();
     builder.reset();
     student.reset();
     commentator.reset();
-    key = key_of(position, side);
+    key = key_of(position);
     engine->forget();  // each plan anew: it's how they were measured
     if (position.moves_made() > 0) {
         Board before = position;
@@ -62,9 +63,9 @@ void Planner::stop() {
     engine->stop();
 }
 
-void Planner::go_on(const Board& position, Color side) {
+void Planner::go_on(const Board& position) {
     if (running()) return;
-    key = key_of(position, side);
+    key = key_of(position);
     const auto known = plans.find(key);
     if (known == plans.end() || known->second.over) return;
     if (!studies.count(key)) {

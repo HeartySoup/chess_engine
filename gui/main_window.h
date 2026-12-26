@@ -191,9 +191,9 @@ private:
     std::optional<std::pair<ReviewedPosition, ReviewedPosition>> quick_look(int node);
 
     // --- The game plan ---
-    // Makes the plan for this side in the position on the board, or shows it
-    // if it's known already.
-    void make_plan(Color side);
+    // Makes the plan for the side to move in the position on the board, or
+    // shows it if it's known already.
+    void make_plan();
     // Shows the plan for the position on the board, if there is one.
     void show_plan();
     // Puts the labels on the board (board_labels.h) while the Plan tab is open:
@@ -275,7 +275,6 @@ private:
     MoveExplainer* moveExplainer;
     Planner* planner;
     PlanPanel* planPanel;
-    Color planSide = WHITE;     // the side the last plan was for
     bool labelsShown = true;    // signs on the pieces while the Plan tab is open
     HabitPanel* habitPanel;
     Studier* studier;
