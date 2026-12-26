@@ -62,6 +62,7 @@ void PlanPanel::clear() {
     }
     parts.clear();
     worths.clear();
+    explaining = nullptr;
     if (chosen >= 0) Q_EMIT marks_wanted(0, {});
     chosen = -1;
 }
@@ -76,7 +77,7 @@ void PlanPanel::show_message(const QString& text) {
 }
 
 void PlanPanel::show_hint() {
-    show_message("What to aim for in this position, for either side: the tactics, the threats, and the ideas behind the best moves.");
+    show_message("Explains the position for either side: who has what, what the best move is for, why other moves are worse, and what both sides are after.");
 }
 
 void PlanPanel::show_progress(double done) {
@@ -116,6 +117,14 @@ void PlanPanel::add_part(const QString& text, Bitboard squares, const std::vecto
     make_clickable(part, part->clicked, squares, moves);
 }
 
+// One row with a short word in front: a side, or a move.
+void PlanPanel::add_row(const QString& tag, const QString& text, Bitboard squares, const std::vector<Move>& moves, int tagWidth) {
+    auto* card = new RowCard;
+    card->set_tag_width(tagWidth);
+    card->add_row(tag, text, "cardText");
+    make_clickable(card, card->clicked, squares, moves);
+}
+
 void PlanPanel::add_card(const GamePlan& plan, int index) {
     const Idea& idea = plan.ideas[index];
     auto* card = new RowCard;
@@ -140,7 +149,13 @@ void PlanPanel::show_worths(const GamePlan& plan) {
     settle();
 }
 
-void PlanPanel::show_plan(const GamePlan& plan) {
+void PlanPanel::show_explaining(double done) {
+    if (explaining) explaining->setText(QString("Trying the other moves to see why... %1%").arg(int(done * 100)));
+}
+
+void PlanPanel::show_plan(const GamePlan& plan, const Commentary* explanation) {
+    using Part = Commentary::Part;
+    const Commentary why = explanation ? *explanation : Commentary();
     clear();
     const QString us = plan.side == WHITE ? "White" : "Black", them = plan.side == WHITE ? "Black" : "White";
     add_text(QString::fromStdString(plan_headline(plan)), "planHeadline");
@@ -148,46 +163,47 @@ void PlanPanel::show_plan(const GamePlan& plan) {
     if (!plan.reply.is_null())
         add_text(QString("It's %1's turn, so this is the plan after the best move, %2.").arg(them, QString::fromStdString(plan.replyText)), "muted");
 
+    // Who has what.
+    const auto side_of = [](const Part& p) { return p.kind == Part::FOR_WHITE ? QString("White") : QString("Black"); };
+    const auto add_sides = [&](const std::vector<Part>& list) {
+        for (const Part& p : list) {
+            if (p.kind == Part::BALANCE) add_text(QString::fromStdString(p.text), "planBalance");
+            else add_row(side_of(p), QString::fromStdString(p.text), p.squares, {}, 58);
+        }
+    };
+    if (!why.position.empty()) add_heading("What each side has");
+    add_sides(why.position);
+
     if (!plan.tactic.empty()) {
         add_heading("There's a tactic now");
         const std::vector<Move> own = own_moves(plan.tacticLine);
         add_part(QString::fromStdString(plan.tactic.sentence(us.toStdString())), squares_of(own), own);
     }
-    if (!plan.threat.empty()) {
+    // What the best move is for. A threat that has a name is told by that.
+    const QString move = QString::fromStdString(line_to_san(plan.start, {plan.line[0]}));
+    const bool threat = !plan.threat.empty();
+    bool first = true;
+    for (const Part& p : why.reasons) {
+        if (threat && (p.kind == Part::URGENT || p.kind == Part::WANTS)) continue;
+        if (first) add_heading(QString("Why %1?").arg(move));
+        first = false;
+        add_part(QString::fromStdString(p.text), p.squares, p.line);
+    }
+    if (!explanation) {
+        add_heading(QString("Why %1?").arg(move));
+        add_text("", "planBalance");
+        explaining = qobject_cast<QLabel*>(rows->itemAt(rows->count() - 1)->widget());
+        show_explaining(0);
+    }
+    if (threat) {
         add_heading(QString("Watch out: what %1 would do if you passed").arg(them));
         const std::vector<Move> own = own_moves(plan.threatLine);
         add_part(QString::fromStdString(plan.threat.sentence(them.toStdString())), squares_of(own), own);
     }
-    // What the best move is for.
-    if (plan.purpose >= 0) {
-        const QString move = QString::fromStdString(line_to_san(plan.start, {plan.line[0]}));
-        add_heading(QString(plan.purposeNow ? "The point of %1" : "What %1 prepares").arg(move));
-        add_card(plan, plan.purpose);
-    }
-    // Two groups, as sure as they were measured to be (see choose_ideas).
-    for (const bool likely : {true, false}) {
-        bool first = true;
-        for (int i = 0; i < int(plan.ideas.size()); ++i) {
-            if (i == plan.purpose || (plan.ideas[i].weight >= IDEA_LIKELY) != likely) continue;
-            if (first) add_heading(!likely ? "May come up too" : plan.purpose >= 0 ? "Also part of the plan" : "What to aim for");
-            first = false;
-            add_card(plan, i);
-        }
-    }
-    if (plan.ideas.empty() && plan.tactic.empty())
-        add_text("No idea stands out: the good moves lead to different kinds of games. The best line is below.", "muted");
+    if (!why.instead.empty()) add_heading("Why not something else?");
+    for (const Part& p : why.instead) add_part(QString::fromStdString(p.text), p.squares, p.line);
 
-    // What is weak on the board. The pawns are facts, so also those that
-    // nobody goes for are listed, but not too many.
-    int quiet = 0;
-    bool first = true;
-    for (const Weakness& w : plan.weaknesses) {
-        if (w.weight < WEAKNESS_LIKELY && ++quiet > 2) continue;
-        if (first) add_heading("Weak points");
-        first = false;
-        add_part(QString::fromStdString(w.text), square_bb(w.square), {});
-    }
-
+    // The line: all of it to click through, and then move by move.
     add_heading("How it could go");
     std::vector<Move> line = plan.line;
     Board from = plan.start;
@@ -201,11 +217,41 @@ void PlanPanel::show_plan(const GamePlan& plan) {
     moves->clicked = [this, line](int count) { Q_EMIT line_clicked(line, count); };
     rows->addWidget(moves);
     moves->show();
+    for (const Commentary::Step& s : why.steps)
+        if (&s != &why.steps[0] && !s.does.empty())  // (what the first one does was told above)
+            add_row(QString::fromStdString(s.name), QString::fromStdString(s.does), square_bb(s.move.to()), {s.move}, 84);
+    if (!why.outcome.empty()) add_heading("What has changed by then");
+    for (const Part& p : why.outcome) add_part(QString::fromStdString(p.text), p.squares, {});
 
-    QStringList gains;
-    for (const auto& [name, cp] : plan.gains)
-        if (cp >= 15 && gains.size() < 3) gains << QString("%1 +%2").arg(QString::fromStdString(name).toLower()).arg(cp / 100.0, 0, 'f', 2);
-    if (!gains.isEmpty()) add_text(QString("What %1 gains by then, in pawns: %2.").arg(us, gains.join(", ")), "muted");
+    if (!why.plans.empty()) add_heading("What both sides are after, whatever comes first");
+    for (const Part& p : why.plans) add_part(QString::fromStdString(p.text), p.squares, p.line);
+
+    // The longer plan: first what the best move has to do with, then the
+    // others in two groups, as sure as they were measured to be (see choose_ideas).
+    if (plan.purpose >= 0) {
+        add_heading(QString(plan.purposeNow ? "The bigger idea behind %1" : "What %1 prepares").arg(move));
+        add_card(plan, plan.purpose);
+    }
+    for (const bool likely : {true, false}) {
+        first = true;
+        for (int i = 0; i < int(plan.ideas.size()); ++i) {
+            if (i == plan.purpose || (plan.ideas[i].weight >= IDEA_LIKELY) != likely) continue;
+            if (first) add_heading(!likely ? "May come up too" : plan.purpose >= 0 ? "Also part of the plan" : "What to aim for");
+            first = false;
+            add_card(plan, i);
+        }
+    }
+
+    // What is weak on the board. The pawns are facts, so also those that
+    // nobody goes for are listed, but not too many.
+    int quiet = 0;
+    first = true;
+    for (const Weakness& w : plan.weaknesses) {
+        if (w.weight < WEAKNESS_LIKELY && ++quiet > 2) continue;
+        if (first) add_heading("Weak points");
+        first = false;
+        add_part(QString::fromStdString(w.text), square_bb(w.square), {});
+    }
     rows->addStretch();
     show_worths(plan);
 }

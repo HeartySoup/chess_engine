@@ -6,9 +6,10 @@ Planner::Planner(const QString& engineProgram, QObject* parent) : QObject(parent
     engine = new Engine(engineProgram, this, 32);  // the memory the plans were measured with
     connect(engine, &Engine::finished, this, &Planner::engine_done);
     connect(engine, &Engine::failed, this, [this](const QString& reason) {
-        // Without the worth the plan is still good: no need to say anything.
+        // Without the rest the plan is still good: no need to say anything.
         const bool making = builder.has_value();
         builder.reset();
+        commentator.reset();
         worth.reset();
         if (making) Q_EMIT failed(reason);
     });
@@ -26,9 +27,17 @@ const GamePlan* Planner::find(const Board& position, Color side) const {
     return known == plans.end() ? nullptr : &known->second;
 }
 
+const Commentary* Planner::explanation(const Board& position, Color side) const {
+    const auto known = explanations.find(key_of(position, side));
+    return known == explanations.end() ? nullptr : &known->second;
+}
+
 void Planner::make(const Board& position, Color side) {
+    builder.reset();
+    commentator.reset();
     worth.reset();
     key = key_of(position, side);
+    engine->forget();  // each plan anew: it's how they were measured
     if (position.moves_made() > 0) {
         Board before = position;
         const Move last = position.last_move();
@@ -41,16 +50,21 @@ void Planner::make(const Board& position, Color side) {
 }
 
 void Planner::stop() {
-    if (!builder && !worth) return;
+    if (!running() && !worth) return;
     builder.reset();
+    commentator.reset();
     worth.reset();
     engine->stop();
 }
 
-void Planner::value(const Board& position, Color side) {
-    if (builder || worth) return;
+void Planner::go_on(const Board& position, Color side) {
+    if (running() || worth) return;
     key = key_of(position, side);
-    if (plans.count(key)) next_worth();
+    const auto known = plans.find(key);
+    if (known == plans.end()) return;
+    if (explanations.count(key)) { next_worth(); return; }
+    commentator.emplace(known->second.start, known->second.line);
+    explain();
 }
 
 void Planner::next_worth() {
@@ -86,10 +100,22 @@ void Planner::look() {
     engine->analyze(builder->position(), QString("nodes %1").arg(builder->nodes()));
 }
 
+void Planner::explain() {
+    if (commentator->done()) {
+        explanations[key] = commentator->result();
+        commentator.reset();
+        Q_EMIT ready();
+        return;
+    }
+    Q_EMIT explained(commentator->progress());
+    engine->set_line_count(commentator->line_count());
+    engine->analyze(commentator->position(), QString("nodes %1").arg(commentator->nodes()));
+}
+
 void Planner::engine_done(const Analysis& analysis) {
-    if (!builder && !worth) return;  // stopped meanwhile
+    if (!running() && !worth) return;  // stopped meanwhile
     // The engine scores from White's view; the plan wants the side to move's.
-    const bool white = (builder ? builder->position() : worth->position()).side_to_move() == WHITE;
+    const bool white = (builder ? builder->position() : commentator ? commentator->position() : worth->position()).side_to_move() == WHITE;
     std::vector<PlanLine> lines;
     for (const AnalysisLine& l : analysis.lines) {
         const int s = white ? l.score : -l.score;
@@ -98,6 +124,9 @@ void Planner::engine_done(const Analysis& analysis) {
     if (builder) {
         builder->answer(lines);
         look();
+    } else if (commentator) {
+        commentator->answer(lines);
+        explain();
     } else {
         worth->answer(lines);
         look_for_worth();

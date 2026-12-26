@@ -22,6 +22,7 @@ class OnlineGames;
 class Engine;
 class Explainer;
 class QuietExplainer;
+class MoveExplainer;
 class EvalBar;
 class LineLabel;
 class QScrollArea;
@@ -172,9 +173,10 @@ private:
     // aren't known yet (first in line if `urgent`); empty until they are.
     // `grade` is what the card shows for the move; `answer` is the engine's
     // line after it, from the review (shown if no line stands out).
-    void show_explanation(int node, Grade grade, const std::vector<Move>& answer, double lost);
+    // `better`: the review's best line from before the move, if it has one.
+    void show_explanation(int node, Grade grade, const std::vector<Move>& answer, double lost, const std::vector<Move>& better);
     // The graph and the card, on the tabs where they belong.
-    void show_review_top();
+    void show_review_part();
     void ask_explanations(int node, Grade grade, bool urgent);
     // Has why the quiet mistakes of the review were mistakes worked out: those
     // where it's known by now that no tactic explains them.
@@ -266,6 +268,7 @@ private:
     Reviewer* reviewer;
     Explainer* explainer;
     QuietExplainer* quietExplainer;
+    MoveExplainer* moveExplainer;
     Planner* planner;
     PlanPanel* planPanel;
     Color planSide = WHITE;     // the side the last plan was for
@@ -315,7 +318,7 @@ private:
     // The review. Until there is one, only the hint in its tab shows.
     QLabel* reviewHint;
     QWidget* reviewBody;        // in the tab: accuracy and the counts
-    QWidget* reviewTop;         // under the engine: the graph and the card
+    QWidget* reviewPart;         // under the engine: the graph and the card
     QFrame* reviewCard;
     QScrollArea* cardScroll;    // around the card: a long explanation scrolls when the window is low
     ReviewGraph* reviewGraph;
@@ -328,6 +331,7 @@ private:
     LineLabel* punishLine;
     // ... and what the best move does: the one played, or the one missed.
     QLabel* bestLabel;
+    QLabel* whyLabel;           // what the best move is for (commentary.h)
     LineLabel* bestLine;
     struct ShownLine {
         int from = Game::ROOT;    // the moves are played from the position after this move

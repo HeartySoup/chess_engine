@@ -43,8 +43,9 @@ public:
         rows->setHorizontalSpacing(8);
         rows->setVerticalSpacing(4);
         rows->setColumnStretch(1, 1);
-        rows->setColumnMinimumWidth(0, 58);  // so that the texts of all cards line up
+        set_tag_width(58);
     }
+    void set_tag_width(int width) { rows->setColumnMinimumWidth(0, width); }  // so that the texts of all cards line up
     // Without a word the text is as wide as the card.
     QLabel* add_row(const QString& word, const QString& text, const char* name) {
         auto* label = new QLabel(text);

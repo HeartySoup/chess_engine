@@ -47,6 +47,7 @@
 #include "engine.h"
 #include "explainer.h"
 #include "habit_panel.h"
+#include "move_explainer.h"
 #include "quiet_explainer.h"
 #include "line_label.h"
 #include "plan_panel.h"
@@ -416,7 +417,9 @@ MainWindow::MainWindow(const QString& engineProgram) {
     connect(explainer, &Explainer::found, this, [this] { show_verdict(); ask_quiet(); });
     quietExplainer = new QuietExplainer(engineProgram, this);
     connect(quietExplainer, &QuietExplainer::found, this, &MainWindow::show_verdict);
-    for (QLabel** label : {&punishLabel, &bestLabel}) {
+    moveExplainer = new MoveExplainer(engineProgram, this);
+    connect(moveExplainer, &MoveExplainer::found, this, &MainWindow::show_verdict);
+    for (QLabel** label : {&punishLabel, &bestLabel, &whyLabel}) {
         *label = new QLabel;
         (*label)->setWordWrap(true);
         (*label)->setAlignment(Qt::AlignLeft | Qt::AlignTop);
@@ -424,6 +427,7 @@ MainWindow::MainWindow(const QString& engineProgram) {
     }
     punishLabel->setObjectName("explanation");      // (names for the tests)
     bestLabel->setObjectName("bestExplanation");
+    whyLabel->setObjectName("moveReasons");
     punishLine = new LineLabel(2);
     bestLine = new LineLabel(2);
     punishLine->setObjectName("line");
@@ -437,6 +441,7 @@ MainWindow::MainWindow(const QString& engineProgram) {
     connect(planPanel, &PlanPanel::marks_wanted, boardWidget, &BoardWidget::set_marks);
     connect(planPanel, &PlanPanel::line_clicked, this, [this](const std::vector<Move>& moves, int count) { play_moves(current, moves, count); });
     connect(planner, &Planner::progress, planPanel, &PlanPanel::show_progress);
+    connect(planner, &Planner::explained, planPanel, &PlanPanel::show_explaining);
     connect(planner, &Planner::ready, this, &MainWindow::show_plan);
     connect(planner, &Planner::valued, this, [this] {
         const GamePlan* plan = planner->find(board, planSide);
@@ -540,14 +545,16 @@ MainWindow::MainWindow(const QString& engineProgram) {
     cardText->addSpacing(2);
     cardText->addWidget(bestLabel);
     cardText->addWidget(bestLine);
+    cardText->addSpacing(2);
+    cardText->addWidget(whyLabel);
     cardRow->addLayout(cardText, 1);
-    reviewTop = new QWidget;
-    auto* reviewTopColumn = new QVBoxLayout(reviewTop);
-    reviewTopColumn->setContentsMargins(0, 0, 0, 0);
-    reviewTopColumn->setSpacing(8);
-    reviewTopColumn->addWidget(reviewGraph);
+    reviewPart = new QWidget;
+    auto* reviewPartColumn = new QVBoxLayout(reviewPart);
+    reviewPartColumn->setContentsMargins(0, 0, 0, 0);
+    reviewPartColumn->setSpacing(8);
     cardScroll = new FitScroll(reviewCard);
-    reviewTopColumn->addWidget(cardScroll);
+    reviewPartColumn->addWidget(cardScroll);
+    reviewPartColumn->addWidget(reviewGraph);
 
     // ---- The Review tab: how well each side played ----
 
@@ -659,15 +666,15 @@ MainWindow::MainWindow(const QString& engineProgram) {
     panelColumn->setSpacing(10);
     panelColumn->addWidget(titleLabel);
     panelColumn->addWidget(engineBox);
-    panelColumn->addWidget(reviewTop);
     panelColumn->addWidget(tabs, 1);
+    panelColumn->addWidget(reviewPart);  // under the tabs: so they stay where they are when it comes and goes
     panelColumn->addLayout(buttons);
     panelColumn->addWidget(reviewButton);
     panelColumn->addLayout(actions);
 
     // The Games and Habits tabs are about other games, and the Plan tab about
     // what comes next: there the room goes to them instead of to the review.
-    connect(tabs, &QTabWidget::currentChanged, this, &MainWindow::show_review_top);
+    connect(tabs, &QTabWidget::currentChanged, this, &MainWindow::show_review_part);
     connect(tabs, &QTabWidget::currentChanged, this, [this] { if (tabs->currentWidget() == habitPanel) show_habits(); });
 
     // Side by side. A QMainWindow has one widget in its middle, which holds the rest.
@@ -1044,8 +1051,8 @@ void MainWindow::show_plan() {
     const GamePlan* plan = planner->find(board, planSide);
     if (!plan) plan = planner->find(board, opposite(planSide));
     if (!plan) { planPanel->show_hint(); return; }
-    planPanel->show_plan(*plan);
-    planner->value(board, plan->side);
+    planPanel->show_plan(*plan, planner->explanation(board, plan->side));
+    planner->go_on(board, plan->side);
 }
 
 void MainWindow::update_actions() {
@@ -1426,6 +1433,7 @@ void MainWindow::show_verdict() {
     Grade grade = Grade::NONE;
     std::vector<Move> answer;  // the engine's line after the move
     double lost = 0;           // the points the move cost
+    std::vector<Move> better;  // the review's best line instead of it
     QString head, more;
     Square square = NO_SQUARE;
     if (i == 0) {
@@ -1435,6 +1443,7 @@ void MainWindow::show_verdict() {
         grade = review.grade(i);
         if (review.at(i).score) answer = review.at(i).score->best;
         lost = lost_points(review.at(i - 1), review.at(i));
+        if (!reviewer->running() && review.at(i - 1).score) better = review.at(i - 1).score->best;
         head = headline(review.at(i), grade);
         more = details(&review.at(i - 1), review.at(i), grade);
         square = review.at(i).played.to();
@@ -1467,17 +1476,17 @@ void MainWindow::show_verdict() {
     if (gradeLabel->styleSheet() != style) gradeLabel->setStyleSheet(style);
     verdictLabel->setText(more);
     verdictLabel->setVisible(!more.isEmpty());
-    show_explanation(i > 0 || grade != Grade::NONE ? current : Game::ROOT, grade, answer, lost);
+    show_explanation(i > 0 || grade != Grade::NONE ? current : Game::ROOT, grade, answer, lost, better);
     reviewCard->setVisible(!head.isEmpty());
-    show_review_top();
+    show_review_part();
     // And on the board, in the corner of the square the piece went to.
     boardWidget->set_badge(grade == Grade::NONE ? NO_SQUARE : square, grade);
 }
 
-void MainWindow::show_review_top() {
+void MainWindow::show_review_part() {
     const bool onGames = tabs->currentIndex() == 2, onPlan = tabs->currentWidget() == planPanel || tabs->currentWidget() == habitPanel;
-    cardScroll->setVisible(!reviewCard->isHidden() && !onPlan);
-    reviewTop->setVisible(!onGames && (!cardScroll->isHidden() || !reviewGraph->isHidden()));
+    cardScroll->setVisible(!reviewCard->isHidden());
+    reviewPart->setVisible(!onGames && !onPlan && (!cardScroll->isHidden() || !reviewGraph->isHidden()));
 }
 
 namespace {
@@ -1530,8 +1539,9 @@ void MainWindow::ask_quiet() {
     }
 }
 
-void MainWindow::show_explanation(int node, Grade grade, const std::vector<Move>& answer, double lost) {
-    QString punish, best;
+void MainWindow::show_explanation(int node, Grade grade, const std::vector<Move>& answer, double lost, const std::vector<Move>& better) {
+    QString punish, best, why;
+    bool cause = false;    // it is told already what is wrong with the move
     punishMoves = {};
     bestMoves = {};
     if (node != Game::ROOT && (is_bad(grade) || is_strong(grade))) {
@@ -1545,6 +1555,7 @@ void MainWindow::show_explanation(int node, Grade grade, const std::vector<Move>
                 // The story, or if the line wins nothing yet (as far as it is
                 // clear-cut), just the move that stands out.
                 if (!r->story.empty()) {
+                    cause = true;
                     punish = QString::fromStdString(r->story.sentence(opponent));
                     punishMoves = {node, std::vector<Move>(r->line.begin() + 1, r->line.end())};
                 } else if (!answer.empty()) {
@@ -1572,11 +1583,13 @@ void MainWindow::show_explanation(int node, Grade grade, const std::vector<Move>
             }
         }
     }
+    const bool tactic = !best.isEmpty();  // that says what the best move does
     // No tactic on either side: then the reason is in the plans.
     if (lost >= QuietMistake::LEAST_LOST && is_quiet_mistake(node, grade)) {
         const GameNode& move = game.node(node);
         const QuietExplainer::Result* r = quietExplainer->find(game.board_at(move.parent), move.move, lost, true);
         if (r && !r->text.empty()) {
+            cause = true;
             // It takes the place of the bare best answer, which says less.
             punish.clear();
             punishMoves = {};
@@ -1586,6 +1599,22 @@ void MainWindow::show_explanation(int node, Grade grade, const std::vector<Move>
             best = QString(u"No tactic here. Comparing the plans to see why\u2026");
         }
     }
+    // What the best move is for, and if nothing else told it, what is wrong
+    // with the one that was played.
+    bool wanted = false;
+    if (node != Game::ROOT && !better.empty() && !tactic && (is_bad(grade) || is_strong(grade))) {
+        const GameNode& move = game.node(node);
+        const Board before = game.board_at(move.parent);
+        // (A strong move that isn't the engine's first choice: then its own line isn't known.)
+        if (is_bad(grade) != (better[0] == move.move)) {
+            wanted = true;
+            const Commentary* c = moveExplainer->find(before, better, move.move);
+            if (c) why = QString::fromStdString(short_reasons(*c, is_bad(grade), !cause));
+            else if (!moveExplainer->gave_up() && is_bad(grade)) why = QString(u"Working out why %1 is better\u2026").arg(QString::fromStdString(line_to_san(before, {better[0]})));
+        }
+    }
+    if (!wanted) moveExplainer->stop();
+    set_shown(whyLabel, why);
     set_shown(punishLabel, punish);
     set_shown(bestLabel, best);
     // The lines, from the move the story starts with.

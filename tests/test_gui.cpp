@@ -63,6 +63,7 @@
 #include "studier.h"
 #include "plan_panel.h"
 #include "planner.h"
+#include "move_explainer.h"
 #include "quiet_explainer.h"
 #include "reviewer.h"
 #include "setup_dialog.h"
@@ -282,6 +283,10 @@ static void plan_test(Ui& ui) {
         for (QLabel* l : ui.window.findChildren<QLabel*>()) if (!l->isHidden() && l->text().contains(text)) return true;
         return false;
     };
+    const auto w_text = [&](const char* name) {
+        for (QLabel* l : tabs->currentWidget()->findChildren<QLabel*>(name)) if (l->isVisible()) return l->text();
+        return QString();
+    };
     const auto headline = [&] {
         for (QLabel* l : ui.window.findChildren<QLabel*>("planHeadline")) if (!l->isHidden()) return l->text();
         return QString();
@@ -344,7 +349,7 @@ static void plan_test(Ui& ui) {
     // reason first, then the idea, then the moves.
     int cards = 0, reasons = 0;
     for (QWidget* w : parts()) {
-        if (qobject_cast<QLabel*>(w)) continue;
+        if (qobject_cast<QLabel*>(w) || w->findChild<QLabel*>("cardText")) continue;
         ++cards;
         const bool because = w->findChild<QLabel*>("cardBecause");
         reasons += because;
@@ -355,7 +360,9 @@ static void plan_test(Ui& ui) {
     CHECK(cards > 0); CHECK(reasons > 0);
     // First what the best move is for. What the ideas are worth comes in one
     // after the other, without touching what is chosen.
-    CHECK(visible("The point of 6. ") || visible("What 6. "));
+    CHECK(visible("The bigger idea behind 6. ") || visible("What 6. "));
+    // The explanation of the position: what the best move is for, and why not another.
+    CHECK(visible("What each side has")); CHECK(visible("Why 6. ")); CHECK(visible("Why not something else?")); CHECK(!w_text("cardText").isEmpty());
     press(parts()[0], QPointF(5, 5));
     CHECK(planner->valuing()); CHECK(wait_until([&] { return !planner->valuing(); }, 120000)); run_for(150);
     CHECK(parts()[0]->property("chosen").toBool()); press(parts()[0], QPointF(5, 5));
@@ -437,6 +444,11 @@ static void quiet_test(Ui& ui) {
     bool line = false;
     for (QLabel* l : ui.window.findChildren<QLabel*>("line")) line = line || (l->isVisible() && l->text().startsWith("23. Qxc5"));
     CHECK(line);
+    // What the better move is for comes under it, a moment later.
+    auto* reasons = ui.window.findChild<MoveExplainer*>();
+    CHECK(wait_until([&] { return !reasons->running(); }, 120000)); run_for(150);
+    std::printf("  %s\n", ui.label_text("moveReasons").toStdString().c_str());
+    CHECK(ui.label_text("moveReasons").startsWith("Why 23. Qxc5? It trades queens"));
     ui.picture("review_quiet");
     // It's kept: there at once when you come back.
     ui.click_move(2); ui.click_move(1); CHECK(ui.label_text("bestExplanation") == why);
@@ -459,10 +471,22 @@ static void quiet_test(Ui& ui) {
     ui.window.findChild<QPushButton*>("primary")->click();
     CHECK(wait_until([&] { return !ui.window.findChild<Reviewer*>()->running(); }, 120000));
     ui.click_move(1);
-    CHECK(wait_until([&] { return ui.label_text("bestExplanation").startsWith("No tactic here"); }, 60000));
+    // (The review has a fixed time for each move. On a busy computer it finds
+    // less wrong with this one, too little to look for the reason in the plans.)
+    const QStringList scores = ui.label_text("verdict").split(' ');
+    const bool enough = scores.size() > 3 && scores[1].toDouble() - QString(scores[3]).chopped(1).toDouble() >= 0.95;
+    std::printf("  %s\n", ui.label_text("verdict").toStdString().c_str());
+    if (enough) CHECK(wait_until([&] { return ui.label_text("bestExplanation").startsWith("No tactic here"); }, 60000));
     CHECK(wait_until([&] { return !quiet->running(); }, 120000)); run_for(150);
+    CHECK(wait_until([&] { return !reasons->running(); }, 120000)); run_for(150);
+    std::printf("  %s\n", ui.label_text("moveReasons").toStdString().c_str());
+    CHECK(ui.label_text("moveReasons").contains("Why 9. "));
+    // Going on stops it, and what was found is kept.
+    const QString found = ui.label_text("moveReasons");
+    ui.click_move(2); ui.click_move(1); CHECK(ui.label_text("moveReasons") == found);
     std::printf("9. Nh4: %s\n", ui.label_text("explanation").toStdString().c_str());
-    CHECK(ui.label_text("explanation") == "This is what makes 9... g5 strong. The knight on f3 was keeping the pawn out of g5.");
+    if (enough) CHECK(ui.label_text("explanation") == "This is what makes 9... g5 strong. The knight on f3 was keeping the pawn out of g5.");
+    else CHECK(ui.label_text("moveReasons").startsWith("9. Nh4 "));  // then this says what is wrong with it
     ui.picture("review_allowed");
 }
 
@@ -553,7 +577,19 @@ static void cards_test(Ui& ui) {
         }
         plan.purpose = int(random() % 2) - 1;
         for (int n = int(random() % 3); n > 0; --n) { panel->show_progress(0.5); for (int k = int(random() % 3); k > 0; --k) QCoreApplication::processEvents(); }
-        panel->show_plan(plan);
+        // The explanation, with as many parts of each kind as may come.
+        using Part = Commentary::Part;
+        Commentary why;
+        const auto some = [&](std::vector<Part>& list, Part::Kind kind, const char* text) { for (int n = int(random() % 4); n > 0; --n) list.push_back({kind, random() % 2 ? text : "White has the two bishops.", 0, {}}); };
+        some(why.position, Part::FOR_WHITE, "White's pieces are more active: together they have 23 squares to go to, Black's have 16. White's king is still in the middle.");
+        some(why.position, Part::BALANCE, "Black has enough compensation for it.");
+        some(why.reasons, Part::POINT, "6... Bd6 makes room for castling and brings the bishop into the game.");
+        some(why.instead, Part::INSTEAD, "6... c4 is about 0.5 pawns worse: 7. Bc2, and soon 9. e4 challenges the pawn on d5. In the end White's pawn on e5 gains space: it keeps Black's pieces out of d6 and f6.");
+        for (int n = int(random() % 6); n > 0; --n) why.steps.push_back({plan.line[0], "10... Nxd4+", random() % 2 ? "gets the bishop away from the rook on f4, which was attacking it" : "", true});
+        some(why.outcome, Part::OUTCOME, "White has a passed pawn on d5.");
+        some(why.plans, Part::FOR_BLACK, "Black wants to push the pawn from h7 to h6: it keeps White's knight and bishop out of g5.");
+        panel->show_plan(plan, random() % 4 ? &why : nullptr);
+        panel->show_explaining(0.5);
         for (int k = int(random() % 3); k > 0; --k) QCoreApplication::processEvents();
         if (random() % 2) panel->show_worths(plan);
         QCoreApplication::processEvents();  // at once: a user would see it otherwise

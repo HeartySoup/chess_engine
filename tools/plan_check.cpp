@@ -36,7 +36,7 @@ namespace {
 
 // Positions of a theme whose best move doesn't show its idea.
 void show_missed(const std::vector<Case>& cases, const std::string& theme) {
-    for (const Theme& t : THEMES) {
+    for (const SuiteTheme& t : THEMES) {
         if (theme != t.name) continue;
         for (const Case& c : cases) {
             if (c.id.rfind(t.name, 0) != 0) continue;
@@ -53,7 +53,7 @@ void check_suite(const std::vector<Case>& cases) {
     std::printf("%zu positions. How often a theme's ideas are there: in its own positions, and in all the others\n\n", cases.size());
     std::printf("%-28s %5s %6s | %17s | %17s | %17s\n", "theme", "found", "", "in the best move's", "the plan tells", "... if it found");
     std::printf("%-28s %5s %6s | %17s | %17s | %17s\n", "", "best", "number", "play-out", "it", "the best move");
-    for (const Theme& t : THEMES) {
+    for (const SuiteTheme& t : THEMES) {
         int number[2] = {}, best[2] = {}, inBest[2] = {}, inPlan[2] = {}, inPlanFound[2] = {};
         for (const Case& c : cases) {
             const int other = c.id.rfind(t.name, 0) != 0;

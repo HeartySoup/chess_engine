@@ -6,6 +6,7 @@
 #include <functional>
 #include <vector>
 
+#include "commentary.h"
 #include "plan.h"
 
 class LineLabel;
@@ -30,7 +31,9 @@ public:
     void show_hint();                  // there's no plan yet
     void show_progress(double done);   // 0 to 1: one is being made
     void show_message(const QString& text);
-    void show_plan(const GamePlan& plan);
+    // `why`: the explanation, or nothing while it's being worked out.
+    void show_plan(const GamePlan& plan, const Commentary* why);
+    void show_explaining(double done);  // 0 to 1: how far that is
     // The plan that is shown knows more about what its ideas are worth.
     void show_worths(const GamePlan& plan);
 
@@ -48,6 +51,7 @@ private:
     void add_text(const QString& text, const char* name);
     // A part of the plan that can be clicked.
     void add_part(const QString& text, Bitboard squares, const std::vector<Move>& moves);
+    void add_row(const QString& tag, const QString& text, Bitboard squares, const std::vector<Move>& moves, int tagWidth);
     void add_card(const GamePlan& plan, int index);
     // Shows `squares` and `moves` on the board while this part is chosen.
     void make_clickable(QWidget* part, std::function<void()>& clicked, Bitboard squares, const std::vector<Move>& moves);
@@ -56,6 +60,7 @@ private:
     QWidget* inside;  // what scrolls ...
     QVBoxLayout* rows;  // ... and its parts, one below the other
     std::vector<QWidget*> parts;  // the ones that can be clicked
+    QLabel* explaining = nullptr;
     int chosen = -1;              // ... and the one shown on the board
     std::vector<std::pair<int, QLabel*>> worths;  // of which idea, and where it's shown
 };

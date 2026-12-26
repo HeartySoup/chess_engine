@@ -78,8 +78,8 @@ inline std::vector<Idea> told_ideas(const Case& c, double from) {
 }
 
 // The suite's themes that the plan has ideas for.
-struct Theme { const char* name; std::vector<IdeaKind> ideas; };
-inline const std::vector<Theme> THEMES = {
+struct SuiteTheme { const char* name; std::vector<IdeaKind> ideas; };
+inline const std::vector<SuiteTheme> THEMES = {
     {"Undermine", {IdeaKind::PAWN_BREAK}},
     {"Open_Files_and_Diagonals", {IdeaKind::OPEN_FILE, IdeaKind::DIAGONAL}},
     {"Knight_Outposts", {IdeaKind::OUTPOST, IdeaKind::WEAK_SQUARE, IdeaKind::KNIGHT_CENTER}},

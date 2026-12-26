@@ -122,6 +122,7 @@ QLabel#planPart { padding: 7px 9px; }
 #planPart[chosen="true"] { border-color: #e1781a; }
 #cardTag { color: @muted; font-weight: 600; }
 #cardSo { font-weight: 700; }
+#planBalance { padding: 0 9px; }
 #habitStatus { color: @muted; }
 QLabel#planPart[example="true"] { margin-left: 14px; }
 QLabel#accuracy { background: @sunken; border-radius: 6px; font-size: 15pt; font-weight: 700; padding: 6px; }
