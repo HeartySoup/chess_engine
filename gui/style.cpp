@@ -118,9 +118,12 @@ QLabel#line { font-size: 10.5pt; }
 #planKind { color: @muted; }
 #planHeadline { font-size: 13pt; font-weight: 700; }
 #planPart { background: @sunken; border: 1px solid @sunken; border-radius: 6px; }
-QLabel#planPart { padding: 7px 9px; }
+QLabel#planPart { padding: 6px 9px; }
 #planPart:hover { background: @hover; }
 #planPart[chosen="true"] { border-color: #e1781a; }
+#planChip { background: @sunken; border: 1px solid @border; border-left: 4px solid #b03028; border-radius: 6px; padding: 3px 8px; }
+#planChip[good="true"] { border-left-color: #26783e; }
+#planChip:hover { background: @hover; }
 #cardTag { color: @muted; font-weight: 600; }
 #cardSo { font-weight: 700; }
 #planBalance { padding: 0 9px; }

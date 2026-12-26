@@ -32,7 +32,8 @@ std::vector<MoveFact> move_facts(const Board& before, Move m, const std::vector<
 
 // What the side `by` wins (in centipawns) by starting to take on `s`, if both
 // sides always take with their cheapest piece, and stop when it's bad for
-// them. 0 if it's better not to.
-int exchange(const Board& b, Square s, Color by);
+// them. 0 if it's better not to. The pieces in `without` don't join in: pinned
+// ones, or to see what depends on them.
+int exchange(const Board& b, Square s, Color by, Bitboard without = 0);
 // The pieces and pawns of `c` that the other side could win at once that way.
 Bitboard loose_pieces(const Board& b, Color c);

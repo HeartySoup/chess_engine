@@ -50,7 +50,9 @@
 #include "move_explainer.h"
 #include "quiet_explainer.h"
 #include "line_label.h"
+#include "board_tags.h"
 #include "plan_panel.h"
+#include "plan_story.h"
 #include "planner.h"
 #include "eval_bar.h"
 #include "account_dialog.h"
@@ -355,8 +357,8 @@ MainWindow::MainWindow(const QString& engineProgram) {
     fenBox = new QLineEdit;
     fenBox->setObjectName("fen");
     auto* showButton = new QPushButton("Show");
-    auto* startButton = new QPushButton("Starting position");
-    auto* setupButton = new QPushButton("Set up position");
+    startButton = new QPushButton("Starting position");
+    setupButton = new QPushButton("Set up position");
     setupButton->setToolTip("Set up a position: put pieces wherever you like, and analyze from there (Ctrl+E)");
     titleLabel = named_label("title");
     titleLabel->setWordWrap(true);
@@ -439,6 +441,7 @@ MainWindow::MainWindow(const QString& engineProgram) {
     planPanel = new PlanPanel;
     connect(planPanel, &PlanPanel::plan_wanted, this, &MainWindow::make_plan);
     connect(planPanel, &PlanPanel::marks_wanted, boardWidget, &BoardWidget::set_marks);
+    connect(planPanel, &PlanPanel::labels_wanted, this, &MainWindow::set_labels_shown);
     connect(planPanel, &PlanPanel::line_clicked, this, [this](const std::vector<Move>& moves, int count) { play_moves(current, moves, count); });
     connect(planner, &Planner::progress, planPanel, &PlanPanel::show_progress);
     connect(planner, &Planner::explained, planPanel, &PlanPanel::show_explaining);
@@ -670,6 +673,7 @@ MainWindow::MainWindow(const QString& engineProgram) {
     // The Games and Habits tabs are about other games, and the Plan tab about
     // what comes next: there the room goes to them instead of to the review.
     connect(tabs, &QTabWidget::currentChanged, this, &MainWindow::show_review_part);
+    connect(tabs, &QTabWidget::currentChanged, this, &MainWindow::show_labels);
     connect(tabs, &QTabWidget::currentChanged, this, [this] { if (tabs->currentWidget() == habitPanel) show_habits(); });
 
     // Side by side. A QMainWindow has one widget in its middle, which holds the rest.
@@ -741,6 +745,7 @@ MainWindow::MainWindow(const QString& engineProgram) {
 
     change_line_count();
     show_arrows(QSettings().value("arrows", true).toBool());
+    set_labels_shown(QSettings().value("labels", true).toBool());
     resize(1280, 820);  // the first time; after that, where the window was last time
     restoreGeometry(QSettings().value("window").toByteArray());
     use_window_colors(windowColors);  // now that all widgets are there
@@ -1045,9 +1050,29 @@ void MainWindow::show_plan() {
     // The side asked for last, or else the other one.
     const GamePlan* plan = planner->find(board, planSide);
     if (!plan) plan = planner->find(board, opposite(planSide));
-    if (!plan) { planPanel->show_hint(); return; }
-    planPanel->show_plan(*plan, planner->explanation(board, plan->side));
+    if (!plan) { planPanel->show_hint(); show_labels(); return; }
+    planPanel->show_plan(*plan, planner->explanation(board, plan->side), planner->study(board, plan->side));
+    show_labels();
     planner->go_on(board, plan->side);
+}
+
+void MainWindow::show_labels() {
+    if (!labelsShown || tabs->currentWidget() != planPanel) { boardWidget->set_tags({}); return; }
+    const GamePlan* plan = planner->find(board, planSide);
+    if (!plan) plan = planner->find(board, opposite(planSide));
+    if (const BoardStudy* study = plan ? planner->study(board, plan->side) : nullptr) {
+        boardWidget->set_tags(board_tags(study->start, study->labels, planPanel->labels(), plan->side, board));
+        return;
+    }
+    const std::vector<BoardLabel> labels = board_labels(board);
+    boardWidget->set_tags(board_tags(board, labels, main_labels(labels, 4), plan ? plan->side : board.side_to_move(), board));
+}
+
+void MainWindow::set_labels_shown(bool shown) {
+    labelsShown = shown;
+    QSettings().setValue("labels", shown);
+    planPanel->set_labels_on(shown);
+    show_labels();
 }
 
 void MainWindow::update_actions() {
@@ -1482,6 +1507,9 @@ void MainWindow::show_review_part() {
     const bool onGames = tabs->currentIndex() == 2, onPlan = tabs->currentWidget() == planPanel || tabs->currentWidget() == habitPanel;
     cardScroll->setVisible(!reviewCard->isHidden());
     reviewPart->setVisible(!onGames && !onPlan && (!cardScroll->isHidden() || !reviewGraph->isHidden()));
+    // The plan needs the room too. (The File menu has both of these.)
+    startButton->setVisible(!onPlan);
+    setupButton->setVisible(!onPlan);
 }
 
 namespace {

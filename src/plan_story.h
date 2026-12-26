@@ -4,6 +4,7 @@
 #include <vector>
 
 #include "board.h"
+#include "board_study.h"
 #include "commentary.h"
 #include "move.h"
 #include "plan.h"
@@ -36,13 +37,25 @@ struct PlanStory {
         std::string heading;
         std::vector<Part> parts;
     };
+    // What stands on the board that leads to the plan (board_labels.h): four at
+    // most, the most important first. And what is easily missed about them, in
+    // one sentence.
+    std::vector<BoardLabel> labels;
+    Part hidden;
+    std::string meaning;   // of the title's idea: what it is, when it works, when it fails. Or empty
     std::string score;     // "White is a little better."
     std::string title;     // "Find 13. Bg6+" / "Use the weak square d5"
     Part because;          // one sentence under the title: why
-    std::vector<Section> sections;  // three at most
+    std::vector<Section> sections;  // four at most
     bool waiting = false;  // more will come with the commentary
 };
 
 // `why`: the commentary (commentary.h) for the same position, or nothing
 // while it's still being worked out.
-PlanStory tell_plan(const GamePlan& plan, const Commentary* why);
+// `study`: what was tried out on the board (board_study.h), or nothing.
+PlanStory tell_plan(const GamePlan& plan, const Commentary* why, const BoardStudy* study = nullptr);
+
+// "Pinned", and "knight on f6"; or "Weak pawn", and "d5": the label and what it's about.
+std::string label_piece(const Board& b, const BoardLabel& l);
+// Those that are shown before there's a plan: what matters most, `most` of them.
+std::vector<BoardLabel> main_labels(const std::vector<BoardLabel>& all, std::size_t most);

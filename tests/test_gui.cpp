@@ -36,6 +36,8 @@
 #include <QTextBlock>
 #include <QTextDocument>
 #include <QTextFragment>
+#include <QScrollArea>
+#include <QScrollBar>
 #include <QTimer>
 
 #include <algorithm>
@@ -264,7 +266,9 @@ static int online_test() {
 }
 
 // The Plan tab. Also on its own: test_gui --plan [folder for pictures]
-static void plan_test(Ui& ui) {
+// It takes minutes, so it has two halves (--plan1, --plan2) that can run at the
+// same time.
+static void plan_test(Ui& ui, bool first = true, bool second = true) {
     auto* planner = ui.window.findChild<Planner*>();
     auto* tabs = ui.window.findChild<QTabWidget*>();
     const auto parts = [&] {
@@ -297,7 +301,7 @@ static void plan_test(Ui& ui) {
         QCoreApplication::processEvents();
     };
     // (Qt shows new labels only when it next handles events, so give it a moment.)
-    const auto planned = [&] { const bool done = wait_until([&] { return !planner->running(); }, 60000); run_for(150); return done; };  // (the layout takes a moment)
+    const auto planned = [&] { const bool done = wait_until([&] { return !planner->running(); }, 120000); run_for(150); return done; };  // (the layout takes a moment)
 
     // All text of the plan is shown whole, at several widths of the window.
     const auto shown_whole = [&](const char* name) {
@@ -308,6 +312,19 @@ static void plan_test(Ui& ui) {
             }
     };
 
+    // What's on the board: signs on the pieces, and what they mean for whoever points at them.
+    const auto chips = [&] {
+        std::vector<QLabel*> found;
+        for (QLabel* l : tabs->currentWidget()->findChildren<QLabel*>("planChip")) if (l->isVisible()) found.push_back(l);
+        return found;
+    };
+    const auto signs = [&] { return int(std::count_if(ui.board->board_tags().begin(), ui.board->board_tags().end(), [](const BoardTag& t) { return t.drawn; })); };
+    const auto labelled = [&] {
+        CHECK(int(chips().size()) == signs()); CHECK(signs() <= 4);
+        for (QLabel* chip : chips()) CHECK(chip->toolTip().contains("<b>"));
+    };
+    const bool engineOn = ui.button("Engine")->isChecked();
+    if (first) {
     // White forks the king and the queen with 1. Nd5+.
     ui.load("8/2q1k1pp/8/8/8/2N5/PP3PPP/6K1 w - - 0 1");
     CHECK(headline().isEmpty());
@@ -325,6 +342,7 @@ static void plan_test(Ui& ui) {
     press(parts()[0], QPointF(5, 5)); CHECK(ui.board->grab().toImage() != before); ui.picture("plan_tactic");
     press(parts()[0], QPointF(5, 5)); CHECK(ui.board->grab().toImage() == before);
     press(parts()[0], QPointF(5, 5));
+    labelled();
     // Another position: the plan and the marks are gone, and come back with it.
     ui.drag("c3", "d5"); CHECK(headline().isEmpty()); CHECK(parts().empty());
     ui.back(); run_for(600);  // (the knight slides back)
@@ -346,13 +364,14 @@ static void plan_test(Ui& ui) {
     ui.window.resize(size); run_for(80);
     std::printf("Ruy Lopez, White: %s\n", headline().toStdString().c_str());
     for (QWidget* w : parts()) std::printf("  %s\n", said(w).toStdString().c_str());
+    labelled();
     // A quiet position: one title, a few parts, and not a list of everything.
     CHECK(w_text("planKind").startsWith("Positional plan")); CHECK(visible("How it could go"));
     CHECK(visible("How it starts") || visible("The best move now"));
-    CHECK(int(parts().size()) <= 8);
+    CHECK(int(parts().size()) <= 10);
     int headings = 0;
     for (QLabel* l : tabs->currentWidget()->findChildren<QLabel*>("heading")) headings += l->isVisible();
-    CHECK(headings <= 4);
+    CHECK(headings <= 6);
     ui.picture("plan_positional");
     // A click on a label inside a card is a click on the card.
     for (QWidget* w : parts())
@@ -376,8 +395,12 @@ static void plan_test(Ui& ui) {
     ui.back(); ui.button("Plan for White")->click(); run_for(100); CHECK(planner->running());
     ui.back(); CHECK(!planner->running()); run_for(300); CHECK(headline().isEmpty());
     ui.button("Plan for Black")->click(); run_for(50); ui.button("Plan for White")->click(); CHECK(planned()); CHECK(!headline().isEmpty());
+    }
+    if (second) {
+    if (ui.button("Engine")->isChecked()) ui.button("Engine")->click();  // its arrows would change the pictures
     // Both sides of a Sveshnikov: a click on any part that has squares marks them.
     ui.load("r1bqk2r/5ppp/p1np1b2/1p1Np3/4P3/N1P5/PP3PPP/R2QKB1R b KQkq - 0 11");
+    int seen = 0;
     for (const char* side : {"Plan for Black", "Plan for White"}) {
         ui.button(side)->click(); CHECK(planned());
         std::printf("Sveshnikov, %s: %s\n", side, headline().toStdString().c_str());
@@ -386,6 +409,37 @@ static void plan_test(Ui& ui) {
         const QImage plain = ui.board->grab().toImage();
         press(parts().back(), QPointF(5, 5)); CHECK(ui.board->grab().toImage() != plain);
         ui.picture(side == std::string("Plan for Black") ? "plan_sveshnikov_black" : "plan_sveshnikov_white");
+        press(parts().back(), QPointF(5, 5));
+        labelled(); seen += int(chips().size());
+        // Pointing at a label shows it on the board, and leaving takes it away.
+        if (!chips().empty()) {
+            const QImage calm = ui.board->grab().toImage();
+            QEnterEvent in(QPointF(3, 3), QPointF(3, 3), QPointF(3, 3)); QCoreApplication::sendEvent(chips()[0], &in);
+            CHECK(ui.board->grab().toImage() != calm); ui.picture("plan_label");
+            QEvent out(QEvent::Leave); QCoreApplication::sendEvent(chips()[0], &out); CHECK(ui.board->grab().toImage() == calm);
+            // The button takes the signs off the board, but the plan keeps its labels.
+            ui.button("Labels")->click(); CHECK(ui.board->board_tags().empty()); CHECK(ui.board->grab().toImage() != calm); CHECK(!chips().empty());
+            ui.button("Labels")->click(); CHECK(ui.board->grab().toImage() == calm);
+            // They belong to the Plan tab.
+            const int plan = tabs->currentIndex();
+            tabs->setCurrentIndex(0); CHECK(ui.board->board_tags().empty());
+            tabs->setCurrentIndex(plan); CHECK(ui.board->grab().toImage() == calm);
+            bool any = false;
+            for (const BoardTag& t : ui.board->board_tags()) { const QString tip = ui.board->tip_at(ui.center(square_to_string(t.square).c_str())); CHECK(tip.contains(t.word)); any = true; }
+            CHECK(any); CHECK(ui.board->tip_at(QPointF(-5, -5)).isEmpty());
+        }
+    }
+    CHECK(seen > 0);
+    // Much to say: a threat, labels, the plan after that, and an idea that fails. It still fits without scrolling.
+    ui.load("r3k2r/p3bp2/2p4p/1p3bp1/Q3p1n1/2NqP1P1/PP1B1PBP/2RR2K1 w kq b6 0 18"); ui.button("Plan for White")->click(); CHECK(planned());
+    labelled(); CHECK(chips().size() >= 2); shown_whole("much to say"); ui.picture("plan_much");
+    for (QScrollArea* area : tabs->currentWidget()->findChildren<QScrollArea*>()) {
+        std::printf("too long by %d\n", area->verticalScrollBar()->maximum());
+        CHECK(area->verticalScrollBar()->maximum() == 0);
+    }
+    if (!chips().empty() && !ui.folder.isEmpty()) {
+        QLabel tip(chips()[0]->toolTip()); tip.setObjectName("tipPicture"); tip.setMargin(8); tip.adjustSize();
+        tip.grab().save(ui.folder + "/plan_tip.png");
     }
     // Nothing to plan when the game is over.
     ui.load("R5k1/5ppp/8/8/8/8/8/6K1 b - - 0 1"); ui.button("Plan for White")->click(); CHECK(planned()); CHECK(ui.shows("there's nothing to plan"));
@@ -393,7 +447,8 @@ static void plan_test(Ui& ui) {
     ui.load("8/2q1k1pp/8/8/8/2N5/PP3PPP/7K w - - 0 1"); ui.button("Plan for White")->click(); run_for(200);
     planner->findChild<QProcess*>()->kill(); CHECK(wait_until([&] { return ui.shows("No plan. "); }));
     ui.button("Plan for White")->click(); CHECK(planned()); CHECK(headline() == "One move stands out: 1. Nd5+");
-    ui.button("Engine")->click();
+    }
+    if (ui.button("Engine")->isChecked() != engineOn) ui.button("Engine")->click();
     tabs->setCurrentIndex(0);
 }
 
@@ -529,11 +584,11 @@ static void layout_test(Ui& ui) {
     check("explained_quiet");
     // The plan.
     ui.button("Plan for White")->click();
-    CHECK(wait_until([&] { return !ui.window.findChild<Planner*>()->running(); }, 60000)); run_for(50);
+    CHECK(wait_until([&] { return !ui.window.findChild<Planner*>()->running(); }, 120000)); run_for(50);
     check("plan_explained");
     ui.load("r1bqk2r/5ppp/p1np1b2/1p1Np3/4P3/N1P5/PP3PPP/R2QKB1R b KQkq - 0 11");
     ui.button("Plan for White")->click();
-    CHECK(wait_until([&] { return !ui.window.findChild<Planner*>()->running(); }, 60000)); run_for(50);
+    CHECK(wait_until([&] { return !ui.window.findChild<Planner*>()->running(); }, 120000)); run_for(50);
     check("plan");
     tabs->setCurrentIndex(0);
 }
@@ -695,9 +750,10 @@ int main(int argc, char* argv[]) {
         std::printf(failures ? "%d FAILURES\n" : "all checks passed\n", failures);
         return failures != 0;
     }
-    if (argc > 1 && std::string(argv[1]) == "--plan") {
+    if (argc > 1 && std::string(argv[1]).rfind("--plan", 0) == 0) {
+        const std::string half = argv[1];
         if (argc > 2) ui.folder = argv[2];
-        plan_test(ui);
+        plan_test(ui, half != "--plan2", half != "--plan1");
         std::printf(failures ? "%d FAILURES\n" : "all checks passed\n", failures);
         return failures != 0;
     }

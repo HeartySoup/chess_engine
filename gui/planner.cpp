@@ -9,6 +9,7 @@ Planner::Planner(const QString& engineProgram, QObject* parent) : QObject(parent
         // Without the rest the plan is still good: no need to say anything.
         const bool making = builder.has_value();
         builder.reset();
+        student.reset();
         commentator.reset();
         if (making) Q_EMIT failed(reason);
     });
@@ -31,8 +32,14 @@ const Commentary* Planner::explanation(const Board& position, Color side) const 
     return known == explanations.end() ? nullptr : &known->second;
 }
 
+const BoardStudy* Planner::study(const Board& position, Color side) const {
+    const auto known = studies.find(key_of(position, side));
+    return known == studies.end() ? nullptr : &known->second;
+}
+
 void Planner::make(const Board& position, Color side) {
     builder.reset();
+    student.reset();
     commentator.reset();
     key = key_of(position, side);
     engine->forget();  // each plan anew: it's how they were measured
@@ -50,6 +57,7 @@ void Planner::make(const Board& position, Color side) {
 void Planner::stop() {
     if (!running()) return;
     builder.reset();
+    student.reset();
     commentator.reset();
     engine->stop();
 }
@@ -58,7 +66,14 @@ void Planner::go_on(const Board& position, Color side) {
     if (running()) return;
     key = key_of(position, side);
     const auto known = plans.find(key);
-    if (known == plans.end() || known->second.over || explanations.count(key)) return;
+    if (known == plans.end() || known->second.over) return;
+    if (!studies.count(key)) {
+        engine->forget();
+        student.emplace(known->second.start, BoardStudent::planned_moves(known->second));
+        try_out();
+        return;
+    }
+    if (explanations.count(key)) return;
     commentator.emplace(known->second.start, known->second.line);
     explain();
 }
@@ -75,6 +90,18 @@ void Planner::look() {
     engine->analyze(builder->position(), QString("nodes %1").arg(builder->nodes()));
 }
 
+void Planner::try_out() {
+    if (student->done()) {
+        studies[key] = student->result();
+        student.reset();
+        Q_EMIT ready();
+        return;
+    }
+    Q_EMIT explained(0.3 * student->progress());
+    engine->set_line_count(student->line_count());
+    engine->analyze(student->position(), QString("nodes %1").arg(student->nodes()));
+}
+
 void Planner::explain() {
     if (commentator->done()) {
         explanations[key] = commentator->result();
@@ -82,7 +109,7 @@ void Planner::explain() {
         Q_EMIT ready();
         return;
     }
-    Q_EMIT explained(commentator->progress());
+    Q_EMIT explained(0.3 + 0.7 * commentator->progress());
     engine->set_line_count(commentator->line_count());
     engine->analyze(commentator->position(), QString("nodes %1").arg(commentator->nodes()));
 }
@@ -90,7 +117,7 @@ void Planner::explain() {
 void Planner::engine_done(const Analysis& analysis) {
     if (!running()) return;  // stopped meanwhile
     // The engine scores from White's view; the plan wants the side to move's.
-    const bool white = (builder ? builder->position() : commentator->position()).side_to_move() == WHITE;
+    const bool white = (builder ? builder->position() : student ? student->position() : commentator->position()).side_to_move() == WHITE;
     std::vector<PlanLine> lines;
     for (const AnalysisLine& l : analysis.lines) {
         const int s = white ? l.score : -l.score;
@@ -99,6 +126,9 @@ void Planner::engine_done(const Analysis& analysis) {
     if (builder) {
         builder->answer(lines);
         look();
+    } else if (student) {
+        student->answer(lines);
+        try_out();
     } else {
         commentator->answer(lines);
         explain();

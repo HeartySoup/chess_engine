@@ -2,12 +2,15 @@
 
 #include <QApplication>
 #include <QFont>
+#include <QFontMetricsF>
+#include <QHelpEvent>
 #include <QLineF>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPainterPath>
 #include <QPolygonF>
 #include <QRadialGradient>
+#include <QToolTip>
 #include <QVariantAnimation>
 
 #include <algorithm>
@@ -30,6 +33,7 @@ const QColor BEST_ARROW(30, 100, 200, 185);
 const QColor OTHER_ARROW(30, 100, 200, 105);
 const QColor PLAN_ARROW(225, 120, 20, 190);   // what the game plan is about
 const QColor PLAN_SQUARE(235, 140, 30, 120);
+const QColor GOOD_TAG(38, 120, 62), BAD_TAG(176, 48, 40);  // words on pieces
 
 // a1 (file 0, rank 0) is dark, and the colors alternate from there.
 bool is_dark(Square s) { return (file_of(s) + rank_of(s)) % 2 == 0; }
@@ -83,6 +87,7 @@ void BoardWidget::set_position(const Board& position) {
     arrows.clear();
     marks = 0;
     markMoves.clear();
+    tags.clear();
     deselect();  // a half-made move belongs to the old position
     if (slideTo != NO_SQUARE && isVisible()) {
         slideAt = 0;
@@ -103,6 +108,29 @@ void BoardWidget::set_marks(Bitboard squares, const std::vector<Move>& moves) {
     marks = squares;
     markMoves = moves;
     redraw();
+}
+
+void BoardWidget::set_tags(const std::vector<BoardTag>& newTags) {
+    if (newTags == tags) return;
+    tags = newTags;
+    redraw();
+}
+
+QString BoardWidget::tip_at(QPointF point) const {
+    const Square s = square_at(point);
+    QStringList all;
+    for (const BoardTag& t : tags) if (t.square == s && s != NO_SQUARE) all << t.tip;
+    return all.join("<hr>");
+}
+
+bool BoardWidget::event(QEvent* event) {
+    if (event->type() != QEvent::ToolTip) return QWidget::event(event);
+    auto* help = static_cast<QHelpEvent*>(event);
+    const QString tip = buttonDown ? QString() : tip_at(help->pos());
+    // The tip stays while the mouse is on that square.
+    if (tip.isEmpty()) QToolTip::hideText();
+    else QToolTip::showText(help->globalPos(), tip, this, square_rect(square_at(help->pos())).toAlignedRect());
+    return true;
 }
 
 void BoardWidget::flip() {
@@ -413,7 +441,7 @@ void BoardWidget::draw_still() {
     } else {
         for (int i = int(arrows.size()) - 1; i >= 0; --i) draw_arrow(painter, arrows[i], i == 0 ? BEST_ARROW : OTHER_ARROW, i == 0);
     }
-    if (slideTo == NO_SQUARE) draw_badge(painter);  // after the piece has arrived
+    if (slideTo == NO_SQUARE) draw_tags(painter), draw_badge(painter);  // after the piece has arrived
     stillReady = true;
 }
 
@@ -539,6 +567,33 @@ void BoardWidget::draw_badge(QPainter& painter) const {
     painter.setBrush(QColor(0, 0, 0, 70));
     painter.drawEllipse(circle.translated(0, size * 0.06));
     draw_grade(painter, badge, circle);
+}
+
+// A small sign with the word at the lower edge of the square.
+void BoardWidget::draw_tags(QPainter& painter) const {
+    QFont font = painter.font();
+    font.setBold(true);
+    for (const BoardTag& t : tags) {
+        if (!t.drawn) continue;
+        const QRectF square = square_rect(t.square);
+        const double most = square.width() * 0.96, padding = square.width() * 0.05;
+        // As large as fits: "Badly guarded" is a long word for one square.
+        double size = std::max(8.0, square.width() * 0.17);
+        font.setPixelSize(int(size));
+        double wide = QFontMetricsF(font).horizontalAdvance(t.word) + 2 * padding;
+        if (wide > most) {
+            font.setPixelSize(std::max(6, int(size * most / wide)));
+            wide = QFontMetricsF(font).horizontalAdvance(t.word) + 2 * padding;
+        }
+        const double high = QFontMetricsF(font).height() * 1.02;
+        const QRectF sign(square.center().x() - wide / 2, square.bottom() - high - square.height() * 0.02, wide, high);
+        painter.setPen(QPen(QColor(255, 255, 255, 170), 1));
+        painter.setBrush(t.good ? GOOD_TAG : BAD_TAG);
+        painter.drawRoundedRect(sign, high * 0.3, high * 0.3);
+        painter.setPen(Qt::white);
+        painter.setFont(font);
+        painter.drawText(sign, Qt::AlignCenter, t.word);
+    }
 }
 
 // Darkens the board and shows the four pieces a pawn can become.

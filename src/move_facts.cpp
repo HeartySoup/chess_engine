@@ -63,20 +63,20 @@ std::vector<Pin> pins_on(const Board& b, Color c) {
 
 }  // namespace
 
-int exchange(const Board& b, Square s, Color by) {
+int exchange(const Board& b, Square s, Color by, Bitboard without) {
     if (b.piece_on(s) == NO_PIECE) return 0;
     Bitboard occ = b.occupied();
     int gain[40], n = 0;
     int onSquare = value_of(b, s);
     Color side = by;
     while (true) {
-        const Bitboard attackers = b.attackers_to(s, occ) & occ & b.pieces(side);
+        const Bitboard attackers = b.attackers_to(s, occ) & occ & b.pieces(side) & ~without;
         if (!attackers) break;
         Square from = NO_SQUARE;
         for (PieceType t : {PAWN, KNIGHT, BISHOP, ROOK, QUEEN, KING})
             if (const Bitboard of = attackers & b.pieces(side, t)) { from = lsb(of); break; }
         // The king can't take what is protected.
-        if (type_of(b.piece_on(from)) == KING && (b.attackers_to(s, occ & ~square_bb(from)) & occ & ~square_bb(from) & b.pieces(opposite(side)))) break;
+        if (type_of(b.piece_on(from)) == KING && (b.attackers_to(s, occ & ~square_bb(from)) & occ & ~square_bb(from) & ~without & b.pieces(opposite(side)))) break;
         gain[n] = onSquare - (n ? gain[n - 1] : 0);
         ++n;
         onSquare = value_of(b, from);

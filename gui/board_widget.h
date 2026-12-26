@@ -28,6 +28,17 @@
 // ---------------------------------------------------------------------------
 class QVariantAnimation;
 
+// A word on a piece or a square ("Pinned"), with what it means for whoever
+// points at it. Not all of them are drawn: the others only answer the mouse.
+struct BoardTag {
+    Square square;
+    QString word;
+    bool good;    // for the side the plan is for: green, or else red
+    bool drawn;
+    QString tip;  // rich text
+    bool operator==(const BoardTag&) const = default;
+};
+
 class BoardWidget : public QWidget {
     Q_OBJECT  // needed by Qt in every class that has signals or slots
 
@@ -48,6 +59,12 @@ public:
     // from set_arrows are hidden. Empty: no marks. They go away with the
     // position, like the arrows.
     void set_marks(Bitboard squares, const std::vector<Move>& moves);
+
+    // Puts these words on the board, instead of any earlier ones. They go away
+    // with the position.
+    void set_tags(const std::vector<BoardTag>& tags);
+    const std::vector<BoardTag>& board_tags() const { return tags; }
+    QString tip_at(QPointF point) const;  // what pointing there shows, or empty
 
     // Turn the board around: Black at the bottom, or White again.
     void flip();
@@ -76,6 +93,9 @@ protected:
     // Qt calls this whenever the widget has to be drawn: when it first
     // appears, when it changes size, and after update(). Never call it yourself.
     void paintEvent(QPaintEvent* event) override;
+
+    // All other events come through here: also "the mouse rests, is there a tip?"
+    bool event(QEvent* event) override;
 
     // Qt calls these when a mouse button goes down, when the mouse moves with
     // a button down, and when the button is let go.
@@ -135,6 +155,7 @@ private:
     void draw_arrow(QPainter& painter, Move move, const QColor& color, bool thick) const;
     void draw_promotion_choice(QPainter& painter) const;
     void draw_badge(QPainter& painter) const;
+    void draw_tags(QPainter& painter) const;
 
     Board board;
     MoveList legalMoves;  // in `board`
@@ -144,6 +165,7 @@ private:
     std::vector<Move> arrows;  // most important first
     Bitboard marks = 0;        // squares
     std::vector<Move> markMoves;
+    std::vector<BoardTag> tags;
     Square badgeSquare = NO_SQUARE;
     Grade badge = Grade::NONE;
 

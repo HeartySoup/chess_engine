@@ -1,14 +1,38 @@
 #include "plan_panel.h"
 
+#include <QGridLayout>
 #include <QHBoxLayout>
 #include <QPushButton>
 #include <QScrollArea>
 #include <QVBoxLayout>
 
+#include "board_tags.h"
 #include "cards.h"
 #include "line_label.h"
 #include "notation.h"
 #include "plan_story.h"
+
+namespace {
+
+// "Pinned: knight on f6". Pointing at it shows it on the board, and what it means.
+class LabelChip : public QLabel {
+public:
+    std::function<void(bool)> pointed;
+
+    explicit LabelChip(const QString& text, bool good) : QLabel(text) {
+        setObjectName("planChip");
+        setProperty("good", good);
+        setTextFormat(Qt::RichText);
+        setWordWrap(true);
+        setCursor(Qt::WhatsThisCursor);
+    }
+
+protected:
+    void enterEvent(QEnterEvent*) override { if (pointed) pointed(true); }
+    void leaveEvent(QEvent*) override { if (pointed) pointed(false); }
+};
+
+}  // namespace
 
 PlanPanel::PlanPanel() {
     auto* column = new QVBoxLayout(this);
@@ -21,6 +45,14 @@ PlanPanel::PlanPanel() {
         connect(sideButtons[side], &QPushButton::clicked, this, [this, side] { Q_EMIT plan_wanted(Color(side)); });
         buttons->addWidget(sideButtons[side]);
     }
+    labelsButton = new QPushButton("Labels");
+    labelsButton->setObjectName("labels");
+    labelsButton->setCheckable(true);
+    labelsButton->setChecked(true);
+    labelsButton->setToolTip("Signs on the pieces: what's pinned, poisoned, a target... Point at a piece to read what it means.");
+    connect(labelsButton, &QPushButton::toggled, this, &PlanPanel::labels_wanted);
+    labelsButton->setSizePolicy(QSizePolicy::Maximum, QSizePolicy::Fixed);  // the other two are the main ones
+    buttons->addWidget(labelsButton);
     column->addLayout(buttons);
 
     inside = new QWidget;
@@ -43,6 +75,8 @@ void PlanPanel::clear() {
         delete item;
     }
     parts.clear();
+    partMarks.clear();
+    shownLabels.clear();
     explaining = nullptr;
     if (chosen >= 0) Q_EMIT marks_wanted(0, {});
     chosen = -1;
@@ -58,7 +92,7 @@ void PlanPanel::show_message(const QString& text) {
 }
 
 void PlanPanel::show_hint() {
-    show_message("Is there one strong move to find, or a longer plan? Shows what to aim for, and how the pieces work together for it.");
+    show_message("Is there one strong move to find, or a longer plan? Shows what to aim for, and how the pieces work together for it.\n\nThe signs on the board say what stands out already. Point at any piece to see what's known about it.");
 }
 
 void PlanPanel::show_progress(double done) {
@@ -76,18 +110,51 @@ void PlanPanel::add_text(const QString& text, const char* name) {
     label->show();
 }
 
+void PlanPanel::set_labels_on(bool on) {
+    const QSignalBlocker quiet(labelsButton);
+    labelsButton->setChecked(on);
+}
+
+void PlanPanel::mark_chosen() {
+    if (chosen >= 0) Q_EMIT marks_wanted(partMarks[chosen].squares, partMarks[chosen].moves);
+    else Q_EMIT marks_wanted(0, {});
+}
+
+// Two next to each other: they are short.
+void PlanPanel::add_labels(const GamePlan& plan, const std::vector<BoardLabel>& labels) {
+    auto* box = new QWidget;
+    auto* grid = new QGridLayout(box);
+    grid->setContentsMargins(0, 0, 0, 0);
+    grid->setSpacing(4);
+    int n = 0;
+    for (const BoardLabel& l : labels) {
+        auto* chip = new LabelChip(QString("<b>%1</b> %2").arg(label_name(l.kind), QString::fromStdString(label_piece(plan.start, l))), l.good == plan.side);
+        chip->setToolTip(label_tip(plan.start, l));
+        chip->pointed = [this, l](bool on) {
+            if (on) Q_EMIT marks_wanted(l.squares, {l.moves.begin(), l.moves.begin() + std::min<std::size_t>(l.moves.size(), 1)});
+            else mark_chosen();
+        };
+        grid->addWidget(chip, n / 2, n % 2);
+        ++n;
+    }
+    grid->setColumnStretch(0, 1);
+    grid->setColumnStretch(1, 1);
+    rows->addWidget(box);
+    box->show();
+}
+
 void PlanPanel::make_clickable(QWidget* part, std::function<void()>& clicked, Bitboard squares, const std::vector<Move>& moves) {
     const int index = int(parts.size());
     parts.push_back(part);
+    partMarks.push_back({squares, moves});
     part->setCursor(Qt::PointingHandCursor);
     part->setToolTip("Click to see it on the board");
-    clicked = [this, index, squares, moves] {
+    clicked = [this, index] {
         const int before = chosen;
         if (before >= 0) set_chosen(parts[before], false);
         chosen = before == index ? -1 : index;  // a second click takes it away again
         if (chosen >= 0) set_chosen(parts[index], true);
-        if (chosen >= 0) Q_EMIT marks_wanted(squares, moves);
-        else Q_EMIT marks_wanted(0, {});
+        mark_chosen();
     };
     rows->addWidget(part);
     part->show();
@@ -110,9 +177,10 @@ void PlanPanel::show_explaining(double done) {
     if (explaining) explaining->setText(QString("Trying the other moves... %1%").arg(int(done * 100)));
 }
 
-void PlanPanel::show_plan(const GamePlan& plan, const Commentary* why) {
-    const PlanStory story = tell_plan(plan, why);
+void PlanPanel::show_plan(const GamePlan& plan, const Commentary* why, const BoardStudy* study) {
+    const PlanStory story = tell_plan(plan, why, study);
     clear();
+    shownLabels = story.labels;
     const bool puzzle = story.kind == PlanStory::PUZZLE;
     const QString score = QString::fromStdString(story.score);
     if (story.kind == PlanStory::OVER) { add_text(score, "planHeadline"); rows->addStretch(); settle(); return; }
@@ -122,14 +190,30 @@ void PlanPanel::show_plan(const GamePlan& plan, const Commentary* why) {
     if (!plan.reply.is_null()) first += QString(" After the best move, %1.").arg(QString::fromStdString(plan.replyText));
     add_text(first, "planKind");
     add_text(QString::fromStdString(story.title), "planHeadline");
+    if (!story.meaning.empty()) {  // for whoever points at the title
+        QWidget* title = rows->itemAt(rows->count() - 1)->widget();
+        title->setToolTip("<table width=\"330\"><tr><td>" + QString::fromStdString(story.meaning).toHtmlEscaped().replace("\n", "<br><br>") + "</td></tr></table>");
+        title->setCursor(Qt::WhatsThisCursor);
+    }
     if (!story.because.text.empty()) add_part(QString::fromStdString(story.because.text), story.because.squares, story.because.moves);
 
+    // What stands on the board already: in a puzzle that's part of what to notice.
+    const auto add_board = [&] {
+        add_labels(plan, story.labels);
+        if (!story.hidden.text.empty()) add_part(QString::fromStdString(story.hidden.text), story.hidden.squares, story.hidden.moves);
+    };
+    const bool together = puzzle && !story.sections.empty() && story.sections[0].heading == "What to notice";
+    if (!story.labels.empty() && !together) {
+        add_heading("What's on the board");
+        add_board();
+    }
     for (const PlanStory::Section& section : story.sections) {
         add_heading(QString::fromStdString(section.heading));
         for (const PlanStory::Part& p : section.parts) {
             if (p.tag.empty()) add_part(QString::fromStdString(p.text), p.squares, p.moves);
             else add_row(QString::fromStdString(p.tag), QString::fromStdString(p.text), p.squares, p.moves, 74);
         }
+        if (together && !story.labels.empty() && &section == &story.sections[0]) add_board();
     }
     if (story.waiting) {
         add_text("", "planBalance");

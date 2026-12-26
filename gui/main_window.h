@@ -196,6 +196,10 @@ private:
     void make_plan(Color side);
     // Shows the plan for the position on the board, if there is one.
     void show_plan();
+    // Puts the labels on the board (board_labels.h) while the Plan tab is open:
+    // those of the plan, or before there is one what can be seen at once.
+    void show_labels();
+    void set_labels_shown(bool shown);
 
     // --- Habits ---
     // The games in the list have changed: whose habits could it be about?
@@ -272,6 +276,7 @@ private:
     Planner* planner;
     PlanPanel* planPanel;
     Color planSide = WHITE;     // the side the last plan was for
+    bool labelsShown = true;    // signs on the pieces while the Plan tab is open
     HabitPanel* habitPanel;
     Studier* studier;
     HabitBook habitBook;                   // all games studied so far
@@ -283,6 +288,7 @@ private:
     QTabWidget* tabs;
     QPushButton* flipButton;
     QPushButton* engineButton;  // stays down while the engine is on
+    QPushButton *startButton, *setupButton;
     QPushButton* arrowsButton;  // ... while the arrows are on
     bool arrowsShown = true;
     std::vector<Move> engineArrows;  // what the engine would draw, shown or not

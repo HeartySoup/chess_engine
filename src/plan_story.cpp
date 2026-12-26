@@ -4,6 +4,7 @@
 #include <bit>
 #include <cmath>
 
+#include "meanings.h"
 #include "movegen.h"
 #include "squares.h"
 #include "words.h"
@@ -228,15 +229,118 @@ void tell_positional(const GamePlan& plan, const Commentary* why, PlanStory& sto
     if (!first.text.empty() && !plan.start.in_check()) story.sections.push_back({"Watch out", {first}});
 }
 
+std::string meaning_text(const Meaning& m) {
+    if (m.empty()) return "";
+    return std::string(m.what) + "\nWorks if " + m.works + "\nFails if " + m.fails;
+}
+
+// Of all that is known about the board, what does the plan start from? Labels
+// on squares that the plan is about, or that its first moves use.
+void choose_labels(const GamePlan& plan, const BoardStudy& study, PlanStory& story) {
+    const Move best = plan.line[0];
+    const Theme* theme = story.about == PlanStory::TARGET ? &plan.themes[0] : nullptr;
+    const Bitboard now = square_bb(best.from()) | square_bb(best.to());
+    Bitboard soon = story.because.squares, target = theme ? theme->target : 0;
+    if (theme) for (const Theme::Role& r : theme->roles) soon |= square_bb(r.from) | squares_of(r.moves);
+    for (std::size_t i = 2; i < plan.line.size() && i <= 4; i += 2) soon |= square_bb(plan.line[i].from()) | square_bb(plan.line[i].to());
+    if (story.kind == PlanStory::PUZZLE) {
+        const std::vector<Move>& win = plan.tactic.empty() ? plan.prizeLine : plan.tacticLine;
+        for (std::size_t i = 0; i < win.size(); i += 2) soon |= square_bb(win[i].to());
+        for (const Tactic& t : (plan.tactic.empty() ? plan.prize : plan.tactic).named) target |= t.targets;
+    }
+    struct Choice { const BoardLabel* label; double score; };
+    std::vector<Choice> choices;
+    for (const BoardLabel& l : study.labels) {
+        const Bitboard at = square_bb(l.square);
+        // A whole file or half the board as the target says little about one square.
+        double part = (at & now) ? 2 : (at & target) && std::popcount(target) <= 3 ? 1.8 : (at & soon) ? 1.3 : (at & target) ? 1.1 : 0;
+        const bool tried = l.kind == BoardLabel::HANGING || l.kind == BoardLabel::POISONED || l.kind == BoardLabel::BADLY_GUARDED;
+        if (tried) part = std::max(part, 1.0);
+        // The best move puts it on a better square: then it's about that piece.
+        if (l.kind == BoardLabel::MISPLACED && l.square != best.from() && !(at & soon)) part = 0;
+        if (l.kind == BoardLabel::LOOSE && (story.kind != PlanStory::PUZZLE || !(at & target))) part = 0;
+        if (l.kind == BoardLabel::STRONG && l.good == plan.side && !(at & now)) part = 0;
+        // A puzzle is about one thing: only what makes it work.
+        if (story.kind == PlanStory::PUZZLE && !tried && (part < 1.8 || l.good != plan.side)) part = 0;
+        if (part > 0) choices.push_back({&l, part * l.weight});
+    }
+    std::stable_sort(choices.begin(), choices.end(), [](const Choice& x, const Choice& y) { return x.score > y.score; });
+    for (const Choice& c : choices) {
+        const auto same = [&](const BoardLabel& l) { return l.square == c.label->square; };
+        const auto kind = [&](const BoardLabel& l) { return l.kind == c.label->kind; };
+        if (story.labels.size() == 4 || std::any_of(story.labels.begin(), story.labels.end(), same) || std::count_if(story.labels.begin(), story.labels.end(), kind) >= 2) continue;
+        story.labels.push_back(*c.label);
+        if (story.hidden.text.empty() && !c.label->hidden.empty() && c.label->kind != BoardLabel::TRAPPED) {
+            const BoardLabel& l = *c.label;
+            story.hidden = {"", capital(l.kind == BoardLabel::WEAK_SQUARE ? std::string("the square ") + square_to_string(l.square) : "the " + piece_on_text(plan.start, l.square)) + ": " + l.hidden, l.squares, l.moves};
+        }
+    }
+    // Few of them have to do with the plan: then also what else stands out.
+    if (story.kind == PlanStory::POSITIONAL)
+        for (const BoardLabel& l : main_labels(study.labels, 6))
+            if (story.labels.size() < 3 && l.kind != BoardLabel::MISPLACED && std::none_of(story.labels.begin(), story.labels.end(), [&](const BoardLabel& o) { return o.square == l.square; })) story.labels.push_back(l);
+}
+
+// The ideas that look good, but fail: with the reason, `most` of them.
+std::vector<Part> failing(const GamePlan& plan, const BoardStudy& study, std::size_t most, const std::string& told) {
+    std::vector<Part> parts;
+    std::vector<Move> answers;
+    for (const Attempt& a : study.attempts) {
+        if (parts.size() == most) break;
+        if (a.works || a.why.empty() || a.move == plan.line[0] || a.line.size() < 2) continue;
+        if (std::find(answers.begin(), answers.end(), a.line[1]) != answers.end()) continue;
+        const std::string name = move_text(plan.start, a.move);
+        if (told.find(name) != std::string::npos) continue;
+        answers.push_back(a.line[1]);
+        // The move may be in the idea's name already.
+        const std::string idea = a.idea.find(name) != std::string::npos ? a.idea : a.idea + " (" + name + ")";
+        parts.push_back({"", idea + "? " + a.why, square_bb(a.move.to()), a.line});
+        if (parts.back().moves.size() > 3) parts.back().moves.resize(3);  // more arrows than that can't be followed
+    }
+    return parts;
+}
+
 }  // namespace
 
-PlanStory tell_plan(const GamePlan& plan, const Commentary* why) {
+std::string label_piece(const Board& b, const BoardLabel& l) {
+    const bool said = l.kind == BoardLabel::WEAK_PAWN || l.kind == BoardLabel::PASSED_PAWN || l.kind == BoardLabel::EXPOSED_KING;
+    return said || b.piece_on(l.square) == NO_PIECE ? square_to_string(l.square) : piece_on_text(b, l.square);
+}
+
+std::vector<BoardLabel> main_labels(const std::vector<BoardLabel>& all, std::size_t most) {
+    std::vector<BoardLabel> chosen;
+    for (const BoardLabel& l : all) {
+        if (chosen.size() == most || l.weight < 24) break;
+        if (l.kind == BoardLabel::LOOSE || l.kind == BoardLabel::WEAK_SQUARE) continue;
+        if (std::none_of(chosen.begin(), chosen.end(), [&](const BoardLabel& c) { return c.square == l.square; })) chosen.push_back(l);
+    }
+    return chosen;
+}
+
+PlanStory tell_plan(const GamePlan& plan, const Commentary* why, const BoardStudy* study) {
     PlanStory story;
     story.score = plan_headline(plan);
     if (plan.over || plan.line.empty()) return story;
     story.kind = plan.puzzle || !plan.prize.empty() ? PlanStory::PUZZLE : PlanStory::POSITIONAL;
     if (story.kind == PlanStory::PUZZLE) tell_puzzle(plan, why, story);
     else tell_positional(plan, why, story);
+    if (story.about == PlanStory::TARGET) story.meaning = meaning_text(meaning_of(plan.themes[0].kind));
+    else if (story.about == PlanStory::IDEA) story.meaning = meaning_text(meaning_of(plan.ideas[plan.purpose].kind));
+    if (study && !plan.onlyLegal) {
+        choose_labels(plan, *study, story);
+        // Not twice the same: a puzzle has "Why nothing else does".
+        std::string told;
+        std::size_t others = 0;
+        for (const PlanStory::Section& s : story.sections) {
+            for (const Part& p : s.parts) told += p.text + "\n";
+            if (s.heading == "Why nothing else does") others = s.parts.size();
+        }
+        if (const std::vector<Part> parts = failing(plan, *study, others ? 0 : story.kind == PlanStory::PUZZLE || story.sections.size() > 2 ? 1 : 2, told); !parts.empty())
+            story.sections.push_back({"Looks good, but fails", parts});
+        // Much to say already: one row of labels. (Pointing at the pieces on the
+        // board still tells the others.)
+        if (story.sections.size() > 2 && story.labels.size() > 2) story.labels.resize(2);
+    }
     story.waiting = !why && !plan.onlyLegal;
     return story;
 }

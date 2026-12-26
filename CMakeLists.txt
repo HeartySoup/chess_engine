@@ -61,6 +61,9 @@ set(CORE_FILES
     src/events.cpp
     src/reasons.cpp
     src/setup.cpp
+    src/board_labels.cpp
+    src/board_study.cpp
+    src/meanings.cpp
 )
 add_library(chess_core STATIC ${CORE_FILES})
 target_include_directories(chess_core PUBLIC src)
@@ -148,6 +151,8 @@ add_fast_program(test_commentary tests/test_commentary.cpp)
 add_test(NAME commentary COMMAND test_commentary)
 add_fast_program(test_plan_story tests/test_plan_story.cpp)
 add_test(NAME plan_story COMMAND test_plan_story)
+add_fast_program(test_labels tests/test_labels.cpp)
+add_test(NAME labels COMMAND test_labels)
 add_executable(test_setup tests/test_setup.cpp)
 target_link_libraries(test_setup PRIVATE chess_core)
 add_test(NAME setup COMMAND test_setup)
@@ -183,6 +188,8 @@ add_fast_program(commentary_check tools/commentary_check.cpp)
 # ... what the Plan tab tells (src/plan_story.h), and its targets (src/theme.h).
 add_fast_program(story_check tools/story_check.cpp)
 add_fast_program(theme_check tools/theme_check.cpp)
+# ... the words that pieces and squares get (src/board_labels.h, src/board_study.h).
+add_fast_program(label_check tools/label_check.cpp)
 # ... and which patterns on the board (src/causes.h) go with which ideas.
 add_fast_program(cause_study tools/cause_study.cpp)
 add_fast_program(cause_model tools/cause_model.cpp)
@@ -234,6 +241,7 @@ if(BUILD_GUI)
             gui/planner.cpp gui/planner.h
             gui/move_explainer.cpp gui/move_explainer.h
             gui/plan_panel.cpp gui/plan_panel.h
+            gui/board_tags.cpp gui/board_tags.h
             gui/line_label.h
             gui/cards.h
             gui/review_graph.cpp gui/review_graph.h
