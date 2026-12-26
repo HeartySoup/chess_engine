@@ -57,6 +57,7 @@ struct Commentary {
     Move best;
     std::string bestText;         // "9. h3"
     std::vector<Part> position;   // who has what
+    double passCost = 0;         // what doing nothing would cost, in points
     std::vector<Part> reasons;    // what the best move is for
     std::vector<Part> instead;    // why not another move
     std::string about;            // the same for the move that was asked about, if there is something to say

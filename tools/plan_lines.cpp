@@ -6,6 +6,7 @@
 // the lines are written to a file, and plan_check reads that.
 //
 //   plan_lines --more FILE [--threads N] [--out FILE]
+//   plan_lines --extra FILE [--threads N] [--out FILE]
 //   plan_lines [--set dev|test] [--limit N] [--skip N] [--threads N] [--out FILE] [--suite FILE] [--only-ref NODES]
 //
 // The positions are the starts of the Lichess puzzles, before the setup move:
@@ -27,6 +28,9 @@
 // --more adds two more lines to each position of a file it wrote before:
 //   L again 0 <moves>       the best first move played out with AGAIN[0] and
 //                           AGAIN[1] positions visited per move
+// --extra keeps only the positions of such a file without a clear target
+// (src/theme.h), and adds five more:
+//   L extra 0 <moves>       the best first move played out with EXTRA positions
 // --only-ref writes nothing but the "ref" line, played with NODES positions
 // visited per move: for tools/cause_study.cpp, which needs very many positions
 // more than it needs the best play in each.
@@ -49,12 +53,15 @@
 #include "search.h"
 #include "tt.h"
 
+#include "plan_cases.h"
 #include "play_out.h"
+#include "theme.h"
 
 namespace {
 
 constexpr std::uint64_t LOOK = 1000000, PLAY = 100000, REFERENCE = 1000000;
 constexpr std::uint64_t AGAIN[] = {50000, 200000};
+constexpr std::uint64_t EXTRA[] = {120000, 150000, 250000, 300000, 400000};
 
 // `best`: the suite's best move, in SAN; empty for a puzzle.
 std::string work(const Puzzle& p, const std::string& best, TranspositionTable& tt) {
@@ -88,8 +95,8 @@ std::string work_ref(const Puzzle& p, std::uint64_t nodes, TranspositionTable& t
     return "P " + p.id + " " + p.fen + "\nL ref 0" + moves_text(play_out(start, {}, nodes, tt)) + "\n";
 }
 
-// A position with all its lines, as in the file: adds the "again" lines.
-std::string add_lines(const std::string& block, TranspositionTable& tt) {
+// A position with all its lines, as in the file: adds the "again" lines, or the "extra" ones.
+std::string add_lines(const std::string& block, bool extra, TranspositionTable& tt) {
     std::istringstream in(block);
     std::string text, id, uci;
     Board start;
@@ -103,9 +110,10 @@ std::string add_lines(const std::string& block, TranspositionTable& tt) {
     const Move m = parse_uci(start, uci);
     if (m.is_null()) return "";
     std::string out = block;
-    for (std::uint64_t nodes : AGAIN) {
+    const std::vector<std::uint64_t> each = extra ? std::vector<std::uint64_t>(std::begin(EXTRA), std::end(EXTRA)) : std::vector<std::uint64_t>(std::begin(AGAIN), std::end(AGAIN));
+    for (std::uint64_t nodes : each) {
         tt.clear();
-        out += "L again 0" + moves_text(play_out(start, {m}, nodes, tt)) + "\n";
+        out += (extra ? "L extra 0" : "L again 0") + moves_text(play_out(start, {m}, nodes, tt)) + "\n";
     }
     return out;
 }
@@ -129,6 +137,7 @@ int main(int argc, char** argv) {
     init_attack_tables();
     std::string set = "dev", file = "data/lichess_db_puzzle.csv", outFile = "data/plan_lines.txt", suite, more;
     long long limit = 2000, skip = 0, onlyRef = 0;
+    bool extra = false;
     int threads = std::max(1, int(std::thread::hardware_concurrency()) - 2);
     for (int i = 1; i + 1 < argc; i += 2) {
         const std::string a = argv[i];
@@ -138,6 +147,7 @@ int main(int argc, char** argv) {
         else if (a == "--threads") threads = std::atoi(argv[i + 1]);
         else if (a == "--suite") file = suite = argv[i + 1];
         else if (a == "--more") file = more = argv[i + 1];
+        else if (a == "--extra") { file = more = argv[i + 1]; extra = true; }
         else if (a == "--only-ref") onlyRef = std::atoll(argv[i + 1]);
         else if (a == "--out") outFile = argv[i + 1];
         else { std::printf("unknown option %s\n", a.c_str()); return 1; }
@@ -151,6 +161,17 @@ int main(int argc, char** argv) {
     while (!more.empty() && std::getline(in, text)) {
         if (text.rfind("P ", 0) == 0) blocks.push_back("");
         blocks.back() += text + "\n";
+    }
+    if (extra) {
+        std::vector<std::string> kept;
+        std::size_t k = 0;
+        for (const Case& c : read_cases(more)) {
+            while (blocks[k].rfind("P " + c.id + " ", 0) != 0) ++k;
+            const std::vector<Theme> themes = find_themes(c.start, c.start.side_to_move(), lines_of(c));
+            if (themes.empty() || !is_clear(themes[0])) kept.push_back(blocks[k]);
+            ++k;
+        }
+        blocks = std::move(kept);
     }
     const std::size_t count = blocks.size();
     while (more.empty() && (long long)puzzles.size() < limit && std::getline(in, text)) {
@@ -175,7 +196,7 @@ int main(int argc, char** argv) {
         pool.emplace_back([&] {
             TranspositionTable tt(32);
             for (std::size_t k; (k = next++) < all;) {
-                const std::string found = onlyRef ? work_ref(puzzles[k], std::uint64_t(onlyRef), tt) : !more.empty() ? add_lines(blocks[k], tt) : work(puzzles[k], best.empty() ? "" : best[k], tt);
+                const std::string found = onlyRef ? work_ref(puzzles[k], std::uint64_t(onlyRef), tt) : !more.empty() ? add_lines(blocks[k], extra, tt) : work(puzzles[k], best.empty() ? "" : best[k], tt);
                 const std::lock_guard<std::mutex> lock(writing);
                 out << found << std::flush;
                 if (k % (onlyRef ? 2000 : 200) == 0) { std::printf("%zu of %zu\n", k, all); std::fflush(stdout); }

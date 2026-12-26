@@ -19,6 +19,7 @@ struct Case {
     Board start;
     std::vector<PlanLine> expected, played;
     std::vector<std::vector<Move>> again;  // the best move played out twice more
+    std::vector<std::vector<Move>> extra;  // and five times more, if no target was clear
     std::vector<Move> reference;  // for the suite: its best move, played out
 };
 
@@ -52,6 +53,7 @@ inline std::vector<Case> read_cases(const std::string& file) {
         if (kind == "pv") cases.back().expected.push_back(line);
         else if (kind == "play") cases.back().played.push_back(line);
         else if (kind == "again") cases.back().again.push_back(line.moves);
+        else if (kind == "extra") cases.back().extra.push_back(line.moves);
         else cases.back().reference = line.moves;
     }
     // The file may still be being written: only whole cases count.
@@ -64,12 +66,22 @@ inline bool among(const std::vector<Idea>& ideas, const Idea& idea) {
     return false;
 }
 
+inline std::vector<std::vector<Move>> lines_of(const Case& c) {
+    std::vector<std::vector<Move>> lines = {c.played[0].moves};
+    lines.insert(lines.end(), c.again.begin(), c.again.end());
+    lines.insert(lines.end(), c.extra.begin(), c.extra.end());
+    for (std::size_t i = 1; i < c.played.size(); ++i)
+        if (win_chances(c.played[0].score) - win_chances(c.played[i].score) < 0.2) lines.push_back(c.played[i].moves);
+    return lines;
+}
+
 // The ideas the plan would tell, as the app makes it.
 inline std::vector<Idea> told_ideas(const Case& c, double from) {
     PlanLines lines;
     lines.expected = c.expected;
     lines.played = {c.played[0].moves};
     lines.played.insert(lines.played.end(), c.again.begin(), c.again.end());
+    lines.played.insert(lines.played.end(), c.extra.begin(), c.extra.end());
     for (std::size_t i = 1; i < c.played.size(); ++i)
         if (win_chances(c.played[0].score) - win_chances(c.played[i].score) < 0.2) lines.others.push_back(c.played[i].moves);
     std::vector<Idea> ideas = choose_ideas(c.start, lines);

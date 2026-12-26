@@ -290,6 +290,7 @@ void Commentator::describe_reasons() {
     // ---- What the other side wants, and how urgent that is ----
     if (!passed.empty()) {
         const double cost = bestPoints - points(flipped(passed[0].score));
+        found.passCost = cost;
         const Board free = pass_from(start);
         const Move wish = passed[0].moves[0];
         Bitboard shown = 0;

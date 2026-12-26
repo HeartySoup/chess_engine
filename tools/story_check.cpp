@@ -7,6 +7,8 @@
 //   something to win      its own line wins at least a pawn as well
 //   a target (theme.h)    its own play from there goes for it, more than chance
 //   an idea (plan.h)      its own play carries it out
+//   a threat, first       doing nothing would cost at least 0.1 points, or
+//                         about a pawn
 //
 //   story_check GAMES [--skip N] [--positions N] [--threads N] [--show]
 
@@ -101,7 +103,13 @@ int main(int argc, char** argv) {
                 while (!p.done()) p.answer(plan_lines(look(p.position(), p.nodes(), p.line_count(), tt)));
                 const GamePlan& plan = p.plan();
                 if (plan.over) continue;
-                const PlanStory story = tell_plan(plan, nullptr);
+                Commentary why;
+                if (!plan.puzzle) {
+                    Commentator c(plan.start, plan.line);
+                    while (!c.done()) c.answer(plan_lines(look(c.position(), c.nodes(), c.line_count(), tt)));
+                    why = c.result();
+                }
+                const PlanStory story = tell_plan(plan, &why);
                 const auto best = sf.look(b, SF_LOOK, 2);
                 if (best.empty() || best[0].moves.empty()) continue;
 
@@ -122,7 +130,7 @@ int main(int argc, char** argv) {
                     if (line.size() > 11) line.resize(11);
                     right = material_won(b, to_quiet_end(b, line), 0) >= 100;
                 } else {
-                    const Theme* theme = !plan.themes.empty() && plan.themes[0].title == story.title ? &plan.themes[0] : nullptr;
+                    const Theme* theme = story.about == PlanStory::TARGET ? &plan.themes[0] : nullptr;
                     // Both its own choice and its play after our move: several moves are fine here.
                     const std::vector<Move> own = played_by(sf, b, Move()), ours = played_by(sf, b, plan.line[0]);
                     if (theme) {
@@ -133,11 +141,42 @@ int main(int argc, char** argv) {
                             for (const auto& line : {own, ours}) { const Service s = service(plan.themes[i], b, line); too |= s.goes_for && s.early > s.chance * 1.3; }
                             ++others; othersToo += too;
                         }
-                    } else if (plan.purpose >= 0 && story.title == plan.ideas[plan.purpose].goal.substr(0, plan.ideas[plan.purpose].goal.find(" ("))) {
-                        kind = "idea";
-                        for (const auto& line : {own, ours})
-                            for (const Idea& i : find_ideas(b, line)) right |= same_idea(i, plan.ideas[plan.purpose]);
-                    } else kind = "no target";
+                    } else {
+                        const auto does = [&](const Idea& idea) {
+                            for (const auto& line : {own, ours})
+                                for (const Idea& i : find_ideas(b, line)) if (same_idea(i, idea)) return true;
+                            return false;
+                        };
+                        // The idea is the title, or told as the plan after that.
+                        const bool idea = plan.purpose >= 0 && plan.ideas[plan.purpose].kind != IdeaKind::WIN_MATERIAL;
+                        const bool ideaRight = idea && does(plan.ideas[plan.purpose]);
+                        if (story.about == PlanStory::IDEA) { kind = "idea"; right = ideaRight; }
+                        else if (story.about == PlanStory::THREAT) {
+                            // Passing has to cost it something.
+                            kind = b.in_check() ? "first: check" : "first: threat";
+                            right = b.in_check();
+                            if (!right) {
+                                Board passed = b;
+                                passed.make_null_move();
+                                Board fresh;
+                                fresh.set_fen(passed.fen());
+                                if (const auto then = sf.look(fresh, SF_LOOK); !then.empty()) {
+                                    const LineScore now = best[0].score, later = then[0].score;
+                                    right = points(now) - (1 - points(later)) >= 0.1 || later.mateIn > 0 || (!now.mateIn && !later.mateIn && now.cp + later.cp >= 200);
+                                }
+                            }
+                        } else { kind = story.about == PlanStory::EXCHANGE ? "first: exchange" : "no plan"; right = false; }
+                        std::lock_guard lock(writing);
+                        if (idea) { ++counts["(any idea told)"].all; counts["(any idea told)"].right += ideaRight; }
+                        else {
+                            int listed = 0;
+                            bool any = false;
+                            for (const Idea& i : plan.ideas)
+                                if (listed < 2 && i.kind != IdeaKind::WIN_MATERIAL && i.inPlayed >= 0.375 && plan.played.size() >= 5) { ++listed; any |= does(i); }
+                            if (listed) { ++counts["(what came up most: one of them)"].all; counts["(what came up most: one of them)"].right += any; }
+                            else ++counts["(no idea at all)"].all;
+                        }
+                    }
                 }
                 std::lock_guard lock(writing);
                 ++positions;

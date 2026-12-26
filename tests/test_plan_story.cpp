@@ -178,7 +178,59 @@ int main() {
         plan.puzzle = false; plan.themes.clear();
         why.reasons.resize(1);
         s = tell_plan(plan, &why);
-        CHECK(s.title == "Improve the pieces");
+        CHECK(s.title == "Improve the pieces"); CHECK(s.about == PlanStory::NOTHING);
+
+        // ... and what the engine played for most, if it did so often enough.
+        Idea idea;
+        idea.kind = IdeaKind::TRADE_PIECES;
+        idea.goal = "Trade pieces: you're ahead, and every trade makes that count for more";
+        idea.because = {{}};
+        idea.because[0].text = "You are a pawn ahead.";
+        idea.weight = 0.5;
+        idea.inPlayed = 0.625;
+        plan.ideas = {idea, idea, idea};
+        plan.ideas[1].inPlayed = 0.25;  // too rare
+        plan.played.assign(8, plan.line);
+        s = tell_plan(plan, &why);
+        CHECK(s.title == "Improve the pieces"); CHECK(s.sections.size() == 2);
+        CHECK(s.sections[1].heading == "What the engine played for most"); CHECK(s.sections[1].parts.size() == 2);
+        CHECK(s.sections[1].parts[0].text == "Trade pieces (5 of 8 times).");
+        // Sure enough: it's the plan, told in names, with its reason below.
+        plan.purpose = 0;
+        s = tell_plan(plan, &why);
+        CHECK(s.about == PlanStory::IDEA); CHECK(s.title == "Trade pieces"); CHECK(s.because.text == "White is a pawn ahead.");
+        // But a threat goes first, and the plan comes after it.
+        why.reasons.push_back({P::URGENT, "White has to act now: otherwise Black plays 10... d5, which wins a pawn.", 0, {}});
+        why.passCost = 0.15;
+        s = tell_plan(plan, &why);
+        CHECK(s.about == PlanStory::IDEA); CHECK(s.sections.back().heading == "Watch out");  // a small one
+        why.passCost = 0.3;
+        s = tell_plan(plan, &why);
+        CHECK(s.about == PlanStory::THREAT); CHECK(s.title == "First deal with Black's threat"); CHECK(s.because.text.rfind("White has to act now", 0) == 0);
+        CHECK(s.sections.size() == 2); CHECK(s.sections.back().heading == "The plan after that"); CHECK(s.sections.back().parts[0].text == "Trade pieces.");
+        why.reasons[0].text = "10. Nd5 saves the knight, which Black was attacking.";
+        CHECK(tell_plan(plan, &why).title == "First save the knight on c3");
+        // Nothing urgent is no threat.
+        why.reasons.back().text = "Nothing is urgent: Black has no threat, so White has time to improve the position.";
+        why.reasons[0].text = "10. Nd5 attacks something.";
+        CHECK(tell_plan(plan, &why).about == PlanStory::IDEA);
+    }
+
+    // ---- No clear target: the best move is played out more often ----
+    {
+        int more = 0, none = 0;
+        for (const char* fen : {"r2q2k1/p1p2pp1/1p1p1n1p/3P4/2P2PPP/1PB2Q2/1P6/4R1K1 b - - 0 24", "6k1/pp4pp/6r1/4p3/3p4/P2P4/1P3KPP/R7 b - - 0 26", "r1bqk1nr/pppp1ppp/2n5/2b1p3/2B1P3/5N2/PPPP1PPP/RNBQK2R w KQkq - 4 4"}) {
+            const GamePlan plan = plan_for(fen);
+            const bool settled = plan.puzzle || !plan.tactic.empty() || !plan.prize.empty() || (!plan.themes.empty() && is_clear(plan.themes[0]));
+            CHECK(plan.played.size() == (settled ? 3u : 8u));
+            for (const auto& line : plan.played) CHECK(line[0] == plan.line[0]);
+            ++(settled ? none : more);
+            if (settled || plan.purpose < 0) continue;
+            // The line that is shown carries out the idea that is told.
+            const std::vector<Idea> shown = find_ideas(plan.start, to_quiet_end(plan.start, plan.line));
+            CHECK(std::any_of(shown.begin(), shown.end(), [&](const Idea& i) { return same_idea(i, plan.ideas[plan.purpose]); }));
+        }
+        CHECK(more > 0);
     }
 
     std::printf(failures ? "%d FAILURES\n" : "all checks passed\n", failures);

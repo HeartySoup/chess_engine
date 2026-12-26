@@ -1,5 +1,6 @@
 #pragma once
 
+#include <functional>
 #include <optional>
 #include <string>
 #include <utility>
@@ -95,6 +96,11 @@ struct Idea {
     std::vector<Move> moves;    // the side's moves that carry it out
     std::string text;           // "Put a rook on the open d-file: 15. Rd1."
     double weight = 0;          // how sure: see choose_ideas
+    // Where it was seen: in what part of the best move's play-outs, of the other
+    // good moves', in the line expected at first sight, and how many plies in.
+    double inPlayed = 0, inOthers = 0;
+    bool inExpected = false;
+    int ply = 12;
     std::string goal, how;      // the two parts of the text: "Put a rook on the open d-file", "15. Rd1"
     Bitboard actors = 0;        // the pieces that make the moves, where they stand at the start
     std::vector<Reason> because;  // only in a finished plan; may be empty
@@ -207,6 +213,8 @@ struct GamePlan {
     // (86% of those where the best move itself starts it), the surest idea in
     // 61%, and the one worth most in only 42% of about as many.
     int purpose = -1;
+    // Without a clear target (src/theme.h) it's the surest one, after five more
+    // play-outs, and only if it's sure enough.
     bool purposeNow = false;      // the best move itself carries it out (or else it prepares it)
     std::vector<Weakness> weaknesses;  // of both sides, without the ones that the ideas are about already
     // What the evaluation gains by the end of the line, per part ("Mobility",
@@ -247,6 +255,11 @@ public:
     static constexpr int PRIZE = 180;    // centipawns
     static constexpr int PLAY[] = {100000, 50000, 200000};  // per move, each time the best move is played out
     static constexpr int PLAY_OTHER = 100000;
+    // No clear target after that: the best move is played out this often again.
+    // Of the ideas in all of the first three, stronger play had 73%; of those
+    // in all eight, 88%.
+    static constexpr double PURPOSE_SURE = 0.7;
+    static constexpr int PLAY_MORE[] = {120000, 150000, 250000, 300000, 400000};
     static constexpr int PLIES = 12;                        // how far
 
 private:
@@ -261,6 +274,10 @@ private:
     void start_play();
     void find_prize();
     void next_play();      // sets up the next line to play out, or finishes
+    void collect();        // sorts what has been played, and looks for targets
+    bool show_line_with(const std::function<bool(const std::vector<Move>&)>& shows);  // the play-out that shows the plan goes first
+    void rank_ideas();
+    void choose_purpose();
     void finish();
 
     Stage stage = REPLY;
@@ -273,6 +290,7 @@ private:
     struct Play { std::vector<Move> moves; int nodes; bool best; };
     std::vector<Play> plays;
     std::size_t playing = 0;
+    bool more = false;          // playing PLAY_MORE
     std::vector<double> again;  // what each of the best moves is worth at the second look
 };
 

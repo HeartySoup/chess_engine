@@ -3,13 +3,15 @@
 // the app does, and holds it against much stronger play from the same position
 // (the "ref" line, with ten times the thinking time).
 //
-//   theme_check FILE [--show EVERY] [--kind NAME] [--suite] [--features]
+//   theme_check FILE [--show EVERY] [--kind NAME] [--suite] [--features] [--ideas]
 //
 // For each kind of theme:
 //   offered   how many targets of this kind the boards had
 //   told      how often one was picked, and sure enough to be told
 //   right     ... and how often the stronger play served it, above chance
 //   others    how often the stronger play served a target of that kind that wasn't picked
+// --ideas: one line per idea (plan.h) in the positions without a clear theme,
+// to fit story_sureness in plan_story.cpp with.
 // --features: one line per target, to fit the numbers in theme.cpp with.
 // --suite: which themes were picked in the Strategic Test Suite, per theme of the suite.
 
@@ -22,6 +24,8 @@
 #include <vector>
 
 #include "plan_cases.h"
+#include "reasons.h"
+#include "review.h"
 #include "theme.h"
 #include "words.h"
 
@@ -33,13 +37,6 @@ bool goes_for(const Theme& t, const Case& c) {
     return s.goes_for && s.early > s.chance * 1.3;
 }
 
-std::vector<std::vector<Move>> lines_of(const Case& c) {
-    std::vector<std::vector<Move>> lines = {c.played[0].moves};
-    lines.insert(lines.end(), c.again.begin(), c.again.end());
-    for (std::size_t i = 1; i < c.played.size(); ++i)
-        if (win_chances(c.played[0].score) - win_chances(c.played[i].score) < 0.2) lines.push_back(c.played[i].moves);
-    return lines;
-}
 
 }  // namespace
 
@@ -47,13 +44,14 @@ int main(int argc, char** argv) {
     init_attack_tables();
     std::string file, kind;
     int every = 0;
-    bool suite = false, features = false;
+    bool suite = false, features = false, ideas = false;
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i];
         if (a == "--show" && i + 1 < argc) every = std::atoi(argv[++i]);
         else if (a == "--kind" && i + 1 < argc) kind = argv[++i];
         else if (a == "--suite") suite = true;
         else if (a == "--features") features = true;
+        else if (a == "--ideas") ideas = true;
         else file = a;
     }
     const std::vector<Case> cases = read_cases(file);
@@ -72,6 +70,21 @@ int main(int argc, char** argv) {
         // One move stands out: that's a puzzle, which has a solution instead of a theme.
         if (c.expected.empty() || c.expected[0].score.mateIn || is_only_move(c.expected[0].score, c.expected.size() > 1 ? std::optional(c.expected[1].score) : std::nullopt)) continue;
         ++positions;
+        if (ideas) {
+            if (c.extra.empty() && !found[i].empty() && is_clear(found[i][0])) continue;
+            if (c.expected.size() > 1 && points_for_score(c.expected[0].score.cp) - points_for_score(c.expected[1].score.cp) >= PlanBuilder::STANDS_OUT) continue;
+            const std::vector<Idea> real = find_ideas(c.start, to_quiet_end(c.start, c.reference));
+            std::vector<Idea> told = told_ideas(c, 0.15);
+            for (Idea& idea : told) {
+                double near = 0;  // the surest theme about the same squares
+                for (const Theme& t : found[i]) if (t.target & idea.about) near = std::max(near, t.sure);
+                idea.because = find_reasons(c.start, idea);
+                std::printf("%s\t%d\t%d\t%.3f\t%.3f\t%.3f\t%d\t%d\t%zu\t%.3f\t%zu\t%d\t%s\n", c.id.c_str(), int(among(real, idea)), int(idea.kind), idea.weight, idea.inPlayed, idea.inOthers,
+                            int(idea.inExpected), idea.ply, idea.because.size(), near, idea.moves.size(), c.start.game_phase(), idea.goal.c_str());
+            }
+            if (told.empty()) std::printf("%s\t0\t-1\t0\t0\t0\t0\t12\t0\t0\t0\t0\t-\n", c.id.c_str());
+            continue;
+        }
         for (std::size_t k = 0; k < found[i].size(); ++k) {
             const Theme& t = found[i][k];
             const bool picked = k == 0 && is_clear(t);
@@ -89,7 +102,7 @@ int main(int argc, char** argv) {
         }
         if (suite) ++bySuite[c.id.substr(0, c.id.find('.'))][!found[i].empty() && is_clear(found[i][0]) ? theme_name(found[i][0].kind) : "-"];
     }
-    if (features) return 0;
+    if (features || ideas) return 0;
     std::printf("\n%zu positions, %d positional; a theme told in %d (%.0f%%), right in %d (%.0f%%)\n\n", cases.size(), positions, clear, 100.0 * clear / std::max(1, positions), sure, 100.0 * sure / std::max(1, clear));
     std::printf("%-22s %8s %6s %6s %8s\n", "theme", "offered", "told", "right", "others");
     for (int k = 0; k < Theme::COUNT; ++k)

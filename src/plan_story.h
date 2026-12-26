@@ -23,6 +23,9 @@
 struct PlanStory {
     enum Kind { OVER, PUZZLE, POSITIONAL } kind = OVER;  // (PUZZLE also if other moves win as well)
     // One thing to say, and what to show on the board with it.
+    // A positional plan can be about a target (theme.h), an idea (plan.h), a
+    // threat to deal with first, an exchange to finish first, or nothing sure.
+    enum About { NOTHING, TARGET, IDEA, THREAT, EXCHANGE } about = NOTHING;
     struct Part {
         std::string tag;   // "Knight c3"; or empty
         std::string text;

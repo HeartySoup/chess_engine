@@ -604,6 +604,23 @@ constexpr double SURE_KIND[IDEA_NB] = {
 };
 }  // namespace
 
+namespace {
+// The same after the extra play-outs (PlanBuilder::PLAY_MORE), when no target
+// was clear: fitted to 1,702 such positions by tools/theme_check --ideas.
+// There, an idea of 0.7 or more was right in 79% (on positions left out of the
+// fit); the likely idea that came first, after three play-outs, in 75%.
+double sure_after_more(const Idea& idea) {
+    constexpr double KIND[IDEA_NB] = {0.11, 0.31, -0.22, -0.28, 0.37, -0.01, -0.41, -0.21, -0.4, 0.18, -0.11, -0.26, -0.16, -0.01, 0.01, 0.34, 0.18, 0.19, -0.04, 0.11, -0.1, 0.17, -0.06, 0.02, -0.27, 0.15, 0.32, -0.19, 0.28};
+    const double z = -1.65 + 2.54 * idea.inPlayed + 0.75 * idea.inOthers + 0.19 * idea.inExpected + 0.48 * (idea.inExpected && idea.inPlayed == 1)
+        - 0.61 * idea.ply / 12 - 0.16 * (idea.ply == 0) + 0.32 * std::min(int(idea.because.size()), 3) / 3 - 0.64 * std::min(int(idea.moves.size()), 4) / 4 + KIND[int(idea.kind)];
+    return 1 / (1 + std::exp(-z));
+}
+
+bool among(const std::vector<Idea>& ideas, const Idea& idea) {
+    return std::any_of(ideas.begin(), ideas.end(), [&](const Idea& i) { return same_idea(i, idea); });
+}
+}  // namespace
+
 const double IDEA_LIKELY = 0.6;
 const double IDEA_POSSIBLE = 0.4;
 
@@ -656,6 +673,10 @@ std::vector<Idea> choose_ideas(const Board& start, const PlanLines& lines) {
         const double sum = SURE_BASE + SURE_EXPECTED * inExpected + SURE_PLAYED * inPlayed + SURE_ALL * (inExpected && inPlayed == 1)
             + SURE_OTHERS * part(others) + SURE_PLY * ply + SURE_KIND[int(idea.kind)];
         idea.weight = 1 / (1 + std::exp(-sum));
+        idea.inPlayed = inPlayed;
+        idea.inOthers = part(others);
+        idea.inExpected = inExpected;
+        idea.ply = ply;
     }
     std::stable_sort(all.begin(), all.end(), [](const Idea& a, const Idea& b) { return a.weight > b.weight; });
     return all;
@@ -805,7 +826,12 @@ double PlanBuilder::progress() const {
         case SECOND: return 0.15 + 0.05 * again.size();
         case TACTIC: return 0.3;
         case THREAT: return 0.35;
-        case PLAY_OUT: return 0.4 + 0.6 * (playing + double(plays[playing].moves.size()) / PLIES) / plays.size();
+        case PLAY_OUT: {
+            // The five more, which aren't always needed, are the second half.
+            const std::size_t extra = std::size(PLAY_MORE), first = plays.size() - (more ? extra : 0);
+            const double at = playing + double(plays[playing].moves.size()) / PLIES;
+            return more ? 0.7 + 0.3 * (at - first) / extra : 0.4 + 0.3 * at / first;
+        }
         default: return 1;
     }
 }
@@ -954,13 +980,84 @@ void PlanBuilder::next_play() {
         now.make_move(plays[playing].moves[0]);
         if (!game_over(now)) return;
     }
+    collect();
+    if (!more) {
+        if (result.tactic.empty()) find_prize();
+        // Nothing to say for sure yet? Then more play-outs show what most of
+        // them have in common.
+        if (!result.puzzle && result.tactic.empty() && result.prize.empty() && (result.themes.empty() || !is_clear(result.themes[0]))) {
+            more = true;
+            for (int n : PLAY_MORE) plays.push_back({{lines.expected[0].moves[0]}, n, true});
+            next_play();
+            return;
+        }
+    }
     finish();
+}
+
+void PlanBuilder::collect() {
+    lines.played.clear();
+    lines.others.clear();
+    for (const Play& p : plays) (p.best ? lines.played : lines.others).push_back(p.moves);
+    // A target has to be clear at once. Those that were only clear with the
+    // extra play-outs were right in just 60%.
+    if (result.puzzle || more) return;
+    std::vector<std::vector<Move>> all = lines.played;
+    all.insert(all.end(), lines.others.begin(), lines.others.end());
+    result.themes = find_themes(result.start, result.side, all);
+}
+
+// The line that is shown should show what is told. They all start with the
+// best move; of those that do, it's the one with the most time per move.
+bool PlanBuilder::show_line_with(const std::function<bool(const std::vector<Move>&)>& shows) {
+    std::vector<int> nodes;
+    for (const Play& p : plays) if (p.best) nodes.push_back(p.nodes);
+    int best = -1;
+    for (std::size_t i = 0; i < lines.played.size(); ++i) {
+        if (!shows(lines.played[i])) continue;
+        if (i == 0) return false;  // the first one does: that will do
+        if (best < 0 || nodes[i] > nodes[best]) best = int(i);
+    }
+    if (best < 0) return false;
+    std::swap(lines.played[0], lines.played[best]);
+    return true;
+}
+
+void PlanBuilder::rank_ideas() {
+    result.ideas = choose_ideas(result.start, lines);
+    for (Idea& idea : result.ideas) idea.because = find_reasons(result.start, idea);
+    if (more) {
+        for (Idea& idea : result.ideas) idea.weight = sure_after_more(idea);
+        std::stable_sort(result.ideas.begin(), result.ideas.end(), [](const Idea& a, const Idea& b) { return a.weight > b.weight; });
+    }
+    // (With a tactic, what is won has been said already.)
+    std::erase_if(result.ideas, [&](const Idea& i) {
+        return i.weight < (more ? IDEA_POSSIBLE / 2 : IDEA_POSSIBLE) || (i.kind == IdeaKind::WIN_MATERIAL && !result.tactic.empty());
+    });
+}
+
+// The plan when no target is clear: the surest idea, if it's sure enough. A bit
+// less will do for one that came up every time (75% of those were right).
+void PlanBuilder::choose_purpose() {
+    const auto good = [](const Idea& i) { return (i.weight >= PURPOSE_SURE || (i.inPlayed == 1 && i.weight >= IDEA_LIKELY)) && i.ply < PLIES && i.kind != IdeaKind::WIN_MATERIAL && i.kind != IdeaKind::WEAK_SQUARE; };
+    const auto found = std::find_if(result.ideas.begin(), result.ideas.end(), good);
+    if (found == result.ideas.end()) return;
+    const Idea chosen = *found;
+    result.purpose = int(found - result.ideas.begin());
+    result.purposeNow = chosen.ply == 0;
+    if (!show_line_with([&](const std::vector<Move>& line) { return among(find_ideas(result.start, to_quiet_end(result.start, line)), chosen); })) return;
+    // Another line is shown now: the ideas are told with its moves.
+    rank_ideas();
+    for (std::size_t i = 0; i < result.ideas.size(); ++i)
+        if (same_idea(result.ideas[i], chosen)) { result.purpose = int(i); result.ideas[i].weight = chosen.weight; return; }
+    result.ideas.insert(result.ideas.begin(), chosen);
+    result.purpose = 0;
 }
 
 // Does the best move win something, however the position is played out? If it
 // takes back, what was lost before counts too: that alone wins nothing.
 void PlanBuilder::find_prize() {
-    const Move best = result.line[0];
+    const Move best = lines.played[0][0];
     const bool takesBack = beforeStart && lastMove.is_capture() && best.to() == lastMove.to();
     const int first = beforeStart && (takesBack || !lastMove.is_capture()) ? 1 : 0;
     if (result.score.mateIn > 0 && result.score.mateIn <= SOON_MATE) {
@@ -984,28 +1081,22 @@ void PlanBuilder::find_prize() {
 }
 
 void PlanBuilder::finish() {
-    for (const Play& p : plays) (p.best ? lines.played : lines.others).push_back(p.moves);
-    result.line = plays[0].moves;
+    const bool clear = !result.themes.empty() && is_clear(result.themes[0]);
+    if (clear && !result.puzzle && result.tactic.empty() && result.prize.empty())
+        show_line_with([&](const std::vector<Move>& line) { return service(result.themes[0], result.start, line).goes_for; });
+    rank_ideas();
+    if (more) choose_purpose();
+    result.line = lines.played[0];
     result.played = lines.played;
-    std::vector<std::vector<Move>> all = lines.played;
-    all.insert(all.end(), lines.others.begin(), lines.others.end());
-    if (!result.puzzle) result.themes = find_themes(result.start, result.side, all);
-    if (result.tactic.empty()) find_prize();
-    result.ideas = choose_ideas(result.start, lines);
-    // (With a tactic, what is won has been said already.)
-    std::erase_if(result.ideas, [&](const Idea& i) {
-        return i.weight < IDEA_POSSIBLE || (i.kind == IdeaKind::WIN_MATERIAL && !result.tactic.empty());
-    });
-    for (Idea& idea : result.ideas) idea.because = find_reasons(result.start, idea);
     // What is the best move for? With a tactic, that is the answer.
     int soonest = PLIES;
-    for (std::size_t i = 0; i < result.ideas.size() && result.tactic.empty(); ++i) {
+    for (std::size_t i = 0; i < result.ideas.size() && result.tactic.empty() && !more; ++i) {
         const Idea& idea = result.ideas[i];
         if (idea.weight < IDEA_LIKELY) break;
         for (int ply = 0; ply < std::min(soonest, int(result.line.size())); ply += 2)
             if (std::find(idea.moves.begin(), idea.moves.end(), result.line[ply]) != idea.moves.end()) { soonest = ply; result.purpose = int(i); }
     }
-    result.purposeNow = soonest == 0;
+    if (!more) result.purposeNow = soonest == 0;
     // What an idea is about needn't be said twice.
     result.weaknesses = find_weaknesses(result.start, lines, result.side);
     std::erase_if(result.weaknesses, [&](const Weakness& w) {
@@ -1016,7 +1107,7 @@ void PlanBuilder::finish() {
         });
     });
     Board end = result.start;
-    for (Move m : to_quiet_end(result.start, plays[0].moves)) end.make_move(m);
+    for (Move m : to_quiet_end(result.start, result.line)) end.make_move(m);
     result.gains = gains_between(result.start, end, result.side);
     stage = DONE;
 }
