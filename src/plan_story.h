@@ -1,0 +1,45 @@
+#pragma once
+
+#include <string>
+#include <vector>
+
+#include "board.h"
+#include "commentary.h"
+#include "move.h"
+#include "plan.h"
+
+// ---------------------------------------------------------------------------
+// The plan as it's told: short, and with one main thing.
+//
+// A puzzle (one move stands out) is explained like the solution of a puzzle:
+// what is there to notice, the move and why it works, and why the most
+// tempting other moves fail.
+//
+// Any other position is explained by its target (theme.h): what to use, why
+// it's there, what each piece does for it, and how the best move starts it.
+//
+// Everything here was found and measured elsewhere; this file only chooses.
+// ---------------------------------------------------------------------------
+struct PlanStory {
+    enum Kind { OVER, PUZZLE, POSITIONAL } kind = OVER;  // (PUZZLE also if other moves win as well)
+    // One thing to say, and what to show on the board with it.
+    struct Part {
+        std::string tag;   // "Knight c3"; or empty
+        std::string text;
+        Bitboard squares = 0;
+        std::vector<Move> moves;
+    };
+    struct Section {
+        std::string heading;
+        std::vector<Part> parts;
+    };
+    std::string score;     // "White is a little better."
+    std::string title;     // "Find 13. Bg6+" / "Use the weak square d5"
+    Part because;          // one sentence under the title: why
+    std::vector<Section> sections;  // three at most
+    bool waiting = false;  // more will come with the commentary
+};
+
+// `why`: the commentary (commentary.h) for the same position, or nothing
+// while it's still being worked out.
+PlanStory tell_plan(const GamePlan& plan, const Commentary* why);

@@ -318,7 +318,7 @@ private:
     // The review. Until there is one, only the hint in its tab shows.
     QLabel* reviewHint;
     QWidget* reviewBody;        // in the tab: accuracy and the counts
-    QWidget* reviewPart;         // under the engine: the graph and the card
+    QWidget* reviewPart;         // under the tabs: the card and the graph
     QFrame* reviewCard;
     QScrollArea* cardScroll;    // around the card: a long explanation scrolls when the window is low
     ReviewGraph* reviewGraph;

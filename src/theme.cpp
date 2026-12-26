@@ -97,11 +97,11 @@ Help help(const Theme& t, const Board& b, Move m, Square piece) {
             if (aim(a, T, us) > aim(b, T, us) && safe()) return aims(1) ? Help{AIMS, 0.8} : Help{OPENS, 0.6};
             return {};
         case Theme::FILE:
-            if (is_heavy(mover) && (there & T) && file_of(m.from()) != file_of(to) && safe()) return {LANDS, mover == ROOK ? 1 : 0.7};
+            if (is_heavy(mover) && (there & T) && file_of(m.from()) != file_of(to) && safe()) return {LANDS, mover == ROOK ? 1 : 0.4};  // (the queen goes everywhere)
             return {};
         case Theme::KING:
             if (takes_guard()) return {TAKES_GUARD, 0.6};
-            if (mover == PAWN && std::abs(file_of(to) - file_of(b.king_square(them))) <= 1 && relative_rank(us, to) >= 3) return {PUSHES, 0.8};
+            if (mover == PAWN && std::abs(file_of(to) - file_of(b.king_square(them))) <= 1 && relative_rank(us, to) >= 3) return {PUSHES, relative_rank(us, to) >= 4 ? 0.8 : 0.5};
             if (mover != PAWN && mover != KING && aims(1) && safe()) return {AIMS, 0.8};
             return {};
         case Theme::PASSED:
@@ -126,8 +126,8 @@ Help help(const Theme& t, const Board& b, Move m, Square piece) {
         case Theme::BREAK: {
             // The target: their pawn, and the squares next to it from where a pawn of ours attacks it.
             const Bitboard pawn = T & b.pieces(them, PAWN), from = T & ~pawn;
-            if (mover == PAWN && (there & pawn) && m.is_capture()) return {TAKES, 0.8};
-            if (mover == PAWN && !m.is_capture() && (there & from)) return {BREAKS, 1};
+            if (mover == PAWN && (there & pawn) && m.is_capture() && (square_bb(m.from()) & from)) return {TAKES, 0.8};
+            if (mover == PAWN && !m.is_capture() && (there & from) && (pawn_attacks(us, to) & pawn)) return {BREAKS, 1};
             if (mover == PAWN && !m.is_capture() && (file_bb(file_of(to)) & from & ahead_of(us, to))) return {PUSHES, 0.6};
             if (mover != PAWN && mover != KING && aim(a, from, us) > aim(b, from, us) && safe()) return {SUPPORTS, 0.4};
             return {};
@@ -139,7 +139,7 @@ Help help(const Theme& t, const Board& b, Move m, Square piece) {
             if (mover != KING) return {};
             // Up the board, or towards the middle.
             const auto worth = [&](Square s) { return std::min(4, relative_rank(us, s)) * 2 + std::min(file_of(s), 7 - file_of(s)); };
-            return worth(to) > worth(m.from()) ? Help{IMPROVES, 1} : Help{};
+            return worth(to) > worth(m.from()) ? Help{GETS_OUT, 1} : Help{};  // (it needn't stay: it walks on)
         }
         case Theme::PIECE:
             if (m.from() != piece) return {};
@@ -316,7 +316,7 @@ struct Collector {
             if (held) why = "The pawn on " + name + " holds up the one" + (count_of(held) > 1 ? "s" : "") + " on " + squares_text(held) + ". Attack it, and the whole chain gets shaky.";
             else if (file_of(s) >= 2 && file_of(s) <= 5 && relative_rank(them, s) >= 3) why = "The pawn on " + name + " takes space in the center from " + name_of(us) + ". A pawn can force it to trade or move on.";
             else why = "The pawn on " + name + " can be attacked by a pawn: that opens lines for the pieces behind.";
-            add(Theme::BREAK, "Break with a pawn on " + squares_text(from), why, square_bb(s) | from);
+            add(Theme::BREAK, "Play the pawn break " + squares_text(from), why, square_bb(s) | from);
         }
         // Space, on one side: only with more pawns there than they have, or the king elsewhere.
         for (const bool queenside : {true, false}) {
@@ -379,12 +379,20 @@ double enough(Theme::Kind k) {
     }
 }
 
+// Fitted (a logistic regression) on 1264 positions from games and the 1187 of
+// the Strategic Test Suite.
+double sureness(const Theme& t) {
+    if (t.often <= 0 || t.roles.empty()) return 0;
+    constexpr double KIND[Theme::COUNT] = {-2.54, -3.07, -2.27, -2.30, -2.23, -2.58, -2.48, -2.16, -2.25, -2.20, -2.22, -2.28, -2.40, -2.81, -2.52};
+    const double z = 3.15 * t.often - 0.09 * (t.often >= 0.999) + 0.29 * t.now + 0.59 * std::clamp(t.lift / 3, -1.0, 3.0) + KIND[t.kind];
+    return 1 / (1 + std::exp(-z));
+}
+
 struct Seen { Square from; How how; Square to; std::vector<Move> moves; std::string text; int when; };
 
-std::string way_text(const Board& start, const std::vector<Move>& moves) {
+std::string way_text(const std::vector<Move>& moves) {
     std::vector<std::string> by;
     for (std::size_t i = 0; i + 1 < moves.size(); ++i) by.push_back(square_to_string(moves[i].to()));
-    (void)start;
     return square_to_string(moves.back().to()) + (by.empty() ? "" : " by way of " + listed(by));
 }
 
@@ -405,15 +413,16 @@ std::string role_text(const Theme& t, const Board& b, Move m, How how, const std
     switch (how) {
         case LANDS: return goes + (t.kind == Theme::BLOCKADE ? ", in front of the pawn" : t.kind == Theme::GOOD_KNIGHT ? ", where the bishop can't touch it" : "");
         case AIMS: return goes + (t.kind == Theme::PASSED ? ", to cover " : pawn && t.kind != Theme::PAWN ? ", to guard " : t.kind == Theme::KING || t.kind == Theme::PAWN || t.kind == Theme::BLOCKADE ? ", to attack " : ", to aim at ") + goal;
-        case OPENS: return goes + ", out of the way of the pieces that look at " + goal;
+        case OPENS: return goes + " and opens the line to " + goal;
         case TAKES_GUARD: return "takes the " + piece_on_text(b, m.to()) + ", which looks after " + goal;
         case TAKES: return "takes the pawn";
         case TRADES_OFF: return "trades itself for the " + piece_on_text(b, m.to());
-        case PUSHES: return (m.is_capture() ? "takes on " + square_to_string(m.to()) : goes) + (t.kind == Theme::BISHOPS ? ", to open lines" : t.kind == Theme::KING ? ", towards the king" : "");
+        case PUSHES: if (t.kind == Theme::BREAK) return goes + ", to get there";
+            return (m.is_capture() ? "takes on " + square_to_string(m.to()) : goes) + (t.kind == Theme::BISHOPS ? ", to open lines" : t.kind == Theme::KING ? ", towards the king" : "");
         case GETS_OUT: return goes;
         case CASTLES: return "castles";
-        case IMPROVES: return goes + (t.kind == Theme::KING_WALK ? "" : ", where it has more to do");
-        case BREAKS: return goes + ", to attack the pawn on " + squares_text(t.target & b.pieces(opposite(t.side), PAWN));
+        case IMPROVES: return goes + ", where it has more to do";
+        case BREAKS: return goes + ", to attack the pawn on " + squares_text(t.target & b.pieces(opposite(t.side), PAWN) & pawn_attacks(t.side, m.to()));
         case SUPPORTS: return goes + ", behind the break";
         default: return goes;
     }
@@ -432,7 +441,7 @@ Service service(const Theme& t, const Board& start, const std::vector<Move>& lin
     walk(t, start, line, [&](const Theme& now, const Board& b, Move m, Square, Square piece, int own, bool stays) {
         const Help h = help(now, b, m, piece);
         const double here = must_stay(h.how) && !stays ? 0 : h.worth, weight = std::max(0.4, 1.1 - 0.1 * own);
-        main |= here > 0 && (h.how == LANDS || h.how == BREAKS || (t.kind == Theme::BREAK && h.how == TAKES));
+        main |= here > 0 && (h.how == LANDS || h.how == BREAKS);
         MoveList legal;
         generate_legal_moves(b, legal);
         double sum = 0, squares = 0;
@@ -479,10 +488,20 @@ std::vector<Theme> find_themes(const Board& start, Color side, const std::vector
                 const Help h = help(now, b, m, piece);
                 if (h.how == NOTHING || (must_stay(h.how) && !stays) || std::find(had.begin(), had.end(), from) != had.end()) return;
                 // On its way to the square itself: the arrival is what is told.
+                if (m.to() == from) return;  // back where it was
+                if (way->second.size() > 3) return;  // that has little to do with where it started
                 had.push_back(from);
-                const std::string text = role_text(t, b, m, h.how, way_text(start, way->second));
+                const std::string text = role_text(t, b, m, h.how, way_text(way->second));
                 all.push_back({from, h.how, m.to(), way->second, text, own});
             });
+        }
+        // The break that is really played, if there are two ways to do it.
+        if (t.kind == Theme::BREAK) {
+            int count[SQUARE_NB] = {}, most = 0;
+            Bitboard played = 0;
+            for (const Seen& s : all) if (s.how == BREAKS) most = std::max(most, ++count[s.to]);
+            for (int s = 0; s < SQUARE_NB; ++s) if (most && count[s] == most) played |= square_bb(Square(s));
+            if (played) t.title = "Play the pawn break " + squares_text(played & (~played + 1));
         }
         while (!all.empty()) {
             const Square from = all[0].from;
@@ -515,8 +534,9 @@ std::vector<Theme> find_themes(const Board& start, Color side, const std::vector
                 if (std::none_of(t.roles.begin(), t.roles.end(), [&](const auto& r) { return r.from == s; })) t.helpers |= square_bb(s);
             }
     }
-    std::stable_sort(c.found.begin(), c.found.end(), [](const Theme& a, const Theme& b) { return is_clear(a) != is_clear(b) ? is_clear(a) : a.lift > b.lift; });
+    for (Theme& t : c.found) t.sure = sureness(t);
+    std::stable_sort(c.found.begin(), c.found.end(), [](const Theme& a, const Theme& b) { return a.sure > b.sure; });
     return c.found;
 }
 
-bool is_clear(const Theme& t) { return t.lift >= 1.5 && t.often >= 0.6 && !t.roles.empty(); }
+bool is_clear(const Theme& t) { return t.sure >= THEME_CLEAR; }

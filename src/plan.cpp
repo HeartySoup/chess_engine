@@ -11,6 +11,7 @@
 #include "movegen.h"
 #include "notation.h"
 #include "reasons.h"
+#include "review.h"
 #include "search.h"
 #include "squares.h"
 
@@ -772,6 +773,8 @@ std::vector<std::pair<std::string, int>> gains_between(const Board& from, const 
     return gains;
 }
 
+double points_of(LineScore s) { return s.mateIn ? (s.mateIn > 0 ? 1.0 : 0.0) : points_for_score(s.cp); }
+
 }  // namespace
 
 PlanBuilder::PlanBuilder(const Board& position, Color side, const std::optional<Board>& before, Move last) : now(position) {
@@ -789,6 +792,7 @@ int PlanBuilder::line_count() const { return stage == FIRST_LOOK ? 3 : stage == 
 int PlanBuilder::nodes() const {
     switch (stage) {
         case FIRST_LOOK: return LOOK;
+        case SECOND: return SECOND_LOOK;
         case PLAY_OUT: return plays[playing].nodes;
         default: return CLOSER;
     }
@@ -798,9 +802,10 @@ double PlanBuilder::progress() const {
     switch (stage) {
         case REPLY: return 0;
         case FIRST_LOOK: return 0.03;
-        case TACTIC: return 0.2;
-        case THREAT: return 0.25;
-        case PLAY_OUT: return 0.3 + 0.7 * (playing + double(plays[playing].moves.size()) / PLIES) / plays.size();
+        case SECOND: return 0.15 + 0.05 * again.size();
+        case TACTIC: return 0.3;
+        case THREAT: return 0.35;
+        case PLAY_OUT: return 0.4 + 0.6 * (playing + double(plays[playing].moves.size()) / PLIES) / plays.size();
         default: return 1;
     }
 }
@@ -816,6 +821,7 @@ void PlanBuilder::answer(const std::vector<PlanLine>& found) {
     if (found.empty() || found[0].moves.empty()) {
         // The engine has nothing to say here: leave this part out.
         if (stage == REPLY || stage == FIRST_LOOK) { result.over = true; stage = DONE; }
+        else if (stage == SECOND) start_tactic();
         else if (stage == TACTIC) start_threat();
         else if (stage == THREAT) start_play();
         else { ++playing; next_play(); }
@@ -835,14 +841,11 @@ void PlanBuilder::answer(const std::vector<PlanLine>& found) {
         case FIRST_LOOK:
             result.score = found[0].score;
             lines.expected = found;
-            // Is there a clear win? Its story is told as after any other move,
-            // with the last move in front (see explain.h).
-            if (beforeStart) winning.emplace(*beforeStart, std::vector<Move>{lastMove});
-            else winning.emplace(result.start, std::vector<Move>{});
-            stage = TACTIC;
-            winning->answer(found[0].moves, found[0].score, second);
-            if (winning->done()) answer_tactic();
-            else now = winning->position();
+            start_second();
+            break;
+        case SECOND:
+            again.push_back(1 - points_of(found[0].score));
+            next_second();
             break;
         case TACTIC:
             winning->answer(found[0].moves, found[0].score, second);
@@ -861,6 +864,49 @@ void PlanBuilder::answer(const std::vector<PlanLine>& found) {
             break;
         case DONE: break;
     }
+}
+
+void PlanBuilder::start_second() {
+    const std::vector<PlanLine>& found = lines.expected;
+    MoveList legal;
+    generate_legal_moves(result.start, legal);
+    result.onlyLegal = legal.size() == 1;
+    result.puzzle = result.onlyLegal || (found[0].score.mateIn > 0 && found[0].score.mateIn <= SOON_MATE);
+    if (found.size() > 1) result.ahead = points_of(found[0].score) - points_of(found[1].score);
+    if (result.puzzle || result.ahead < STANDS_OUT) { start_tactic(); return; }
+    stage = SECOND;
+    next_second();
+}
+
+// Looks at the position after each of the best moves, one by one: together
+// they had to share the time, and the second best is easily judged too low.
+void PlanBuilder::next_second() {
+    while (again.size() < lines.expected.size() && !lines.expected[again.size()].moves.empty()) {
+        now = result.start;
+        now.make_move(lines.expected[again.size()].moves[0]);
+        if (!game_over(now)) return;
+        MoveList legal;
+        generate_legal_moves(now, legal);
+        again.push_back(legal.size() == 0 && now.in_check() ? 1 : 0.5);
+    }
+    if (again.size() < 2) { start_tactic(); return; }
+    std::size_t next = 1;
+    for (std::size_t i = 2; i < again.size(); ++i) if (again[i] > again[next]) next = i;
+    result.ahead = std::min(result.ahead, again[0] - again[next]);
+    result.puzzle = result.ahead >= STANDS_OUT;
+    start_tactic();
+}
+
+void PlanBuilder::start_tactic() {
+    // Is there a clear win? Its story is told as after any other move, with
+    // the last move in front (see explain.h).
+    const std::vector<PlanLine>& found = lines.expected;
+    if (beforeStart) winning.emplace(*beforeStart, std::vector<Move>{lastMove});
+    else winning.emplace(result.start, std::vector<Move>{});
+    stage = TACTIC;
+    winning->answer(found[0].moves, found[0].score, found.size() > 1 ? std::optional(found[1].score) : std::nullopt);
+    if (winning->done()) answer_tactic();
+    else now = winning->position();
 }
 
 void PlanBuilder::answer_tactic() {
@@ -911,10 +957,40 @@ void PlanBuilder::next_play() {
     finish();
 }
 
+// Does the best move win something, however the position is played out? If it
+// takes back, what was lost before counts too: that alone wins nothing.
+void PlanBuilder::find_prize() {
+    const Move best = result.line[0];
+    const bool takesBack = beforeStart && lastMove.is_capture() && best.to() == lastMove.to();
+    const int first = beforeStart && (takesBack || !lastMove.is_capture()) ? 1 : 0;
+    if (result.score.mateIn > 0 && result.score.mateIn <= SOON_MATE) {
+        result.prize = tell(result.start, lines.expected[0].moves, 0);
+        result.prizeLine = lines.expected[0].moves;
+        if (!result.prize.mateIn) result.prize = {};
+        return;
+    }
+    std::vector<Move> shown;
+    for (const auto& played : lines.played) {
+        std::vector<Move> line = played;
+        if (line.size() > 9) line.resize(9);  // soon, or it's not what the move is for
+        line = to_quiet_end(result.start, line);
+        if (first) line.insert(line.begin(), lastMove);
+        if (material_won(first ? *beforeStart : result.start, line, first) < PRIZE) return;
+        if (shown.empty()) shown = line;
+    }
+    if (shown.empty()) return;
+    result.prize = tell(first ? *beforeStart : result.start, shown, first);
+    if (!result.prize.empty()) result.prizeLine.assign(shown.begin() + first, shown.end());
+}
+
 void PlanBuilder::finish() {
     for (const Play& p : plays) (p.best ? lines.played : lines.others).push_back(p.moves);
     result.line = plays[0].moves;
     result.played = lines.played;
+    std::vector<std::vector<Move>> all = lines.played;
+    all.insert(all.end(), lines.others.begin(), lines.others.end());
+    if (!result.puzzle) result.themes = find_themes(result.start, result.side, all);
+    if (result.tactic.empty()) find_prize();
     result.ideas = choose_ideas(result.start, lines);
     // (With a tactic, what is won has been said already.)
     std::erase_if(result.ideas, [&](const Idea& i) {

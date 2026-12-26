@@ -443,11 +443,6 @@ MainWindow::MainWindow(const QString& engineProgram) {
     connect(planner, &Planner::progress, planPanel, &PlanPanel::show_progress);
     connect(planner, &Planner::explained, planPanel, &PlanPanel::show_explaining);
     connect(planner, &Planner::ready, this, &MainWindow::show_plan);
-    connect(planner, &Planner::valued, this, [this] {
-        const GamePlan* plan = planner->find(board, planSide);
-        if (!plan) plan = planner->find(board, opposite(planSide));
-        if (plan) planPanel->show_worths(*plan);
-    });
     connect(planner, &Planner::failed, this, [this](const QString& reason) { planPanel->show_message("No plan. " + reason); });
 
     studier = new Studier(engineProgram, this);
@@ -528,8 +523,8 @@ MainWindow::MainWindow(const QString& engineProgram) {
     movesColumn->addWidget(movesWidget, 1);  // the moves take the spare height
     movesColumn->addLayout(fenRow);
 
-    // ---- The review, under the engine: the graph, and a card with what the
-    // review says about the move on the board ----
+    // ---- The review, under the tabs: a card with what the review says about
+    // the move on the board, and the graph ----
     reviewCard = new QFrame;
     reviewCard->setObjectName("card");
     auto* cardRow = new QHBoxLayout(reviewCard);

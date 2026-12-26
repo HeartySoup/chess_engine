@@ -9,6 +9,7 @@
 #include "evaluate.h"
 #include "explain.h"
 #include "move.h"
+#include "theme.h"
 
 // ---------------------------------------------------------------------------
 // The game plan: what a side should be trying to do in a position, in words
@@ -166,7 +167,24 @@ extern const double WEAKNESS_LIKELY;
 bool goes_for(const std::vector<Board>& at, Color owner, Square s, bool pawn);
 
 // The whole plan for one side.
+//
+// There are two kinds of positions, and they need different explanations. In
+// some, one move stands out: like in a puzzle, there's something to find, and
+// everything else is clearly worse. In the others several moves are fine, and
+// what counts is where the pieces should go: the plan is a target (theme.h).
 struct GamePlan {
+    // One move stands out: the next best is worse by at least STANDS_OUT, at
+    // first sight and at a second look, move by move. Or it mates soon, or there
+    // is no other legal move.
+    bool puzzle = false;
+    double ahead = 0;             // by how much it stands out, in points (0 to 1)
+    bool onlyLegal = false;
+    // What the best move wins, if `tactic` has nothing: at least a rook for a
+    // piece, each time the position was played out, or a mate soon. Other moves
+    // may be about as good.
+    LineStory prize;
+    std::vector<Move> prizeLine;
+    std::vector<Theme> themes;    // the possible targets, the surest first
     Color side = WHITE;
     // The position the plan starts from, with the side to move. If it was the
     // other side's turn, that's after its best move.
@@ -220,18 +238,28 @@ public:
     const GamePlan& plan() const { return result; }
 
     // How long the engine looks. The measurements were made with these.
-    static constexpr int LOOK = 1000000, CLOSER = 200000;
+    static constexpr int LOOK = 1000000, CLOSER = 200000, SECOND_LOOK = 800000;
+    // About a pawn in an even game. Of the moves that stood out by this much in
+    // 780 games between people, Stockfish agreed on 91%; with the first look
+    // alone it was 79%.
+    static constexpr double STANDS_OUT = 0.12;
+    static constexpr int SOON_MATE = 5;  // moves
+    static constexpr int PRIZE = 180;    // centipawns
     static constexpr int PLAY[] = {100000, 50000, 200000};  // per move, each time the best move is played out
     static constexpr int PLAY_OTHER = 100000;
     static constexpr int PLIES = 12;                        // how far
 
 private:
-    enum Stage { REPLY, FIRST_LOOK, TACTIC, THREAT, PLAY_OUT, DONE };
+    enum Stage { REPLY, FIRST_LOOK, SECOND, TACTIC, THREAT, PLAY_OUT, DONE };
     void start_plan();     // the side is to move in result.start
+    void start_second();   // does the best move really stand out?
+    void next_second();
+    void start_tactic();
     void answer_tactic();  // the winning line is complete
     void start_threat();
     void answer_threat();
     void start_play();
+    void find_prize();
     void next_play();      // sets up the next line to play out, or finishes
     void finish();
 
@@ -245,6 +273,7 @@ private:
     struct Play { std::vector<Move> moves; int nodes; bool best; };
     std::vector<Play> plays;
     std::size_t playing = 0;
+    std::vector<double> again;  // what each of the best moves is worth at the second look
 };
 
 // "Your knight can go to d5" as someone else would tell it: "White's knight

@@ -53,7 +53,8 @@ set(CORE_FILES
     src/habits.cpp
     src/position_facts.cpp
     src/move_facts.cpp
-    src/theme.cpp src/theme.h
+    src/theme.cpp
+    src/plan_story.cpp
     src/commentary.cpp
     src/squares.cpp
     src/causes.cpp
@@ -145,6 +146,8 @@ add_fast_program(test_habits tests/test_habits.cpp)
 add_test(NAME habits COMMAND test_habits)
 add_fast_program(test_commentary tests/test_commentary.cpp)
 add_test(NAME commentary COMMAND test_commentary)
+add_fast_program(test_plan_story tests/test_plan_story.cpp)
+add_test(NAME plan_story COMMAND test_plan_story)
 add_executable(test_setup tests/test_setup.cpp)
 target_link_libraries(test_setup PRIVATE chess_core)
 add_test(NAME setup COMMAND test_setup)
@@ -177,6 +180,9 @@ add_fast_program(study_check tools/study_check.cpp)
 add_fast_program(habit_check tools/habit_check.cpp)
 # What the explanation of a position says (src/commentary.h), checked with Stockfish.
 add_fast_program(commentary_check tools/commentary_check.cpp)
+# ... what the Plan tab tells (src/plan_story.h), and its targets (src/theme.h).
+add_fast_program(story_check tools/story_check.cpp)
+add_fast_program(theme_check tools/theme_check.cpp)
 # ... and which patterns on the board (src/causes.h) go with which ideas.
 add_fast_program(cause_study tools/cause_study.cpp)
 add_fast_program(cause_model tools/cause_model.cpp)

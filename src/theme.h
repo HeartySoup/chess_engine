@@ -59,15 +59,18 @@ struct Theme {
     std::vector<Role> roles;
     Bitboard helpers = 0;          // own pieces that work for it already, where they stand
     double lift = 0;               // how far above chance, in standard deviations
+    double sure = 0;               // how likely it's right, from the numbers below: see find_themes
     double often = 0;              // in what part of the lines the side goes for it
     bool now = false;              // the best move itself serves it
 };
 const char* theme_name(Theme::Kind k);  // "weak square"
 
-// All targets for `side`, the one that's served most above chance first. Each
-// line starts at `start`, whoever is to move there.
+// All targets for `side`, the surest first. Each line starts at `start`. How
+// sure is measured: how often much stronger play from the same position went
+// for the target as well (tools/theme_check).
 std::vector<Theme> find_themes(const Board& start, Color side, const std::vector<std::vector<Move>>& lines);
 // Is it sure enough to be told as the plan?
+constexpr double THEME_CLEAR = 0.6;
 bool is_clear(const Theme& t);
 
 // How much one line serves the theme: all of its moves that do, each counted

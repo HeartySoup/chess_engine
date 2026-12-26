@@ -245,11 +245,18 @@ LineStory tell(const Board& start, const std::vector<Move>& line, int firstAttac
             net[t] -= both;
             net[other] += both;
         }
-        std::string gains, losses, newPieces;
+        std::vector<std::string> gained, lost;
         for (int t = QUEEN; t >= PAWN; --t) {
-            if (net[t] > 0) gains += (gains.empty() ? "" : " and ") + count_of(PieceType(t), net[t]);
-            if (net[t] < 0) losses += (losses.empty() ? "" : " and ") + count_of(PieceType(t), -net[t]);
+            if (net[t] > 0) gained.push_back(count_of(PieceType(t), net[t]));
+            if (net[t] < 0) lost.push_back(count_of(PieceType(t), -net[t]));
         }
+        const auto listed = [](const std::vector<std::string>& parts) {  // "a, b and c"
+            std::string s;
+            for (std::size_t i = 0; i < parts.size(); ++i) s += (i == 0 ? "" : i + 1 == parts.size() ? " and " : ", ") + parts[i];
+            return s;
+        };
+        const std::string gains = listed(gained), losses = listed(lost);
+        std::string newPieces;
         for (int t = QUEEN; t >= KNIGHT; --t)
             if (made[t]) newPieces += (newPieces.empty() ? "" : " and ") + std::string(made[t] == 1 ? "a new " : "two new ") + piece_word(PieceType(t)) + (made[t] == 1 ? "" : "s");
         // "wins a rook", "gets a new queen", "wins a rook and gets a new queen", "... for a knight"

@@ -316,7 +316,8 @@ static void plan_test(Ui& ui) {
     CHECK(planner->running()); CHECK(tabs->tabText(tabs->currentIndex()) == "Plan"); CHECK(ui.shows("Playing the position out"));
     CHECK(planned());
     std::printf("a plan in %.1f s\n", timer.elapsed() / 1000.0);
-    CHECK(headline() == "White is winning."); CHECK(ui.shows("White wins the queen")); CHECK(ui.shows("Nd5+ forks the king and the queen"));
+    CHECK(headline() == "One move stands out: 1. Nd5+"); CHECK(w_text("planKind").startsWith("Puzzle")); CHECK(ui.shows("White wins the queen")); CHECK(ui.shows("Nd5+ forks the king and the queen"));
+    CHECK(visible("What to notice")); CHECK(ui.shows("can be attacked at the same time")); CHECK(visible("The solution"));
     CHECK(!parts().empty());
     // A click shows it on the board, another one takes it away.
     ui.button("Engine")->click();  // its arrows would change the picture meanwhile
@@ -327,15 +328,15 @@ static void plan_test(Ui& ui) {
     // Another position: the plan and the marks are gone, and come back with it.
     ui.drag("c3", "d5"); CHECK(headline().isEmpty()); CHECK(parts().empty());
     ui.back(); run_for(600);  // (the knight slides back)
-    CHECK(headline() == "White is winning."); CHECK(ui.board->grab().toImage() == before);
+    CHECK(headline() == "One move stands out: 1. Nd5+"); CHECK(ui.board->grab().toImage() == before);
     CHECK(!planner->running());
 
     // For the side that isn't to move: the plan after the other's move.
     CHECK(ui.window.open_text("1. e4 e5 2. Nf3 Nc6 3. Bb5 a6 4. Ba4 Nf6 5. O-O Be7")); ui.action("To the end")->trigger();
     ui.button("Plan for Black")->click(); CHECK(planned());
-    CHECK(ui.shows("It's White's turn, so this is the plan after the best move, 6. "));
+    CHECK(ui.shows("After the best move, 6. "));
     CHECK(!headline().isEmpty()); ui.picture("plan_black");
-    ui.button("Plan for White")->click(); CHECK(planned()); CHECK(!visible("It's White's turn")); ui.picture("plan_white");
+    ui.button("Plan for White")->click(); CHECK(planned()); CHECK(!w_text("planKind").contains("After the best move")); ui.picture("plan_white");
     shown_whole("Ruy Lopez");
     const QSize size = ui.window.size();
     for (int width : {1000, 1200, 1300, 1375, 1500, 1920}) {
@@ -345,38 +346,17 @@ static void plan_test(Ui& ui) {
     ui.window.resize(size); run_for(80);
     std::printf("Ruy Lopez, White: %s\n", headline().toStdString().c_str());
     for (QWidget* w : parts()) std::printf("  %s\n", said(w).toStdString().c_str());
-    // Ideas are cards, with a reason where there is a proven one: always the
-    // reason first, then the idea, then the moves.
-    int cards = 0, reasons = 0;
-    for (QWidget* w : parts()) {
-        if (qobject_cast<QLabel*>(w) || w->findChild<QLabel*>("cardText")) continue;
-        ++cards;
-        const bool because = w->findChild<QLabel*>("cardBecause");
-        reasons += because;
-        CHECK(w->findChildren<QLabel*>("cardSo").size() == 1);
-        CHECK(w->findChildren<QLabel*>("cardTag")[0]->text() == (because ? "Because" : "Aim"));
-        CHECK(w->findChildren<QLabel*>("cardBecause").size() <= 3);
-    }
-    CHECK(cards > 0); CHECK(reasons > 0);
-    // First what the best move is for. What the ideas are worth comes in one
-    // after the other, without touching what is chosen.
-    CHECK(visible("The bigger idea behind 6. ") || visible("What 6. "));
-    // The explanation of the position: what the best move is for, and why not another.
-    CHECK(visible("What each side has")); CHECK(visible("Why 6. ")); CHECK(visible("Why not something else?")); CHECK(!w_text("cardText").isEmpty());
-    press(parts()[0], QPointF(5, 5));
-    CHECK(planner->valuing()); CHECK(wait_until([&] { return !planner->valuing(); }, 120000)); run_for(150);
-    CHECK(parts()[0]->property("chosen").toBool()); press(parts()[0], QPointF(5, 5));
-    int worths = 0;
-    for (QLabel* l : tabs->currentWidget()->findChildren<QLabel*>("cardWorth")) {
-        if (!l->isVisible()) continue;
-        ++worths;
-        CHECK(l->text().startsWith("Without it") || l->text().startsWith("Not much") || l->text().startsWith("It comes"));
-        std::printf("  worth: %s\n", l->text().toStdString().c_str());
-    }
-    CHECK(worths > 0); shown_whole("with the worths"); ui.picture("plan_worth");
+    // A quiet position: one title, a few parts, and not a list of everything.
+    CHECK(w_text("planKind").startsWith("Positional plan")); CHECK(visible("How it could go"));
+    CHECK(visible("How it starts") || visible("The best move now"));
+    CHECK(int(parts().size()) <= 8);
+    int headings = 0;
+    for (QLabel* l : tabs->currentWidget()->findChildren<QLabel*>("heading")) headings += l->isVisible();
+    CHECK(headings <= 4);
+    ui.picture("plan_positional");
     // A click on a label inside a card is a click on the card.
     for (QWidget* w : parts())
-        if (auto* inside = w->findChild<QLabel*>("cardSo")) {
+        if (auto* inside = w->findChild<QLabel*>("cardText")) {
             const QImage plain = ui.board->grab().toImage();
             press(inside, QPointF(5, 5)); CHECK(ui.board->grab().toImage() != plain); CHECK(w->property("chosen").toBool());
             ui.picture("plan_card");
@@ -396,30 +376,23 @@ static void plan_test(Ui& ui) {
     ui.back(); ui.button("Plan for White")->click(); run_for(100); CHECK(planner->running());
     ui.back(); CHECK(!planner->running()); run_for(300); CHECK(headline().isEmpty());
     ui.button("Plan for Black")->click(); run_for(50); ui.button("Plan for White")->click(); CHECK(planned()); CHECK(!headline().isEmpty());
-    // Black's pawn on d6 is backward, and d5 a hole. Both sides are told so,
-    // as an idea or as a weak point, and a click marks the square.
+    // Both sides of a Sveshnikov: a click on any part that has squares marks them.
     ui.load("r1bqk2r/5ppp/p1np1b2/1p1Np3/4P3/N1P5/PP3PPP/R2QKB1R b KQkq - 0 11");
     for (const char* side : {"Plan for Black", "Plan for White"}) {
         ui.button(side)->click(); CHECK(planned());
-        std::printf("Sveshnikov, %s\n", side);
-        int about = -1, n = 0;
-        for (QWidget* w : parts()) {
-            const QString text = said(w);
-            std::printf("  %s\n", text.toStdString().c_str());
-            if (text.contains("weak point") || text.contains("d6") || text.contains("d5")) about = n;
-            ++n;
-        }
-        CHECK(about >= 0);
+        std::printf("Sveshnikov, %s: %s\n", side, headline().toStdString().c_str());
+        for (QWidget* w : parts()) std::printf("  %s\n", said(w).toStdString().c_str());
+        CHECK(!headline().isEmpty()); CHECK(!parts().empty()); shown_whole("Sveshnikov");
         const QImage plain = ui.board->grab().toImage();
-        if (about >= 0) { press(parts()[about], QPointF(5, 5)); CHECK(ui.board->grab().toImage() != plain); }
-        ui.picture(side == std::string("Plan for Black") ? "plan_weak_black" : "plan_weak_white");
+        press(parts().back(), QPointF(5, 5)); CHECK(ui.board->grab().toImage() != plain);
+        ui.picture(side == std::string("Plan for Black") ? "plan_sveshnikov_black" : "plan_sveshnikov_white");
     }
     // Nothing to plan when the game is over.
     ui.load("R5k1/5ppp/8/8/8/8/8/6K1 b - - 0 1"); ui.button("Plan for White")->click(); CHECK(planned()); CHECK(ui.shows("there's nothing to plan"));
     // Without an engine it says so, and the next one works.
     ui.load("8/2q1k1pp/8/8/8/2N5/PP3PPP/7K w - - 0 1"); ui.button("Plan for White")->click(); run_for(200);
     planner->findChild<QProcess*>()->kill(); CHECK(wait_until([&] { return ui.shows("No plan. "); }));
-    ui.button("Plan for White")->click(); CHECK(planned()); CHECK(headline() == "White is winning.");
+    ui.button("Plan for White")->click(); CHECK(planned()); CHECK(headline() == "One move stands out: 1. Nd5+");
     ui.button("Engine")->click();
     tabs->setCurrentIndex(0);
 }
@@ -540,6 +513,18 @@ static void layout_test(Ui& ui) {
     CHECK(wait_until([&] { return ui.label_text("explanation").startsWith("Black"); }, 30000));
     run_for(1500);
     for (int tab = 0; tab < 4; ++tab) { tabs->setCurrentIndex(tab); check(("explained_" + std::to_string(tab)).c_str()); }
+    // The buttons of the tabs stay where they are, whatever is shown with them:
+    // the review's card and graph are under the tabs, and only where they belong.
+    auto* graph = ui.window.findChild<ReviewGraph*>();
+    std::vector<QPoint> places;
+    for (int tab = 0; tab < tabs->count(); ++tab) {
+        tabs->setCurrentIndex(tab); run_for(80);
+        places.push_back(tabs->tabBar()->mapTo(&ui.window, QPoint(0, 0)));
+        CHECK(places.back() == places[0]);
+        CHECK(graph->isVisible() == (tab < 2));
+        if (tab < 2) CHECK(graph->mapTo(&ui.window, QPoint(0, 0)).y() > tabs->mapTo(&ui.window, QPoint(0, tabs->height() - 1)).y());
+    }
+    tabs->setCurrentIndex(0);
     quiet_test(ui);
     check("explained_quiet");
     // The plan.
@@ -550,8 +535,6 @@ static void layout_test(Ui& ui) {
     ui.button("Plan for White")->click();
     CHECK(wait_until([&] { return !ui.window.findChild<Planner*>()->running(); }, 60000)); run_for(50);
     check("plan");
-    CHECK(wait_until([&] { return !ui.window.findChild<Planner*>()->valuing(); }, 120000)); run_for(50);
-    check("plan_worth");
     tabs->setCurrentIndex(0);
 }
 
@@ -569,13 +552,14 @@ static void cards_test(Ui& ui) {
         plan.start.set_fen("r1bqk2r/1pppbppp/p1n2n2/4p3/B3P3/5N2/PPPP1PPP/RNBQ1RK1 w kq - 0 6");
         std::string error;
         plan.line = {parse_san(plan.start, "d4", error)};
-        for (int i = int(random() % 4); i >= 0; --i) {
-            Idea idea{};
-            idea.goal = "Get your last pieces into the game"; idea.how = "10. Nxc3"; idea.weight = random() % 2;
-            for (int r = int(random() % 4); r > 0; --r) idea.because.push_back(Reason{.text = "Your rooks don't protect each other yet: there are pieces between them"});
-            plan.ideas.push_back(idea);
+        plan.puzzle = random() % 2;
+        if (random() % 3) {
+            Theme theme{};
+            theme.kind = Theme::SQUARE; theme.side = BLACK; theme.sure = 0.9;
+            theme.title = "Put pressure on the half-open d-file"; theme.because = "There's no pawn of Black's own in the way, so a rook there looks at the pawn on d2.";
+            for (int n = int(random() % 5); n > 0; --n) theme.roles.push_back({Square(57), "Knight b8", random() % 2 ? "goes to d5 by way of e7 and f6, where no pawn can chase it away any more" : "castles", {}, 1, 1});
+            plan.themes.push_back(theme);
         }
-        plan.purpose = int(random() % 2) - 1;
         for (int n = int(random() % 3); n > 0; --n) { panel->show_progress(0.5); for (int k = int(random() % 3); k > 0; --k) QCoreApplication::processEvents(); }
         // The explanation, with as many parts of each kind as may come.
         using Part = Commentary::Part;
@@ -591,7 +575,6 @@ static void cards_test(Ui& ui) {
         panel->show_plan(plan, random() % 4 ? &why : nullptr);
         panel->show_explaining(0.5);
         for (int k = int(random() % 3); k > 0; --k) QCoreApplication::processEvents();
-        if (random() % 2) panel->show_worths(plan);
         QCoreApplication::processEvents();  // at once: a user would see it otherwise
         int here = 0;
         for (QLabel* l : panel->findChildren<QLabel*>()) here += l->isVisible() && l->wordWrap() && l->height() < l->heightForWidth(l->width());
