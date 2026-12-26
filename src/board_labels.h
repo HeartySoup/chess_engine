@@ -22,11 +22,22 @@
 // The reason that is easily missed goes into `hidden`: a pawn that seems to
 // protect something, but can't, because it's pinned.
 //
-// The facts are true, but do they matter? In 419 positions from games, played on
-// by Stockfish, a target piece was taken in 21% (a piece without any label: 3%), a
-// target pawn in 11% (3%), a pinned piece in 26%, a trapped one in 19%, a weak
-// pawn in 16%. But a loose piece only in 2%, so those are shown only when a
-// puzzle is about them. (tools/label_check)
+// The facts are true, but do they matter? In 1,200 positions from games that
+// were never used for anything else, played on by Stockfish for 12 moves (6 of
+// each side), this often a labelled piece was taken:
+//
+//   pieces   target 22%, pinned 36%, trapped 18%, attacker 17%, unstable 11%
+//            (without any label: 3%)
+//   pawns    target 12%, weak 15%, overextended 25%, tension 33%, cramping 7%
+//            (without any label: 3%)
+//
+// A pawn break was played in 18%, an unstable piece chased away by that very
+// pawn in 26%, and the waiting rook went to its file in 19%.
+//
+// A loose piece is taken in 3%, no more than any other, so those are shown only
+// when a puzzle is about them. Tried out and left away, for the same reason: a
+// knight on the rim, doubled and isolated pawns, the base of a pawn chain,
+// pieces still at home. (tools/label_check)
 // ---------------------------------------------------------------------------
 struct BoardLabel {
     enum Kind {
@@ -45,6 +56,17 @@ struct BoardLabel {
         PASSED_PAWN,    // no enemy pawn can stop it
         EXPOSED_KING,   // little stands between it and the enemy pieces
         WEAK_SQUARE,    // a square that can't be guarded, or only seems to be
+        TENSION,        // a pawn that an enemy pawn can take, and the other way round
+        OVEREXTENDED,   // a pawn that went far ahead, and no pawn protects it
+        CRAMPING,       // the same, but protected: it takes room away
+        UNSTABLE,       // a pawn can chase it away
+        ATTACKER,       // it aims at squares next to the enemy king
+        KINGS_GUARD,    // it protects the squares next to its king
+        PAWN_BREAK,     // this pawn can go and attack an enemy pawn
+        FUTURE_PASSER,  // it can become a passed pawn: nothing stands in front, and it has enough help
+        FREE_FILE,      // a rook that can go to an open file
+        FORK_SQUARE,    // from here two things can be attacked at once           (tried out)
+        LINED_UP,       // two pieces on one line: attack one, win the other      (tried out)
         COUNT
     } kind;
     Square square;

@@ -6,6 +6,7 @@
 #include "board.h"
 #include "board_study.h"
 #include "commentary.h"
+#include "label_links.h"
 #include "move.h"
 #include "plan.h"
 
@@ -37,10 +38,11 @@ struct PlanStory {
         std::string heading;
         std::vector<Part> parts;
     };
-    // What stands on the board that leads to the plan (board_labels.h): four at
+    // What stands on the board that leads to the plan (board_labels.h): three at
     // most, the most important first. And what is easily missed about them, in
     // one sentence.
     std::vector<BoardLabel> labels;
+    std::vector<LabelLink> links;  // one for each of them: what the plan does about it (label_links.h)
     Part hidden;
     std::string meaning;   // of the title's idea: what it is, when it works, when it fails. Or empty
     std::string score;     // "White is a little better."
@@ -55,6 +57,8 @@ struct PlanStory {
 // `study`: what was tried out on the board (board_study.h), or nothing.
 PlanStory tell_plan(const GamePlan& plan, const Commentary* why, const BoardStudy* study = nullptr);
 
+// What the plan does about any label of its position, chosen for the story or not.
+LabelLink plan_link(const GamePlan& plan, const BoardLabel& label);
 // "Pinned", and "knight on f6"; or "Weak pawn", and "d5": the label and what it's about.
 std::string label_piece(const Board& b, const BoardLabel& l);
 // Those that are shown before there's a plan: what matters most, `most` of them.

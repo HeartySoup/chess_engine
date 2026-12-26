@@ -18,6 +18,7 @@
 //
 //   label_check GAMES [--skip N] [--positions N] [--threads N] [--show] [--places] [--no-sf]
 
+#include <algorithm>
 #include <atomic>
 #include <cstdio>
 #include <cstdlib>
@@ -112,6 +113,7 @@ int main(int argc, char** argv) {
                 };
                 // Its play from here: what is taken, what moves, where pieces go.
                 Bitboard taken = 0, moved = 0, visited[2] = {0, 0};
+                std::vector<Move> played;
                 if (sf) {
                     Board at = b;
                     Bitboard still = b.occupied();
@@ -119,6 +121,7 @@ int main(int argc, char** argv) {
                         const auto lines = sf->look(at, SF_PLAY);
                         if (lines.empty() || lines[0].moves.empty()) break;
                         const Move m = lines[0].moves[0];
+                        played.push_back(m);
                         if (m.is_capture() && (still & square_bb(m.to()))) taken |= square_bb(m.to());
                         if (still & square_bb(m.from())) moved |= square_bb(m.from());
                         if (type_of(at.piece_on(m.from())) != PAWN) visited[at.side_to_move()] |= square_bb(m.to());
@@ -209,6 +212,12 @@ int main(int argc, char** argv) {
                         ++f.all; f.right += (taken >> q) & 1;
                         auto& g = factsHere["(none)" + type + ": moved"];
                         ++g.all; g.right += (moved >> q) & 1;
+                    }
+                // What the label says could be played: is it?
+                for (const BoardLabel& l : study.labels)
+                    if (sf && !l.moves.empty() && (l.kind == BoardLabel::PAWN_BREAK || l.kind == BoardLabel::UNSTABLE || l.kind == BoardLabel::FREE_FILE || l.kind == BoardLabel::FORK_SQUARE || l.kind == BoardLabel::LINED_UP)) {
+                        auto& f = factsHere[std::string(label_name(l.kind)) + ": that move is played"];
+                        ++f.all; f.right += std::find(played.begin(), played.end(), l.moves[0]) != played.end();
                     }
                 for (const BoardLabel& l : study.labels)
                     if (l.kind == BoardLabel::WEAK_SQUARE) { auto& f = factsHere[l.hidden.empty() ? "Weak square: visited" : "Weak square, hidden reason: visited"]; ++f.all; f.right += (visited[l.good] >> l.square) & 1; }

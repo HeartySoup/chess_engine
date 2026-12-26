@@ -18,22 +18,26 @@
 //       a poisoned pawn, or a protector that is pinned.
 //   Is that square really guarded?   A piece goes there, though a protector
 //       could take it by counting, if that one is pinned.
+//   Can two things be attacked at once?   A move that forks two pieces, or
+//       attacks one with another behind it on the same line, is played.
 //   Where should it stand?    Each piece is put on other squares that it could
 //       get to. If it's worth much more there, it's misplaced now.
 //   Why not this?             Ideas that look good at first sight (take
 //       something, jump to a weak square, fork two pieces) are played. If one
 //       fails, the other side's answer is the reason.
 //
-// How often it's true, in 419 positions from games that were never used for
+// How often it's true, in 1,200 positions from games that were never used for
 // anything else, asked of Stockfish (tools/label_check says what counts as true):
 //
-//   hanging                         94% of 217
-//   badly guarded                   97% of 60
-//   poisoned                       all of 15
-//   only seems to be guarded        85% of 13   (few, so not much is proven)
-//   misplaced                       85% of 393
-//   the idea fails                  91% of 412
-//     what is said to be lost, is   88% of 248
+//   hanging                         95% of 622
+//   badly guarded                   86% of 184
+//   poisoned                        93% of 42
+//   only seems to be guarded        97% of 36
+//   misplaced                       84% of 1170
+//   fork square                     92% of 39
+//   lined up                        10 of 11   (few, so not much is proven)
+//   the idea fails                  93% of 1087
+//     what is said to be lost, is   89% of 694
 //
 // It takes 6 million nodes for a position.
 //
@@ -99,6 +103,7 @@ private:
     void try_captures();
     std::string why_no_taking_back(const Board& at, Move takes, std::vector<Move>& line);
     void try_squares();
+    void try_shots();
     void try_places();
     void try_ideas();
 

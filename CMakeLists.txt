@@ -63,6 +63,7 @@ set(CORE_FILES
     src/setup.cpp
     src/board_labels.cpp
     src/board_study.cpp
+    src/label_links.cpp
     src/meanings.cpp
 )
 add_library(chess_core STATIC ${CORE_FILES})
@@ -190,6 +191,7 @@ add_fast_program(story_check tools/story_check.cpp)
 add_fast_program(theme_check tools/theme_check.cpp)
 # ... the words that pieces and squares get (src/board_labels.h, src/board_study.h).
 add_fast_program(label_check tools/label_check.cpp)
+add_fast_program(link_check tools/link_check.cpp)
 # ... and which patterns on the board (src/causes.h) go with which ideas.
 add_fast_program(cause_study tools/cause_study.cpp)
 add_fast_program(cause_model tools/cause_model.cpp)

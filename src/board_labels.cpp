@@ -6,6 +6,7 @@
 #include "move_facts.h"
 #include "movegen.h"
 #include "position_facts.h"
+#include "search.h"
 #include "squares.h"
 #include "words.h"
 
@@ -177,6 +178,90 @@ struct Finder {
         }
     }
 
+    // Pawns that meet, pawns far ahead, and pieces near the kings. Each of these
+    // was tried on 2,000 positions first: see board_labels.h.
+    void pawns() {
+        const Bitboard all = b.pieces(PAWN);
+        for (Color c : {WHITE, BLACK}) {
+            const Color them = opposite(c);
+            const Bitboard own = b.pieces(c, PAWN), guarded = pawn_attacks_of(b, c);
+            for (Bitboard p = own; p;) {
+                const Square s = pop_lsb(p);
+                const bool passed = is_passed(b, c, s), held = (guarded & square_bb(s)) != 0;
+                if (const Bitboard foes = pawn_attacks(c, s) & b.pieces(them, PAWN); foes && exchange(b, s, them) < A_PAWN)
+                    add(BoardLabel::TENSION, s, them, 20, "It and the " + piece_on_text(b, lsb(foes)) + " can take each other.", "", foes);
+                if (relative_rank(c, s) >= 4 && !passed) {
+                    if (!held) add(BoardLabel::OVEREXTENDED, s, them, 25, "It's far ahead, and no pawn protects it.");
+                    else add(BoardLabel::CRAMPING, s, c, 16, "It stands in " + name_of(them) + "'s half, and the " + piece_on_text(b, lsb(pawn_attacks(them, s) & own)) + " protects it.", "", pawn_attacks(them, s) & own);
+                }
+                if (!passed && !(file_bb(file_of(s)) & ahead_of(c, s) & all)) {
+                    const Bitboard near = neighbour_files(s), help = near & own, stop = near & ahead_of(c, s) & b.pieces(them, PAWN);
+                    if (help && std::popcount(help) >= std::popcount(stop))
+                        add(BoardLabel::FUTURE_PASSER, s, c, 14 + 2.0 * relative_rank(c, s), "No pawn stands in front of it, and it has as many helpers next to it as " + name_of(them) + " has pawns to stop it.", "", help | stop);
+                }
+            }
+        }
+    }
+
+    void near_kings() {
+        if (b.game_phase() < 12) return;
+        for (Color c : {WHITE, BLACK}) {
+            const Color them = opposite(c);
+            const Square k = b.king_square(c);
+            const Bitboard ring = king_attacks(k) | square_bb(k);
+            for (Bitboard p = b.pieces(them) & ~b.pieces(PAWN) & ~b.pieces(KING); p;) {
+                const Square s = pop_lsb(p);
+                const Bitboard hits = attacks_from(b, s) & ring;
+                if (const int n = std::popcount(hits); n >= 2) add(BoardLabel::ATTACKER, s, them, 14 + 2.0 * n, "It aims at " + squares_text(hits) + ", next to the king.", "", hits);
+            }
+            if (relative_rank(c, k) != 0 || (file_of(k) > 2 && file_of(k) < 5)) continue;  // castled, or as good as that
+            for (Bitboard p = b.pieces(c, KNIGHT) | b.pieces(c, BISHOP); p;) {
+                const Square s = pop_lsb(p);
+                if (relative_rank(c, s) == 0 || std::abs(file_of(s) - file_of(k)) > 2 || relative_rank(c, s) > 2) continue;
+                if (const Bitboard guards = attacks_from(b, s) & king_attacks(k); guards) add(BoardLabel::KINGS_GUARD, s, c, 13, "It protects " + squares_text(guards) + ", next to the king.", "", guards);
+            }
+        }
+    }
+
+    // What a side could do with its next move. (Nobody can wait while in check.)
+    void next_moves() {
+        if (b.in_check()) return;
+        for (Color c : {WHITE, BLACK}) {
+            const Color them = opposite(c);
+            Board at = b;
+            if (b.side_to_move() != c) at.make_null_move();
+            MoveList legal;
+            generate_legal_moves(at, legal);
+            Bitboard told = 0;
+            for (Move m : legal) {
+                if (m.is_capture() || m.is_promotion() || type_of(b.piece_on(m.from())) != PAWN || !see_at_least(at, m, 0)) continue;
+                const Bitboard hits = pawn_attacks(c, m.to()) & b.pieces(them);
+                if (const Bitboard foes = hits & b.pieces(PAWN); foes && !(told & square_bb(m.from()))) {
+                    told |= square_bb(m.from());
+                    add(BoardLabel::PAWN_BREAK, m.from(), c, 17, "On " + square_to_string(m.to()) + " it would attack the " + piece_on_text(b, lsb(foes)) + ".", "", foes | square_bb(m.to()));
+                    found.back().moves = {m};
+                }
+                for (Bitboard h = hits & ~b.pieces(PAWN) & ~b.pieces(KING); h;) {
+                    const Square s = pop_lsb(h);
+                    add(BoardLabel::UNSTABLE, s, c, 15 + value_of(b, s) / 200.0, "The " + piece_on_text(b, m.from()) + " can go to " + square_to_string(m.to()) + " and attack it.", "", square_bb(m.from()) | square_bb(m.to()));
+                    found.back().moves = {m};
+                }
+            }
+        }
+        for (Color c : {WHITE, BLACK})
+            for (Bitboard r = b.pieces(c, ROOK); r;) {
+                const Square s = pop_lsb(r);
+                if (!(file_bb(file_of(s)) & b.pieces(PAWN)) || (b.pinned_pieces(c) & square_bb(s))) continue;
+                for (Bitboard t = attacks_from(b, s) & ~b.occupied(); t;) {
+                    const Square to = pop_lsb(t);
+                    if (rank_of(to) != rank_of(s) || (file_bb(file_of(to)) & b.pieces(PAWN)) || b.is_attacked(to, opposite(c))) continue;
+                    add(BoardLabel::FREE_FILE, s, c, 18, "It can go to " + square_to_string(to) + ", and the " + file_text(file_of(to)) + " is open.", "", square_bb(to));
+                    found.back().moves = {Move(s, to)};
+                    break;
+                }
+            }
+    }
+
     // Squares in the camp of `c` where a piece of the other side could stand.
     // (Those that only seem to be guarded need a try: board_study.h.)
     void squares() {
@@ -220,7 +305,9 @@ std::vector<Pin> pins_on(const Board& b, Color c) {
 }
 
 const char* label_name(BoardLabel::Kind k) {
-    constexpr const char* NAMES[] = {"Hanging", "Poisoned", "Badly guarded", "Misplaced", "Target", "Pinned", "Overworked", "Trapped", "Loose", "Stuck", "Strong", "Weak pawn", "Passed pawn", "Exposed king", "Weak square"};
+    constexpr const char* NAMES[] = {"Hanging", "Poisoned", "Badly guarded", "Misplaced", "Target", "Pinned", "Overworked", "Trapped", "Loose", "Stuck", "Strong", "Weak pawn", "Passed pawn", "Exposed king", "Weak square",
+        "Tension", "Overextended", "Cramping", "Unstable", "Attacker", "King's guard", "Pawn break", "Future passer", "Waiting rook", "Fork square", "Lined up"};
+    static_assert(sizeof(NAMES) / sizeof(*NAMES) == std::size_t(BoardLabel::COUNT));
     return NAMES[int(k)];
 }
 
@@ -241,6 +328,17 @@ const char* label_meaning(BoardLabel::Kind k) {
         case BoardLabel::PASSED_PAWN: return "A pawn that no enemy pawn can stop on its way to becoming a queen. The fewer pieces are left, the stronger it is.";
         case BoardLabel::EXPOSED_KING: return "A king with little protection. Checks and threats against it win time for everything else.";
         case BoardLabel::WEAK_SQUARE: return "A square that can't be guarded by a pawn. A piece that settles there, best a knight, is hard to drive away.";
+        case BoardLabel::TENSION: return "Two pawns that can take each other. Trading opens lines, moving past closes the position, and waiting keeps both choices.";
+        case BoardLabel::OVEREXTENDED: return "A pawn that ran ahead of the others. No pawn protects it, so pieces have to, far from home.";
+        case BoardLabel::CRAMPING: return "A protected pawn far in the enemy's half. It takes squares away from the pieces behind it, so the other side wants to attack or trade it.";
+        case BoardLabel::UNSTABLE: return "A piece that a pawn can attack and drive away. Whoever chases it wins time.";
+        case BoardLabel::ATTACKER: return "A piece that aims at squares next to the enemy king. One alone rarely does much; with two or three it gets dangerous.";
+        case BoardLabel::KINGS_GUARD: return "A piece that protects the squares next to its king. It's better not to move or trade it without a reason.";
+        case BoardLabel::PAWN_BREAK: return "A pawn that can attack an enemy pawn by moving up. That's how closed positions are opened: for rooks, bishops, or to break up the enemy's pawns.";
+        case BoardLabel::FUTURE_PASSER: return "No pawn stands in its way, and its neighbours can help it past the others. With a trade or two it becomes a passed pawn.";
+        case BoardLabel::FREE_FILE: return "A rook behind its own pawns, but one move away from a file without pawns. That's where rooks do most.";
+        case BoardLabel::FORK_SQUARE: return "A square from which two things can be attacked at once. Only one of them can be saved.";
+        case BoardLabel::LINED_UP: return "Two pieces on one line. If the front one is attacked and moves away, the one behind it is lost.";
         default: return "";
     }
 }
@@ -278,6 +376,9 @@ std::vector<BoardLabel> board_labels(const Board& b) {
     f.trapped();
     f.position();
     f.squares();
+    f.pawns();
+    f.near_kings();
+    f.next_moves();
     // One pin or fact of a kind per square is enough.
     std::stable_sort(f.found.begin(), f.found.end(), [](const BoardLabel& x, const BoardLabel& y) { return x.weight > y.weight; });
     for (std::size_t i = 0; i < f.found.size(); ++i)

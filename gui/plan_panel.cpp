@@ -36,7 +36,7 @@ protected:
 
 PlanPanel::PlanPanel() {
     auto* column = new QVBoxLayout(this);
-    column->setContentsMargins(0, 12, 0, 0);
+    column->setContentsMargins(0, 8, 0, 0);
     column->setSpacing(8);
     auto* buttons = new QHBoxLayout;
     for (int side : {WHITE, BLACK}) {
@@ -58,7 +58,7 @@ PlanPanel::PlanPanel() {
     inside = new QWidget;
     rows = new QVBoxLayout(inside);
     rows->setContentsMargins(0, 0, 6, 0);
-    rows->setSpacing(6);
+    rows->setSpacing(5);
     auto* scroll = new QScrollArea;
     scroll->setWidget(inside);
     scroll->setWidgetResizable(true);
@@ -120,25 +120,29 @@ void PlanPanel::mark_chosen() {
     else Q_EMIT marks_wanted(0, {});
 }
 
-// Two next to each other: they are short.
-void PlanPanel::add_labels(const GamePlan& plan, const std::vector<BoardLabel>& labels) {
+// What stands on the board, one under the other, each with its answer.
+void PlanPanel::add_labels(const GamePlan& plan, const PlanStory& story) {
     auto* box = new QWidget;
-    auto* grid = new QGridLayout(box);
-    grid->setContentsMargins(0, 0, 0, 0);
-    grid->setSpacing(4);
-    int n = 0;
-    for (const BoardLabel& l : labels) {
-        auto* chip = new LabelChip(QString("<b>%1</b> %2").arg(label_name(l.kind), QString::fromStdString(label_piece(plan.start, l))), l.good == plan.side);
-        chip->setToolTip(label_tip(plan.start, l));
-        chip->pointed = [this, l](bool on) {
-            if (on) Q_EMIT marks_wanted(l.squares, {l.moves.begin(), l.moves.begin() + std::min<std::size_t>(l.moves.size(), 1)});
+    auto* list = new QVBoxLayout(box);
+    list->setContentsMargins(0, 0, 0, 0);
+    list->setSpacing(3);
+    for (std::size_t i = 0; i < story.labels.size(); ++i) {
+        const BoardLabel& l = story.labels[i];
+        const LabelLink& link = story.links[i];
+        // The cause, an arrow, and what the plan does about it.
+        const QString what = QString("<b>%1</b> %2").arg(label_name(l.kind), QString::fromStdString(label_piece(plan.start, l)));
+        const QString then = link.text.empty() ? ": " + QString::fromStdString(l.here).toHtmlEscaped() : QString::fromUtf8(" \u2192 ") + QString::fromStdString(link.text).toHtmlEscaped();
+        auto* chip = new LabelChip(what + then, l.good == plan.side);
+        chip->setToolTip(label_tip(plan.start, l, link.text));
+        // Pointing at it shows both: the squares, and the moves of the plan.
+        std::vector<Move> moves = link.moves;
+        if (moves.empty() && !l.moves.empty()) moves = {l.moves[0]};
+        chip->pointed = [this, l, moves](bool on) {
+            if (on) Q_EMIT marks_wanted(l.squares, moves);
             else mark_chosen();
         };
-        grid->addWidget(chip, n / 2, n % 2);
-        ++n;
+        list->addWidget(chip);
     }
-    grid->setColumnStretch(0, 1);
-    grid->setColumnStretch(1, 1);
     rows->addWidget(box);
     box->show();
 }
@@ -199,12 +203,12 @@ void PlanPanel::show_plan(const GamePlan& plan, const Commentary* why, const Boa
 
     // What stands on the board already: in a puzzle that's part of what to notice.
     const auto add_board = [&] {
-        add_labels(plan, story.labels);
+        add_labels(plan, story);
         if (!story.hidden.text.empty()) add_part(QString::fromStdString(story.hidden.text), story.hidden.squares, story.hidden.moves);
     };
     const bool together = puzzle && !story.sections.empty() && story.sections[0].heading == "What to notice";
     if (!story.labels.empty() && !together) {
-        add_heading("What's on the board");
+        add_heading("What's on the board, and what to do about it");
         add_board();
     }
     for (const PlanStory::Section& section : story.sections) {

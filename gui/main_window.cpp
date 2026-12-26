@@ -1061,7 +1061,7 @@ void MainWindow::show_labels() {
     const GamePlan* plan = planner->find(board, planSide);
     if (!plan) plan = planner->find(board, opposite(planSide));
     if (const BoardStudy* study = plan ? planner->study(board, plan->side) : nullptr) {
-        boardWidget->set_tags(board_tags(study->start, study->labels, planPanel->labels(), plan->side, board));
+        boardWidget->set_tags(board_tags(study->start, study->labels, planPanel->labels(), plan->side, board, plan));
         return;
     }
     const std::vector<BoardLabel> labels = board_labels(board);

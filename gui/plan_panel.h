@@ -24,6 +24,7 @@ class QVBoxLayout;
 //
 // It only shows. MainWindow has the plan made, and draws on the board.
 // ---------------------------------------------------------------------------
+struct PlanStory;
 class PlanPanel : public QWidget {
     Q_OBJECT
 
@@ -57,7 +58,7 @@ private:
     // A part of the plan that can be clicked.
     void add_part(const QString& text, Bitboard squares, const std::vector<Move>& moves);
     void add_row(const QString& tag, const QString& text, Bitboard squares, const std::vector<Move>& moves, int tagWidth);
-    void add_labels(const GamePlan& plan, const std::vector<BoardLabel>& labels);
+    void add_labels(const GamePlan& plan, const PlanStory& story);
     void mark_chosen();  // on the board: the chosen part, or nothing
     // Shows `squares` and `moves` on the board while this part is chosen.
     void make_clickable(QWidget* part, std::function<void()>& clicked, Bitboard squares, const std::vector<Move>& moves);

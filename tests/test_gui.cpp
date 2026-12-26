@@ -432,6 +432,8 @@ static void plan_test(Ui& ui, bool first = true, bool second = true) {
     CHECK(seen > 0);
     // Much to say: a threat, labels, the plan after that, and an idea that fails. It still fits without scrolling.
     ui.load("r3k2r/p3bp2/2p4p/1p3bp1/Q3p1n1/2NqP1P1/PP1B1PBP/2RR2K1 w kq b6 0 18"); ui.button("Plan for White")->click(); CHECK(planned());
+    // Each label is told with what the plan does about it: in the row, and for whoever points at it.
+    if (!chips().empty()) { CHECK(chips()[0]->text().contains("Hanging") && chips()[0]->text().contains(QString::fromUtf8("\u2192 18. "))); CHECK(chips()[0]->toolTip().contains("In the plan:")); }
     labelled(); CHECK(chips().size() >= 2); shown_whole("much to say"); ui.picture("plan_much");
     for (QScrollArea* area : tabs->currentWidget()->findChildren<QScrollArea*>()) {
         std::printf("too long by %d\n", area->verticalScrollBar()->maximum());

@@ -16,6 +16,7 @@
 #include "bitboard.h"
 #include "board_labels.h"
 #include "board_study.h"
+#include "label_links.h"
 #include "movegen.h"
 #include "notation.h"
 #include "plan_story.h"
@@ -42,6 +43,24 @@ static BoardStudy study(const std::string& fen, const std::vector<Move>& planned
     CHECK(s.done());
     CHECK(s.progress() == 1);
     return s.result();
+}
+
+static BoardLabel label(BoardLabel::Kind kind, const char* square, Color good, const std::vector<Move>& moves = {}) {
+    const Square s = square_from_string(square);
+    return {kind, s, good, 10, "Because.", "", square_bb(s), moves, false};
+}
+// What the line does about it, for the side to move.
+static LabelLink link(const std::string& fen, const std::vector<const char*>& line, const BoardLabel& l) {
+    const Board start = position(fen);
+    Board b = start;
+    std::vector<Move> moves;
+    std::string error;
+    for (const char* san : line) {
+        moves.push_back(parse_san(b, san, error));
+        CHECK(!moves.back().is_null());
+        b.make_move(moves.back());
+    }
+    return link_label(start, start.side_to_move(), moves, l);
 }
 
 // The same position with the colors swapped and the board turned over.
@@ -108,6 +127,98 @@ int main() {
         CHECK(find(all, BoardLabel::PASSED_PAWN, "a2")); CHECK(find(all, BoardLabel::LOOSE, "h3")); CHECK(!find(all, BoardLabel::LOOSE, "d1"));
     }
 
+    // ---- Pawns that meet, or could; and rooks that wait ----
+    {
+        const auto labels = [](const char* fen) { return board_labels(position(fen)); };
+        const auto meet = labels("4k3/8/2p5/3p4/4P3/3P4/8/4K3 w - - 0 1");
+        const BoardLabel* l = find(meet, BoardLabel::TENSION, "d5");
+        CHECK(l); if (l) { CHECK(l->good == WHITE); CHECK(has(l->here, "pawn on e4")); }
+        CHECK(find(meet, BoardLabel::TENSION, "e4"));
+        CHECK(!find(labels("4k3/8/2p5/3p4/4P3/8/8/4K3 w - - 0 1"), BoardLabel::TENSION, "e4"));  // it would just be lost
+
+        const auto held = labels("4k3/3p1p2/8/4P3/3P4/8/8/4K3 w - - 0 1"), alone = labels("4k3/3p1p2/8/4P3/8/8/8/4K3 w - - 0 1");
+        CHECK((l = find(held, BoardLabel::CRAMPING, "e5"))); if (l) CHECK(l->good == WHITE);
+        CHECK((l = find(alone, BoardLabel::OVEREXTENDED, "e5"))); if (l) CHECK(l->good == BLACK);
+        CHECK(!find(held, BoardLabel::OVEREXTENDED, "e5")); CHECK(!find(alone, BoardLabel::CRAMPING, "e5"));
+        CHECK(!find(held, BoardLabel::FUTURE_PASSER, "e5"));  // two pawns to stop it, one to help
+        CHECK(find(labels("4k3/5p2/8/8/3PP3/8/8/4K3 w - - 0 1"), BoardLabel::FUTURE_PASSER, "e4"));
+
+        const auto chase = labels("4k3/8/8/4n3/8/8/3P1P2/4K3 w - - 0 1");
+        CHECK((l = find(chase, BoardLabel::UNSTABLE, "e5"))); if (l) { CHECK(l->good == WHITE); CHECK(l->moves.size() == 1); }
+        const auto push = labels("4k3/8/2p5/3p4/8/1P6/2P5/4K3 w - - 0 1");
+        CHECK((l = find(push, BoardLabel::PAWN_BREAK, "c2"))); if (l) { CHECK(has(l->here, "On c4 it would attack the pawn on d5")); CHECK(l->moves[0].to() == square_from_string("c4")); }
+        CHECK(!find(labels("4k3/8/2p5/3p4/8/8/2P5/4K3 w - - 0 1"), BoardLabel::PAWN_BREAK, "c2"));  // nothing would take back
+        const auto wait = labels("4k3/ppp2ppp/8/8/8/8/PPP2PPP/R3K3 w - - 0 1");
+        CHECK((l = find(wait, BoardLabel::FREE_FILE, "a1"))); if (l) CHECK(l->moves[0].to() == square_from_string("d1"));
+
+        const auto kings = labels("r1bq1rk1/ppp2ppp/2np1n2/2b1p2Q/2B1P3/2NP1N2/PPP2PPP/R1B2RK1 w - - 0 1");
+        CHECK((l = find(kings, BoardLabel::ATTACKER, "h5"))); if (l) CHECK(l->good == WHITE);
+        CHECK((l = find(kings, BoardLabel::KINGS_GUARD, "f6"))); if (l) CHECK(l->good == BLACK);
+    }
+    // ---- Two things at once ----
+    {
+        // Whoever is to move: the square is there for White.
+        for (const char* fen : {"r3k3/pp3ppp/8/1N6/8/8/PP3PPP/4K3 w - - 0 1", "r3k3/pp3ppp/8/1N6/8/8/PP3PPP/4K3 b - - 0 1"}) {
+            const BoardStudy s = study(fen);
+            const BoardLabel* l = find(s.labels, BoardLabel::FORK_SQUARE, "c7");
+            CHECK(l); if (l) { CHECK(l->good == WHITE); CHECK(l->tried); CHECK(has(l->here, "at once")); CHECK(l->squares & square_bb(square_from_string("a8"))); }
+        }
+        CHECK(!find(study("r7/pp1k1ppp/8/1N6/8/8/PP3PPP/4K3 w - - 0 1").labels, BoardLabel::FORK_SQUARE, "c7"));  // the king guards it
+        const BoardStudy s = study("4r3/8/8/4k3/8/8/1P6/R5K1 w - - 0 1");
+        const BoardLabel* l = find(s.labels, BoardLabel::LINED_UP, "e5");
+        CHECK(l); if (l) { CHECK(has(l->here, "rook on e8")); CHECK(l->moves[0].to() == square_from_string("e1")); }
+    }
+
+    // ---- What the plan does about it ----
+    {
+        const std::string rook = "4k3/8/3p4/8/8/8/8/R3K3 w - - 0 17";
+        LabelLink l = link(rook, {"Rd1"}, label(BoardLabel::WEAK_PAWN, "d6", WHITE));
+        CHECK(l.kind == LabelLink::ATTACKS); CHECK(l.when == 0); CHECK(l.text == "17. Rd1 attacks it: 1 against 0."); CHECK(l.moves.size() == 1);
+        l = link(rook, {"Ke2", "Kd7", "Rd1"}, label(BoardLabel::WEAK_PAWN, "d6", WHITE));
+        CHECK(l.when == 1); CHECK(has(l.text, "Then 18. Rd1 attacks it"));
+        // Too far away to be told.
+        CHECK(link(rook, {"Ke2", "Kd7", "Ke3", "Ke7", "Rd1"}, label(BoardLabel::WEAK_PAWN, "d6", WHITE)).kind == LabelLink::NONE);
+        CHECK(link(rook, {"Ke2"}, label(BoardLabel::WEAK_PAWN, "d6", WHITE)).kind == LabelLink::NONE);
+        CHECK(link(rook, {"Ke2"}, label(BoardLabel::WEAK_PAWN, "d6", WHITE)).text.empty());
+        // Nothing takes it, though it could be taken: that has a reason.
+        l = link("4k3/8/3p4/8/8/8/8/3RK3 w - - 0 17", {"Ke2"}, label(BoardLabel::HANGING, "d6", WHITE));
+        CHECK(l.kind == LabelLink::WAITS); CHECK(has(l.text, "17. Ke2+ is even better") || has(l.text, "17. Ke2 is even better"));
+        // The first step, and then the square.
+        l = link("4k3/8/8/8/8/8/8/1N2K3 w - - 0 17", {"Nc3", "Kd7", "Nd5"}, label(BoardLabel::WEAK_SQUARE, "d5", WHITE));
+        CHECK(l.kind == LabelLink::GOES); CHECK(l.when == 1); CHECK(l.moves.size() == 2);
+        CHECK(l.text == "17. Nc3 is the first step, and then 18. Nd5 puts the knight there.");
+        // A move that only works because of the pin.
+        l = link("3q1rk1/pp3p2/6p1/8/8/1B4Q1/PP3PPP/6K1 w - - 0 17", {"Qxg6+"}, label(BoardLabel::PINNED, "f7", WHITE));
+        CHECK(l.kind == LabelLink::USES); CHECK(has(l.text, "the pawn can't take back"));
+        // One's own: saved, brought into play, pushed.
+        l = link("4k3/8/8/3p4/4N3/8/8/4K3 w - - 0 17", {"Nc5"}, label(BoardLabel::HANGING, "e4", BLACK));
+        CHECK(l.kind == LabelLink::MOVES); CHECK(has(l.text, "gets it away"));
+        const Move c4(square_from_string("c2"), square_from_string("c4"));
+        const auto breaks = board_labels(position("4k3/8/2p5/3p4/8/1P6/2P5/4K3 w - - 0 17"));
+        const BoardLabel* push = find(breaks, BoardLabel::PAWN_BREAK, "c2");
+        CHECK(push); if (push) { l = link("4k3/8/2p5/3p4/8/1P6/2P5/4K3 w - - 0 17", {"c4"}, *push); CHECK(l.kind == LabelLink::USES); CHECK(l.text == "17. c4 plays it."); CHECK(l.moves.size() == 1 && l.moves[0].to() == c4.to()); }
+        // The piece is gone: what happens on its square later is another story.
+        CHECK(link("3rk3/8/8/3n4/8/8/8/R3K3 b - - 0 17", {"Nf4", "Ra5", "Rd5"}, label(BoardLabel::TARGET, "d5", WHITE)).when <= 0);
+    }
+    // The target of the plan has a label in any case, and it comes first.
+    {
+        const Board b = position("4k1n1/pp3ppp/8/8/8/2N5/PP3PPP/4K1N1 w - - 0 17");
+        std::string error;
+        const BoardStudy s = study(b.fen());
+        GamePlan plan;
+        plan.start = b;
+        plan.side = WHITE;
+        plan.line = {parse_san(b, "Nd5", error)};
+        Theme t;
+        t.kind = Theme::SQUARE; t.side = WHITE; t.sure = 0.9; t.title = "Use the weak square d5"; t.because = "No black pawn can guard d5 any more."; t.target = square_bb(square_from_string("d5"));
+        plan.themes = {t};
+        const PlanStory told = tell_plan(plan, nullptr, &s);
+        CHECK(told.labels.size() == told.links.size());
+        CHECK(!told.labels.empty() && told.labels[0].kind == BoardLabel::WEAK_SQUARE && told.labels[0].square == square_from_string("d5"));
+        CHECK(!told.links.empty() && has(told.links[0].text, "The plan is about this. 17. Nd5 puts the knight there."));
+        if (!told.labels.empty()) CHECK(plan_link(plan, told.labels[0]).kind == LabelLink::GOES);
+    }
+
     // ---- It looks free, but it's mate ----
     {
         const std::string fen = "3r2k1/5ppp/8/8/8/8/3P1PPP/4R1K1 b - - 0 1";
@@ -143,7 +254,7 @@ int main() {
         plan.side = WHITE;
         plan.line = {parse_san(b, "Rhd1", error)};
         const PlanStory told = tell_plan(plan, nullptr, &s);
-        CHECK(told.labels.size() <= 4);
+        CHECK(told.labels.size() <= 3); CHECK(told.links.size() == told.labels.size());
         CHECK(!told.sections.empty() && told.sections.back().heading == "Looks good, but fails");
         std::set<int> squares;
         for (const BoardLabel& l : told.labels) CHECK(squares.insert(l.square).second);  // one sign on each

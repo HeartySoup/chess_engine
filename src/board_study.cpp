@@ -160,6 +160,7 @@ void BoardStudent::study() {
     if (!start.in_check()) {  // nobody can wait then
         try_captures();
         try_squares();
+        try_shots();
         try_places();
         try_ideas();
     }
@@ -307,6 +308,71 @@ void BoardStudent::try_squares() {
             found.labels.push_back({BoardLabel::WEAK_SQUARE, s, c, 48, "The " + piece_on_text(start, m.from()) + " can go there.",
                 "The " + piece_on_text(after, pin.piece) + " seems to guard it, but it's pinned to the " + piece_on_text(after, pin.behind) + " by the " + piece_on_text(after, pin.by) + ".",
                 square_bb(s) | square_bb(m.from()) | square_bb(pin.piece) | square_bb(pin.by) | square_bb(pin.behind), {m}, true});
+        }
+    }
+}
+
+// Moves that attack two things at once, or one with another behind it. By
+// counting they are safe; whether they win something, the engine has to say.
+void BoardStudent::try_shots() {
+    for (const Color c : {start.side_to_move(), opposite(start.side_to_move())}) {
+        const Color them = opposite(c);
+        const Board at = turn_of(start, c), waits = turn_of(start, them);
+        if (at.in_check() || waits.in_check()) continue;
+        struct Shot { Move m; Square on; Bitboard targets; int size; bool line; };
+        std::vector<Shot> shots;
+        MoveList legal;
+        generate_legal_moves(at, legal);
+        for (Move m : legal) {
+            const PieceType t = type_of(start.piece_on(m.from()));
+            if (t == KING || m.is_capture() || m.is_promotion() || !see_at_least(at, m, 0)) continue;
+            Board after = at;
+            after.make_move(m);
+            const Piece p = after.piece_on(m.to());
+            const Bitboard hits = piece_attacks(p, m.to(), after.occupied()) & after.pieces(them);
+            const auto worthy = [&](Square s) { return value_of(after, s) > VALUE[int(t)] || (type_of(after.piece_on(s)) != PAWN && !(after.attackers_to(s) & after.pieces(them))); };
+            Bitboard big = 0;
+            for (Bitboard h = hits; h;) { const Square s = pop_lsb(h); if (worthy(s)) big |= square_bb(s); }
+            const auto size = [&](Bitboard targets) {  // what's lost is the smaller one
+                int least = 20000;
+                while (targets) least = std::min(least, value_of(after, pop_lsb(targets)));
+                return least;
+            };
+            if (std::popcount(big) >= 2) { shots.push_back({m, m.to(), big, size(big), false}); continue; }
+            if (t != BISHOP && t != ROOK && t != QUEEN) continue;
+            for (Bitboard h = hits & ~after.pieces(PAWN); h;) {
+                const Square front = pop_lsb(h);
+                if (value_of(after, front) <= VALUE[int(t)]) continue;
+                const Bitboard behind = piece_attacks(p, m.to(), after.occupied() & ~square_bb(front)) & ~hits & line_bb(m.to(), front) & after.pieces(them) & ~after.pieces(PAWN);
+                if (behind && worthy(lsb(behind))) { shots.push_back({m, front, square_bb(front) | behind, size(square_bb(front) | behind), true}); break; }
+            }
+        }
+        std::stable_sort(shots.begin(), shots.end(), [](const Shot& x, const Shot& y) { return x.size > y.size; });
+        if (shots.size() > 5) shots.resize(5);
+        Bitboard told = 0;
+        for (const Shot& shot : shots) {
+            if (told & square_bb(shot.on)) continue;
+            Board after = at;
+            after.make_move(shot.m);
+            std::vector<Move> answer;
+            bool wins = true;
+            for (int nodes : {QUICK, SURE, LONG})
+                if (wins) wins = worth(after, c, nodes, &answer) - worth(waits, c, nodes) >= WINS;
+            if (!wins || material_won(at, to_quiet_end(at, joined(shot.m, answer)), 0) < A_PAWN) continue;
+            // It has to be those two that are lost, not something else.
+            const std::vector<Move> line = joined(shot.m, answer);
+            bool falls = false;
+            Bitboard left = shot.targets;
+            for (std::size_t i = 1; i < line.size() && i < 8 && !falls; ++i) {
+                if (i % 2 == 0) falls = line[i].is_capture() && (left & square_bb(line[i].to()));
+                else if (left & square_bb(line[i].from())) { left &= ~square_bb(line[i].from()); left |= square_bb(line[i].to()); }
+            }
+            if (!falls) continue;
+            told |= square_bb(shot.on);
+            const std::string how = move_text(at, shot.m);
+            found.labels.push_back({shot.line ? BoardLabel::LINED_UP : BoardLabel::FORK_SQUARE, shot.on, c, 45 + std::min(shot.size, 900) / 30.0,
+                shot.line ? "The " + piece_on_text(start, lsb(shot.targets & ~square_bb(shot.on))) + " stands behind it on the same line. " + how + " attacks both." : how + " attacks " + the_pieces(start, shot.targets) + " at once.", "",
+                shot.targets | square_bb(shot.on) | square_bb(shot.m.from()), {shot.m}, true});
         }
     }
 }
