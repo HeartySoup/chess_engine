@@ -64,7 +64,7 @@ PlanPanel::PlanPanel() {
     rows = new QVBoxLayout(inside);
     rows->setContentsMargins(0, 0, 6, 0);
     rows->setSpacing(5);
-    auto* scroll = new QScrollArea;
+    scroll = new QScrollArea;
     scroll->setWidget(inside);
     scroll->setWidgetResizable(true);
     scroll->setFrameShape(QFrame::NoFrame);
@@ -136,6 +136,19 @@ void PlanPanel::add_labels(const GamePlan& plan, const PlanStory& story) {
     auto* list = new QVBoxLayout(box);
     list->setContentsMargins(0, 0, 0, 0);
     list->setSpacing(3);
+    // First what makes one side better, then what else stands out.
+    for (const PlanStory::Asset& a : story.assets) {
+        const auto text = [](const std::string& s) { return QString::fromStdString(s).toHtmlEscaped(); };
+        auto* chip = new LabelChip("<b>" + text(a.name) + "</b>" + (a.answer ? QString::fromUtf8(" \u2192 ") : QString(": ")) + text(a.text), a.good);
+        chip->setObjectName("planAsset");
+        chip->setToolTip("<table width=\"330\"><tr><td><b>" + text(a.name) + "</b>" + (a.seen.empty() ? QString() : ": " + text(a.seen) + ".") +
+            "<p style=\"margin-top:6px; margin-bottom:0\"><i>" + text(a.advice) + "</i></p></td></tr></table>");
+        chip->pointed = [this, squares = a.squares, moves = a.moves](bool on) {
+            if (on) Q_EMIT marks_wanted(squares, moves);
+            else mark_chosen();
+        };
+        list->addWidget(chip);
+    }
     for (std::size_t i = 0; i < story.labels.size(); ++i) {
         const BoardLabel& l = story.labels[i];
         const LabelLink& link = story.links[i];
@@ -191,8 +204,20 @@ void PlanPanel::show_explaining(double done) {
     if (explaining) explaining->setText(QString("Trying the other moves... %1%").arg(int(done * 100)));
 }
 
-void PlanPanel::show_plan(const GamePlan& plan, const Commentary* why, const BoardStudy* study) {
-    const PlanStory story = tell_plan(plan, why, study);
+void PlanPanel::show_plan(const GamePlan& plan, const Commentary* why, const BoardStudy* study, const BalanceStory* balance) {
+    PlanStory story = tell_plan(plan, why, study, balance);
+    fill(plan, story);
+    // Too long? Then without what matters least, as long as there is such a thing.
+    while (isVisible() && !fits() && shorten(story)) fill(plan, story);
+}
+
+bool PlanPanel::fits() const {
+    const int width = inside->width();
+    const int needs = rows->hasHeightForWidth() ? rows->heightForWidth(width) : rows->sizeHint().height();
+    return needs <= scroll->viewport()->height();
+}
+
+void PlanPanel::fill(const GamePlan& plan, const PlanStory& story) {
     clear();
     shownLabels = story.labels;
     const bool puzzle = story.kind == PlanStory::PUZZLE;
@@ -202,6 +227,7 @@ void PlanPanel::show_plan(const GamePlan& plan, const Commentary* why, const Boa
     // What kind it is, and who is better.
     const QString first = QString(puzzle ? "Puzzle" : "Positional plan") + QString::fromUtf8(" \u00b7 ") + score;
     add_text(first, "planKind");
+    if (!story.counted.empty()) rows->itemAt(rows->count() - 1)->widget()->setToolTip("Counted " + QString::fromStdString(story.counted) + ", when the exchange is over.");
     add_text(QString::fromStdString(story.title), "planHeadline");
     if (!story.meaning.empty()) {  // for whoever points at the title
         QWidget* title = rows->itemAt(rows->count() - 1)->widget();
@@ -216,7 +242,7 @@ void PlanPanel::show_plan(const GamePlan& plan, const Commentary* why, const Boa
         if (!story.hidden.text.empty()) add_part(QString::fromStdString(story.hidden.text), story.hidden.squares, story.hidden.moves);
     };
     const bool together = puzzle && !story.sections.empty() && story.sections[0].heading == "What to notice";
-    if (!story.labels.empty() && !together) {
+    if ((!story.labels.empty() || !story.assets.empty()) && !together) {
         add_heading("What's on the board, and what to do about it");
         add_board();
     }

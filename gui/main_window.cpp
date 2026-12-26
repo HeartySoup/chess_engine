@@ -1049,7 +1049,7 @@ void MainWindow::show_plan() {
     planPanel->set_side(board.side_to_move());
     const GamePlan* plan = planner->find(board);
     if (!plan) { planPanel->show_hint(); show_labels(); return; }
-    planPanel->show_plan(*plan, planner->explanation(board), planner->study(board));
+    planPanel->show_plan(*plan, planner->explanation(board), planner->study(board), planner->balance(board));
     show_labels();
     planner->go_on(board);
 }

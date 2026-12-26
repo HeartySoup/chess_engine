@@ -42,6 +42,7 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <fstream>
 #include <cstdlib>
 #include <memory>
 #include <random>
@@ -318,6 +319,16 @@ static void plan_test(Ui& ui, bool first = true, bool second = true) {
         for (QLabel* l : tabs->currentWidget()->findChildren<QLabel*>("planChip")) if (l->isVisible()) found.push_back(l);
         return found;
     };
+    // What makes one side better, with what the plan does about it.
+    const auto assets = [&] {
+        std::vector<QLabel*> found;
+        for (QLabel* l : tabs->currentWidget()->findChildren<QLabel*>("planAsset")) if (l->isVisible()) found.push_back(l);
+        return found;
+    };
+    const auto fits = [&](const char* name) {
+        for (QScrollArea* area : tabs->currentWidget()->findChildren<QScrollArea*>())
+            if (area->verticalScrollBar()->maximum() > 0) { std::printf("FAIL %s: too long by %d\n", name, area->verticalScrollBar()->maximum()); ++failures; }
+    };
     const auto signs = [&] { return int(std::count_if(ui.board->board_tags().begin(), ui.board->board_tags().end(), [](const BoardTag& t) { return t.drawn; })); };
     const auto labelled = [&] {
         CHECK(int(chips().size()) == signs()); CHECK(signs() <= 4);
@@ -412,6 +423,13 @@ static void plan_test(Ui& ui, bool first = true, bool second = true) {
         ui.picture(side == std::string("Plan for Black") ? "plan_sveshnikov_black" : "plan_sveshnikov_white");
         press(parts().back(), QPointF(5, 5));
         labelled(); seen += int(chips().size());
+        // The score comes with its reasons, and each says how to use it in general, too.
+        std::printf("  %s\n", w_text("planKind").toStdString().c_str());
+        CHECK(w_text("planKind").size() > 45); fits("Sveshnikov");
+        for (QLabel* asset : assets()) {
+            std::printf("  %s\n", asset->text().toStdString().c_str());
+            CHECK(asset->text().contains("White's") || asset->text().contains("Black's")); CHECK(asset->toolTip().contains("<i>"));
+        }
         // Pointing at a label shows it on the board, and leaving takes it away.
         if (!chips().empty()) {
             const QImage calm = ui.board->grab().toImage();
@@ -435,11 +453,17 @@ static void plan_test(Ui& ui, bool first = true, bool second = true) {
     ui.load("r3k2r/p3bp2/2p4p/1p3bp1/Q3p1n1/2NqP1P1/PP1B1PBP/2RR2K1 w kq b6 0 18"); ui.button("Find the plan")->click(); CHECK(planned());
     // Each label is told with what the plan does about it: in the row, and for whoever points at it.
     if (!chips().empty()) { CHECK(chips()[0]->text().contains("Hanging") && chips()[0]->text().contains(QString::fromUtf8("\u2192 18. "))); CHECK(chips()[0]->toolTip().contains("In the plan:")); }
-    labelled(); CHECK(chips().size() >= 2); shown_whole("much to say"); ui.picture("plan_much");
-    for (QScrollArea* area : tabs->currentWidget()->findChildren<QScrollArea*>()) {
-        std::printf("too long by %d\n", area->verticalScrollBar()->maximum());
-        CHECK(area->verticalScrollBar()->maximum() == 0);
-    }
+    labelled(); CHECK(chips().size() + assets().size() >= 2); shown_whole("much to say"); fits("much to say"); ui.picture("plan_much");
+    // A knight for two pawns: who has what, what the plan does with it, and on the board for whoever points at it.
+    ui.load("r1b2rk1/ppp2ppp/3p1b2/8/4P3/4BN2/P1P2KPP/1R3B1R w - - 0 15"); ui.button("Find the plan")->click(); CHECK(planned());
+    CHECK(w_text("planKind").contains("White's extra knight (for two pawns)")); CHECK(!assets().empty()); shown_whole("imbalances"); fits("imbalances");
+    for (QLabel* asset : assets())
+        if (asset->text().contains("better rooks")) {
+            const QImage calm = ui.board->grab().toImage();
+            QEnterEvent in(QPointF(3, 3), QPointF(3, 3), QPointF(3, 3)); QCoreApplication::sendEvent(asset, &in);
+            CHECK(ui.board->grab().toImage() != calm); ui.picture("plan_asset");
+            QEvent out(QEvent::Leave); QCoreApplication::sendEvent(asset, &out); CHECK(ui.board->grab().toImage() == calm);
+        }
     if (!chips().empty() && !ui.folder.isEmpty()) {
         QLabel tip(chips()[0]->toolTip()); tip.setObjectName("tipPicture"); tip.setMargin(8); tip.adjustSize();
         tip.grab().save(ui.folder + "/plan_tip.png");
@@ -752,6 +776,24 @@ int main(int argc, char* argv[]) {
         cards_test(ui);
         std::printf(failures ? "%d FAILURES\n" : "all checks passed\n", failures);
         return failures != 0;
+    }
+    // To look at: test_gui --show FILE FOLDER makes the plan of each position
+    // (one FEN per line), saves a picture, and says whether it fits.
+    if (argc > 3 && std::string(argv[1]) == "--show") {
+        ui.folder = argv[3];
+        ui.button("Engine")->click();
+        auto* planner = ui.window.findChild<Planner*>();
+        std::ifstream in(argv[2]);
+        int n = 0;
+        for (std::string fen; std::getline(in, fen); ++n) {
+            ui.load(fen.c_str());
+            ui.button("Find the plan")->click();
+            wait_until([&] { return !planner->running(); }, 120000); run_for(150);
+            ui.picture(("show_" + std::to_string(n)).c_str());
+            for (QScrollArea* area : ui.window.findChild<QTabWidget*>()->currentWidget()->findChildren<QScrollArea*>()) std::printf("%d: too long by %d\n", n, area->verticalScrollBar()->maximum());
+            for (QLabel* l : ui.window.findChildren<QLabel*>()) if (l->isVisible() && (l->objectName() == "planKind" || l->objectName() == "planAsset" || l->objectName() == "planHeadline")) std::printf("   %s\n", l->text().toStdString().c_str());
+        }
+        return 0;
     }
     if (argc > 1 && std::string(argv[1]).rfind("--plan", 0) == 0) {
         const std::string half = argv[1];

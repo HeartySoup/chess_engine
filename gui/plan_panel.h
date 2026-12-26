@@ -6,6 +6,7 @@
 #include <functional>
 #include <vector>
 
+#include "balance_story.h"
 #include "board_study.h"
 #include "commentary.h"
 #include "plan.h"
@@ -13,6 +14,7 @@
 class LineLabel;
 class QGridLayout;
 class QPushButton;
+class QScrollArea;
 class QVBoxLayout;
 
 // ---------------------------------------------------------------------------
@@ -37,7 +39,7 @@ public:
     void show_message(const QString& text);
     // `why`: the explanation, or nothing while it's being worked out.
     // `study`: what's on the board, the same.
-    void show_plan(const GamePlan& plan, const Commentary* why, const BoardStudy* study = nullptr);
+    void show_plan(const GamePlan& plan, const Commentary* why, const BoardStudy* study = nullptr, const BalanceStory* balance = nullptr);
     // The labels that the plan starts from: these get a sign on the board.
     const std::vector<BoardLabel>& labels() const { return shownLabels; }
     void set_labels_on(bool on);       // the button for them
@@ -59,6 +61,8 @@ private:
     // A part of the plan that can be clicked.
     void add_part(const QString& text, Bitboard squares, const std::vector<Move>& moves);
     void add_row(const QString& tag, const QString& text, Bitboard squares, const std::vector<Move>& moves, int tagWidth);
+    void fill(const GamePlan& plan, const PlanStory& story);
+    bool fits() const;  // without scrolling
     void add_labels(const GamePlan& plan, const PlanStory& story);
     void mark_chosen();  // on the board: the chosen part, or nothing
     // Shows `squares` and `moves` on the board while this part is chosen.
@@ -66,6 +70,7 @@ private:
 
     QLabel* sideLabel;  // "Plan for White", in the color of the side
     QPushButton* labelsButton;
+    QScrollArea* scroll;
     QWidget* inside;  // what scrolls ...
     QVBoxLayout* rows;  // ... and its parts, one below the other
     std::vector<QWidget*> parts;  // the ones that can be clicked
