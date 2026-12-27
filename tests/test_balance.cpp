@@ -18,7 +18,6 @@
 #include "imbalance.h"
 #include "movegen.h"
 #include "notation.h"
-#include "plan_story.h"
 #include "setup.h"
 #include "../tools/play_out.h"
 
@@ -174,33 +173,6 @@ int main() {
         const Board mate = position("6k1/5ppp/8/8/8/8/5PPP/4R1K1 w - - 0 1");
         CHECK(story(mate, moves(mate, {"Re8#"}), {0, 1}).verdict.empty());
         CHECK(BalanceStudent(position("R5k1/5ppp/8/8/8/8/8/6K1 b - - 0 1"), {}, {}).done());
-    }
-
-    // ---- In the plan: rows, and shorter if it doesn't fit ----
-    {
-        const Board b = position("r4rk1/ppp1pppp/8/8/8/8/PPP1PPPP/2KR3R w - - 0 15");
-        GamePlan plan;
-        plan.start = b;
-        plan.side = WHITE;
-        plan.line = moves(b, {"Rd7", "Rac8"});
-        plan.score = {60, 0};
-        const Balance all = balance_of(b);
-        BalanceStory why;
-        why.verdict = "White is a little better because of White's better rooks.";
-        why.reasons = {use_of(b, plan.line, *find(all, Imbalance::BETTER_ROOKS, WHITE))};
-        PlanStory told = tell_plan(plan, nullptr, nullptr, &why);
-        CHECK(told.score == why.verdict); CHECK(told.assets.size() == 1);
-        CHECK(!told.assets.empty() && told.assets[0].answer && told.assets[0].good && told.assets[0].text == "15. Rd7 brings the rook in.");
-        why.reasons[0].because = "without the rooks, 15. Rd7 wouldn't be good";
-        told = tell_plan(plan, nullptr, nullptr, &why);
-        CHECK(!told.assets.empty() && told.assets[0].text == "15. Rd7 brings the rook in: without the rooks, 15. Rd7 wouldn't be good.");
-        why.reasons[0].use.clear();
-        told = tell_plan(plan, nullptr, nullptr, &why);
-        CHECK(!told.assets.empty() && told.assets[0].text == "15. Rd7 works because of that: without the rooks, it wouldn't be good.");
-        CHECK(tell_plan(plan, nullptr).assets.empty()); CHECK(tell_plan(plan, nullptr).score == "White is a little better.");
-        int steps = 0;
-        while (shorten(told) && steps < 50) ++steps;
-        CHECK(steps < 50); CHECK(told.labels.size() == told.links.size()); CHECK(!told.title.empty());
     }
 
     // ---- Any position: the same for both colors, and everything has its words ----

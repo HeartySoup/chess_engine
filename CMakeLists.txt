@@ -56,6 +56,8 @@ set(CORE_FILES
     src/theme.cpp
     src/plan_story.cpp
     src/commentary.cpp
+    src/line_words.cpp
+    src/recap.cpp
     src/squares.cpp
     src/causes.cpp
     src/events.cpp
@@ -158,6 +160,8 @@ add_fast_program(test_labels tests/test_labels.cpp)
 add_test(NAME labels COMMAND test_labels)
 add_fast_program(test_balance tests/test_balance.cpp)
 add_test(NAME balance COMMAND test_balance)
+add_fast_program(test_recap tests/test_recap.cpp)
+add_test(NAME recap COMMAND test_recap)
 add_executable(test_setup tests/test_setup.cpp)
 target_link_libraries(test_setup PRIVATE chess_core)
 add_test(NAME setup COMMAND test_setup)
@@ -198,6 +202,7 @@ add_fast_program(label_check tools/label_check.cpp)
 add_fast_program(link_check tools/link_check.cpp)
 add_fast_program(imbalance_fit tools/imbalance_fit.cpp)
 add_fast_program(balance_check tools/balance_check.cpp)
+add_fast_program(recap_check tools/recap_check.cpp)
 # ... and which patterns on the board (src/causes.h) go with which ideas.
 add_fast_program(cause_study tools/cause_study.cpp)
 add_fast_program(cause_model tools/cause_model.cpp)

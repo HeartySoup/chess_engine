@@ -1,0 +1,154 @@
+#pragma once
+
+#include <map>
+#include <string>
+#include <vector>
+
+#include "balance_story.h"
+#include "board.h"
+#include "plan.h"
+
+// ---------------------------------------------------------------------------
+// A position, told the way a commentator would tell it in a recap of the game:
+// to "you", in the order in which a player should think.
+//
+//   Where you stand      Who has more pieces, counted on the board as it is
+//                        now, and does the engine agree?
+//   What they want       What would the other side play if you did nothing?
+//   The move             What does the best move do, and above all: what
+//                        becomes of that threat now?
+//   The plan             In quiet positions: where the pieces go (plan_story.h).
+//   What happens next    The next few moves, and what is left after them.
+//   What about ...?      A move that looks good, and what is wrong with it.
+//   Remember             What to take along to other games.
+//
+// Each of these is one question to the engine, asked by changing one thing and
+// looking again, for much longer than the plan's many short looks. Nothing is
+// told that didn't show there. The words are put together here; no part of it
+// is written by a language model.
+//
+// Checked with Stockfish (tools/recap_check) on positions from games that
+// weren't used for anything before. 340 positions: 94% of 820 claims are right,
+// and in 85% of the positions nothing is wrong at all. The move is good in 96%,
+// the score has the right name (or the one next to it) in 97%, the threat is
+// real in 96 of 97, the move stops it in 30 of 31, "the only move" is right in
+// 45 of 50, and what is warned about is bad in 91% of 130. "Wins ..." was
+// right in only 19 of 26, so now it has to hold against their second-best
+// answer, too: 16 of 16 on the last 140 positions. "The plan" (260 other
+// positions): Stockfish's own play goes for the target in 42 of 45.
+//
+// Tried and dropped, because it was wrong too often: "it helps against X"
+// (11 of 16), "it gets X ready" (6 of 8), and "these ideas keep coming up" for
+// positions without a plan (about half).
+//
+// Used like PlanBuilder: search position() with line_count() lines and
+// nodes() nodes, and give the lines to answer(), until done().
+// ---------------------------------------------------------------------------
+struct Recap {
+    struct Part {
+        enum Kind { STAND, THREAT, MOVE, NEXT, ALTERNATIVE, PLAN, LESSON } kind;
+        std::string heading;       // "What White wants"
+        std::string text;          // moves stand between two stars: "**19... Nxe3**"
+        Bitboard squares = 0;      // to show on the board
+        std::vector<Move> moves;
+    };
+    Board start;
+    std::string title;             // "Stop the threat first: 19... Nxe3"
+    std::vector<Part> parts;
+    std::vector<Move> line;        // the best move, and how the game goes on
+    LineScore score;               // for the side to move
+    bool quiet = false;            // no threat and nothing to win: a plan matters more than the move
+    bool over = false;             // nothing to tell: the game is over
+    // How the game stands, for tell_recap: material first, then the score.
+    std::string material, verdict;
+    double materialValue = 0;      // in pawns, for the side to move
+    std::vector<Idea> planIdeas;   // what "The plan" is about if it has no target: for recap_check
+};
+
+// What the tools check with another engine: each claim, in numbers.
+struct RecapClaim {
+    enum Kind {
+        STANDS,   // the score has this name: "winning"
+        THREAT,   // doing nothing costs a lot, and this move is why
+        STOPPED,  // the same move is no good any more after the best one
+        ONLY,     // no other move keeps as much
+        WORSE,    // this other move is clearly worse
+        ENDS,     // ... and the score has this name after it
+        WINS,     // the best move wins material
+        COUNT
+    } kind;
+    std::vector<Move> moves;  // from the start (a null move is a pass)
+    int state = 0;            // STANDS, ENDS: see state_of
+};
+
+// Who has more pieces, in words that go on after nothing else: "You're up a
+// rook for two pawns", "Material is even".
+struct MaterialText { std::string text; double value = 0; };  // in pawns, for `us`
+MaterialText material_text(const Board& b, Color us);
+
+// A name for a score: 0 equal, 1 a bit better, 2 clearly better, 3 winning, 4
+// completely winning, 5 mates; and the same below 0.
+int state_of(LineScore s);
+const char* state_text(int state);  // "clearly better", for whoever has the score
+
+// Says "you" to that side: "Black's king" becomes "your king".
+std::string to_you(std::string text, Color us);
+
+class Recapper {
+public:
+    // The other side's move before it, if there was one, is taken from the board.
+    explicit Recapper(const Board& start);
+
+    bool done() const { return finished; }
+    const Board& position() const { return wanted.at; }
+    int line_count() const { return wanted.lines; }
+    int nodes() const { return wanted.nodes; }
+    void answer(const std::vector<PlanLine>& lines);
+    double progress() const;  // 0 to 1, roughly
+    const Recap& result() const { return found; }
+    const std::vector<RecapClaim>& claims() const { return claimed; }
+
+    static constexpr int WIDE = 12000000, LOOK = 3000000, AGAIN = 6000000, GLANCE = 3000;  // nodes
+    // In points (0 to 1): 0.1 is about 0.9 pawns in an even game.
+    static constexpr double THREAT = 0.1, WORSE = 0.08, ALONE = 0.1, SAME = 0.02;
+
+private:
+    struct Question { Board at; int lines = 1, nodes = 0; };
+    struct Missing {};  // as in Commentator
+    const std::vector<PlanLine>& ask(const Board& at, int lines, int nodes);
+    void explain();
+    void choose_line();
+    void tell_stand();
+    void tell_threat();
+    void tell_move();
+    void tell_next();
+    void tell_others();
+    void tell_lesson();
+    void add(Recap::Part::Kind kind, std::string heading, std::string text, Bitboard squares = 0, std::vector<Move> moves = {});
+
+    Board start;
+    std::map<std::string, std::vector<PlanLine>> answers;
+    Question wanted;
+    bool finished = false;
+    Recap found;
+    std::vector<RecapClaim> claimed;
+
+    // Worked out on the way, again each time.
+    double bestPoints = 0;
+    double secondPoints = 0;
+    bool takesBack = false;
+    Move threat;              // what they would play, if doing nothing is bad
+    double threatCost = 0;
+    bool stopped = false;     // ... and it doesn't work any more
+    bool wins = false;        // the best move wins something
+    bool greedy = false;      // a move that takes something is what fails
+    bool lasts = true;        // or else the chance to win something is gone after a pass
+};
+
+// The recap as it's shown: with why the score is what it is, once that is known
+// (balance_story.h), and with the longer plan if the position is a quiet one.
+Recap tell_recap(const Recap& recap, const BalanceStory* balance, const GamePlan* plan);
+
+// Leaves out what matters least of all that is there: for when there's no room.
+// False if everything left is needed.
+bool shorten(Recap& recap);

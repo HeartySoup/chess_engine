@@ -3,7 +3,6 @@
 #include <string>
 #include <vector>
 
-#include "balance_story.h"
 #include "board.h"
 #include "board_study.h"
 #include "commentary.h"
@@ -46,21 +45,7 @@ struct PlanStory {
     std::vector<LabelLink> links;  // one for each of them: what the plan does about it (label_links.h)
     Part hidden;
     std::string meaning;   // of the title's idea: what it is, when it works, when it fails. Or empty
-    std::string score;     // "White is a little better", and why, once that is known
-    // What makes one side better (balance_story.h), and what the plan does with
-    // it: three at most. In a puzzle there are none, the score says it.
-    std::string counted;   // "after 14. Bxf6 gxf6": when the score's reasons are for later. Or empty
-    struct Asset {
-        Imbalance::Kind kind = Imbalance::MATERIAL;
-        std::string name;   // "White's better rooks"
-        std::string text;   // what the plan does with it, or else what can be seen of it
-        bool answer = false;  // `text` is the plan's
-        bool good = false;  // for the side that the plan is for
-        std::string seen, advice;  // for whoever points at it
-        Bitboard squares = 0;
-        std::vector<Move> moves;
-    };
-    std::vector<Asset> assets;
+    std::string score;     // "White is a little better"
     std::string title;     // "Find 13. Bg6+" / "Use the weak square d5"
     Part because;          // one sentence under the title: why
     std::vector<Section> sections;  // four at most
@@ -70,12 +55,10 @@ struct PlanStory {
 // `why`: the commentary (commentary.h) for the same position, or nothing
 // while it's still being worked out.
 // `study`: what was tried out on the board (board_study.h), or nothing.
-// `balance`: why the score is what it is (balance_story.h), or nothing.
-PlanStory tell_plan(const GamePlan& plan, const Commentary* why, const BoardStudy* study = nullptr, const BalanceStory* balance = nullptr);
+PlanStory tell_plan(const GamePlan& plan, const Commentary* why, const BoardStudy* study = nullptr);
 
-// Leaves out what matters least of all that is there: for when it doesn't fit.
-// False if everything left is needed.
-bool shorten(PlanStory& story);
+// An idea in a few words: "Double up on the open g-file".
+std::string idea_title(const Idea& idea, Color side);
 
 // What the plan does about any label of its position, chosen for the story or not.
 LabelLink plan_link(const GamePlan& plan, const BoardLabel& label);

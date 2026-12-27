@@ -132,6 +132,8 @@ void tell_puzzle(const GamePlan& plan, const Commentary* why, PlanStory& story) 
     if (!others.parts.empty()) story.sections.push_back(others);
 }
 
+}  // namespace
+
 // The idea as a title: without the numbers, and without the reason if that is
 // told below it.
 std::string idea_title(const Idea& idea, Color side) {
@@ -139,6 +141,8 @@ std::string idea_title(const Idea& idea, Color side) {
     if (!idea.because.empty()) goal = goal.substr(0, goal.find(": "));
     return in_names(goal, side);
 }
+
+namespace {
 
 // Doing nothing has to cost this much (in points) before the title is about the
 // threat. In 52 positions from games, Stockfish agreed on nearly all of those,
@@ -362,90 +366,7 @@ std::vector<Part> failing(const GamePlan& plan, const BoardStudy& study, std::si
     return parts;
 }
 
-// Is the plan's target the way to use this imbalance, or to answer it?
-bool is_about(const Theme& t, const Imbalance& i) {
-    const bool ours = i.good == t.side;
-    switch (t.kind) {
-        case Theme::FILE: return i.kind == Imbalance::BETTER_ROOKS;
-        case Theme::KING: return i.kind == Imbalance::KING && ours;
-        case Theme::PAWN: return i.kind == Imbalance::PAWNS && ours && (i.squares & t.target);
-        case Theme::PASSED: return i.kind == Imbalance::PASSED_PAWN && ours;
-        case Theme::BLOCKADE: return i.kind == Imbalance::PASSED_PAWN && !ours;
-        case Theme::BISHOPS: return i.kind == Imbalance::BISHOP_PAIR && ours;
-        case Theme::COLOR: return i.kind == Imbalance::LONE_BISHOP && ours;
-        case Theme::GOOD_KNIGHT: return (i.kind == Imbalance::BAD_BISHOP || i.kind == Imbalance::BETTER_MINORS) && ours;
-        case Theme::TRADES: return i.kind == Imbalance::MATERIAL && ours;
-        case Theme::SPACE: return i.kind == Imbalance::SPACE && ours;
-        case Theme::DEVELOP: return (i.kind == Imbalance::DEVELOPMENT || i.kind == Imbalance::KING) && !ours;
-        case Theme::KING_WALK: return i.kind == Imbalance::ACTIVE_KING;
-        default: return false;
-    }
-}
-
-// The same for a plan without a target, by its idea.
-bool is_about(IdeaKind k, const Imbalance& i, Color side) {
-    const bool ours = i.good == side;
-    switch (k) {
-        case IdeaKind::OPEN_FILE: case IdeaKind::SEVENTH_RANK: return i.kind == Imbalance::BETTER_ROOKS;
-        case IdeaKind::ATTACK_KING: case IdeaKind::PAWN_STORM: return i.kind == Imbalance::KING && ours;
-        case IdeaKind::CASTLE: return (i.kind == Imbalance::KING || i.kind == Imbalance::DEVELOPMENT) && !ours;
-        case IdeaKind::TRADE_QUEENS: return (i.kind == Imbalance::KING && !ours) || (i.kind == Imbalance::MATERIAL && ours);
-        case IdeaKind::TARGET_PAWN: return i.kind == Imbalance::PAWNS && ours;
-        case IdeaKind::GUARD_PAWN: case IdeaKind::FIX_PAWN: return i.kind == Imbalance::PAWNS && !ours;
-        case IdeaKind::PUSH_PASSED: return i.kind == Imbalance::PASSED_PAWN && ours;
-        case IdeaKind::STOP_PASSED: return i.kind == Imbalance::PASSED_PAWN && !ours;
-        case IdeaKind::TRADE_PIECES: return i.kind == Imbalance::MATERIAL && ours;
-        case IdeaKind::BISHOP_PAIR: return i.kind == Imbalance::BISHOP_PAIR && ours;
-        case IdeaKind::DEVELOP: return i.kind == Imbalance::DEVELOPMENT && !ours;
-        case IdeaKind::ACTIVE_KING: return i.kind == Imbalance::ACTIVE_KING;
-        default: return false;
-    }
-}
-
-// What makes one side better, with what the plan does about each.
-void choose_assets(const GamePlan& plan, const BalanceStory& balance, PlanStory& story) {
-    const Theme* theme = story.about == PlanStory::TARGET ? &plan.themes[0] : nullptr;
-    const Idea* idea = story.about == PlanStory::IDEA ? &plan.ideas[plan.purpose] : nullptr;
-    for (const BalanceStory::Reason& r : balance.reasons) {
-        PlanStory::Asset a{r.what.kind, r.what.name, "", true, r.what.good == plan.side, r.what.detail, imbalance_advice(r.what.kind), r.what.squares, r.moves};
-        const bool about = theme ? is_about(*theme, r.what) : idea && is_about(idea->kind, r.what, plan.side);
-        if (!r.use.empty()) a.text = capital(r.use) + (r.because.empty() ? "." : ": " + r.because + ".");
-        else if (!r.because.empty()) a.text = move_text(plan.start, plan.line[0]) + " works because of that: " + r.because.substr(0, r.because.find(',')) + ", it wouldn't be good.", a.moves = {plan.line[0]};
-        else if (about) a.text = a.good ? "The plan is built on this." : "The plan is to do something about this.";
-        else if (r.what.kind == Imbalance::MATERIAL) a.text = a.good ? "every trade of pieces makes it count for more." : "every trade of pieces would make it count for more.", a.answer = false;
-        else a.text = with_dot(r.what.detail), a.answer = false;
-        story.assets.push_back(std::move(a));
-    }
-    // Those that the plan does something with come first, but the order is kept else.
-    std::stable_sort(story.assets.begin(), story.assets.end(), [](const PlanStory::Asset& x, const PlanStory::Asset& y) { return x.answer > y.answer; });
-}
-
-// Does the label say what an imbalance says already?
-bool is_told(const BoardLabel& l, const std::vector<PlanStory::Asset>& assets, const Board& b, Color side) {
-    const bool same = l.kind == BoardLabel::WEAK_PAWN || l.kind == BoardLabel::PASSED_PAWN || l.kind == BoardLabel::EXPOSED_KING || l.kind == BoardLabel::STUCK;
-    if (l.kind == BoardLabel::EXPOSED_KING && std::any_of(assets.begin(), assets.end(), [&](const PlanStory::Asset& a) { return a.kind == Imbalance::KING && a.good == (l.good == side); })) return true;
-    return same && std::any_of(assets.begin(), assets.end(), [&](const PlanStory::Asset& a) { return (a.squares & square_bb(l.square)) && std::popcount(a.squares) <= 3 && b.piece_on(l.square) != NO_PIECE; });
-}
-
 }  // namespace
-
-bool shorten(PlanStory& story) {
-    const auto section = [&](const char* heading) { return std::find_if(story.sections.begin(), story.sections.end(), [&](const PlanStory::Section& s) { return s.heading == heading; }); };
-    const auto none = story.sections.end();
-    // What the plan does nothing about: the verdict names it already.
-    if (!story.assets.empty() && !story.assets.back().answer && story.assets.size() + story.labels.size() > 1) { story.assets.pop_back(); return true; }
-    if (story.labels.size() > 1) { story.labels.pop_back(), story.links.pop_back(); return true; }
-    const auto fails = section("Looks good, but fails"), who = section("Who does what"), watch = section("Watch out");
-    if (fails != none && fails->parts.size() > 1) { fails->parts.pop_back(); return true; }
-    if (who != none && who->parts.size() > 2) { who->parts.pop_back(); return true; }
-    if (story.assets.size() > 2) { story.assets.pop_back(); return true; }
-    if (fails != none) { story.sections.erase(fails); return true; }
-    if (!story.hidden.text.empty()) { story.hidden = {}; return true; }
-    if (watch != none) { story.sections.erase(watch); return true; }
-    if (story.assets.size() > 1) { story.assets.pop_back(); return true; }
-    if (who != none && who->parts.size() > 1) { who->parts.pop_back(); return true; }
-    return false;
-}
 
 LabelLink plan_link(const GamePlan& plan, const BoardLabel& label) {
     // What the plan is about is worth following a bit further.
@@ -469,10 +390,9 @@ std::vector<BoardLabel> main_labels(const std::vector<BoardLabel>& all, std::siz
     return chosen;
 }
 
-PlanStory tell_plan(const GamePlan& plan, const Commentary* why, const BoardStudy* study, const BalanceStory* balance) {
+PlanStory tell_plan(const GamePlan& plan, const Commentary* why, const BoardStudy* study) {
     PlanStory story;
     story.score = plan_headline(plan);
-    if (balance && !balance->verdict.empty()) story.score = balance->verdict, story.counted = balance->counted;
     if (plan.over || plan.line.empty()) return story;
     story.kind = is_puzzle(plan) ? PlanStory::PUZZLE : PlanStory::POSITIONAL;
     if (story.kind == PlanStory::PUZZLE) tell_puzzle(plan, why, story);
@@ -493,19 +413,6 @@ PlanStory tell_plan(const GamePlan& plan, const Commentary* why, const BoardStud
         // Much to say already: one row of labels. (Pointing at the pieces on the
         // board still tells the others.)
         if (story.sections.size() > 2 && story.labels.size() > 2) story.labels.resize(2), story.links.resize(2);
-    }
-    if (balance && story.kind == PlanStory::POSITIONAL && !plan.onlyLegal) {
-        choose_assets(plan, *balance, story);
-        for (std::size_t i = story.labels.size(); i-- > 0;)
-            if (is_told(story.labels[i], story.assets, plan.start, plan.side)) story.labels.erase(story.labels.begin() + i), story.links.erase(story.links.begin() + i);
-        // Four rows at most, and fewer if there's much else to say. One of them
-        // for a label. What the plan does nothing about is in the verdict
-        // already: only if there's room.
-        const bool full = story.sections.size() > 2;
-        const std::size_t most = !full ? 4 : story.score.size() > 75 ? 2 : 3, labels = std::min<std::size_t>(story.labels.size(), 1);
-        if (story.assets.size() > most - labels) story.assets.resize(most - labels);
-        while (!story.assets.empty() && !story.assets.back().answer && (full || story.assets.size() > 2)) story.assets.pop_back();
-        if (story.labels.size() > most - story.assets.size()) story.labels.resize(most - story.assets.size()), story.links.resize(story.labels.size());
     }
     story.waiting = !why && !plan.onlyLegal;
     return story;

@@ -1,0 +1,232 @@
+// Is it true what a recap says (src/recap.h)? Takes positions from games
+// between people, one of each, and asks Stockfish about every claim.
+//
+//   recap_check GAMES [--skip N] [--positions N] [--show] [--wrong] [--threads N]
+//   recap_check --fens FILE [--show] ...      positions, one FEN in each line
+//   recap_check GAMES --plan ...              only "The plan" of quiet positions:
+//                                             does Stockfish's own play go for it, too?
+//
+//   the move    is the move that is told a good one? (at most 0.04 points worse)
+//   stands      does the score have the name it gets, or the one next to it?
+//   threat      does doing nothing cost a lot, if they play what is said?
+//   stopped     ... and is that move no good any more after the best one?
+//   only        is the next best move clearly worse?
+//   worse       is the move that is warned about clearly worse?
+//   ends        ... and does the score after it have the name it gets, or the one next to it?
+//   wins        does the best move win material in Stockfish's line, too?
+
+#include <algorithm>
+#include <atomic>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <fstream>
+#include <mutex>
+#include <random>
+#include <sstream>
+#include <string>
+#include <thread>
+#include <vector>
+
+#include "balance_story.h"
+#include "bitboard.h"
+#include "explain.h"
+#include "line_words.h"
+#include "movegen.h"
+#include "notation.h"
+#include "plan_story.h"
+#include "play_out.h"
+#include "recap.h"
+#include "stockfish.h"
+#include "words.h"
+
+namespace {
+constexpr int SF_START = 3000000, SF_NODES = 1000000;
+struct Count {
+    int all = 0, right = 0;
+    void add(bool ok) { ++all, right += ok; }
+    std::string text() const { return std::to_string(all ? int(std::lround(100.0 * right / all)) : 0) + "% of " + std::to_string(all); }
+};
+// Stockfish plays the position out, looking anew at every move.
+std::vector<Move> played_by(Stockfish& sf, const Board& start, Move first) {
+    std::vector<Move> line;
+    Board b = start;
+    if (!first.is_null()) { line.push_back(first); b.make_move(first); }
+    while (int(line.size()) < PLIES && !over(b)) {
+        const auto lines = sf.look(b, 300000);
+        if (lines.empty() || lines[0].moves.empty()) break;
+        line.push_back(lines[0].moves[0]);
+        b.make_move(line.back());
+    }
+    return line;
+}
+bool close(int a, int b) { return std::abs(a - b) <= 1 && a * b >= 0; }
+}  // namespace
+
+int main(int argc, char** argv) {
+    init_attack_tables();
+    std::string file;
+    std::size_t skip = 0, most = 24;
+    int threads = 12;
+    bool show = false, wrong = false, fens = false, planOnly = false;
+    for (int i = 1; i < argc; ++i) {
+        const std::string a = argv[i];
+        if (a == "--skip") skip = std::strtoul(argv[++i], nullptr, 10);
+        else if (a == "--positions") most = std::strtoul(argv[++i], nullptr, 10);
+        else if (a == "--threads") threads = std::atoi(argv[++i]);
+        else if (a == "--show") show = true;
+        else if (a == "--wrong") wrong = true;
+        else if (a == "--fens") fens = true;
+        else if (a == "--plan") planOnly = true;
+        else file = a;
+    }
+    std::vector<std::string> games;
+    std::ifstream in(file);
+    for (std::string l; std::getline(in, l);) games.push_back(l);
+
+    std::atomic<std::size_t> next{skip};
+    std::mutex print;
+    constexpr const char* NAMES[] = {"stands", "threat", "stopped", "only", "worse", "ends", "wins"};
+    Count good, all, kinds[RecapClaim::COUNT];
+    int positions = 0, perfect = 0;
+    Count target, idea;
+    int quiet = 0, silent = 0;
+    double nodes = 0, words = 0;
+    std::vector<std::thread> pool;
+    for (int t = 0; t < threads; ++t) pool.emplace_back([&] {
+        Stockfish sf;
+        TranspositionTable tt(128);
+        for (std::size_t g; (g = next++) < std::min(games.size(), skip + most);) {
+            Board b;
+            if (fens) { if (!b.set_fen(games[g])) continue; }
+            else {
+                std::istringstream s(games[g]);
+                std::vector<std::string> moves;
+                std::string w, error;
+                for (int i = 0; s >> w; ++i) if (i >= 3) moves.push_back(w);
+                std::mt19937 r(unsigned(g) * 7 + 3);
+                const std::size_t ply = std::min<std::size_t>(12 + r() % 50, moves.size() - 5);
+                bool ok = true;
+                for (std::size_t i = 0; i < ply && ok; ++i) {
+                    const Move m = parse_san(b, moves[i], error);
+                    ok = !m.is_null();
+                    if (ok) b.make_move(m);
+                }
+                if (!ok) continue;
+            }
+            if (over(b)) continue;
+            tt.clear();
+            Recapper recapper(b);
+            double used = 0;
+            while (!recapper.done()) { used += recapper.nodes(); recapper.answer(plan_lines(look(recapper.position(), recapper.nodes(), recapper.line_count(), tt))); }
+            const Recap& raw = recapper.result();
+            if (raw.line.empty()) continue;
+            tt.clear();
+            BalanceStudent student(b, raw.line, raw.score);
+            while (!student.done()) student.answer(plan_lines(look(student.position(), student.nodes(), 1, tt)));
+            if (planOnly) {
+                if (!raw.quiet) { const std::lock_guard lock(print); ++positions; continue; }
+                TranspositionTable small(32);  // as the app does it
+                Board before = b;
+                if (b.moves_made() > 0) before.undo_move();
+                PlanBuilder p = b.moves_made() > 0 ? PlanBuilder(b, b.side_to_move(), before, b.last_move()) : PlanBuilder(b, b.side_to_move());
+                while (!p.done()) p.answer(plan_lines(look(p.position(), p.nodes(), p.line_count(), small)));
+                const GamePlan& plan = p.plan();
+                const Recap told = tell_recap(raw, &student.result(), &plan);
+                std::string text;
+                for (const Recap::Part& part : told.parts) if (part.kind == Recap::Part::PLAN) text = part.text;
+                sf.forget();
+                std::vector<std::vector<Move>> played;
+                if (!text.empty()) played = {played_by(sf, b, Move()), played_by(sf, b, raw.line[0])};
+                const auto does = [&](const Idea& i) {
+                    for (const auto& line : played) for (const Idea& other : find_ideas(b, line)) if (same_idea(other, i)) return true;
+                    return false;
+                };
+                std::string judged;
+                const std::lock_guard lock(print);
+                ++positions, ++quiet;
+                if (text.empty()) { ++silent; }
+                else if (const PlanStory story = tell_plan(plan, nullptr); story.about == PlanStory::TARGET && told.planIdeas.empty()) {
+                    bool ok = false;
+                    for (const auto& line : played) { const Service s = service(plan.themes[0], b, line); ok |= s.goes_for && s.early > s.chance * 1.3; }
+                    target.add(ok), judged = ok ? "ok target" : "WRONG target";
+                } else {
+                    for (const Idea& i : told.planIdeas) {
+                        const bool ok = does(i);
+                        idea.add(ok), judged += ok ? "ok idea" : "WRONG idea";
+                    }
+                }
+                if (show) std::printf("\n%s  %s\n  %s\n    %s\n", b.fen().c_str(), line_to_san(b, raw.line).substr(0, 70).c_str(), text.c_str(), judged.c_str());
+                continue;
+            }
+            const Recap recap = tell_recap(raw, &student.result(), nullptr);
+
+            // For the side to move at the start.
+            const auto ours = [&](const Board& at, int count) {
+                LineScore s;
+                std::vector<Move> line;
+                if (over(at)) { if (at.in_check()) s.mateIn = at.side_to_move() == b.side_to_move() ? -1 : 1; }
+                else if (const auto l = sf.look(at, count); !l.empty()) s = at.side_to_move() == b.side_to_move() ? l[0].score : flipped(l[0].score), line = l[0].moves;
+                return PlanLine{s, line};
+            };
+            const auto after = [&](const std::vector<Move>& moves) {
+                Board at = b;
+                for (Move m : moves) { if (m.is_null()) at = pass_from(at); else at.make_move(m); }
+                return at;
+            };
+            sf.forget();
+            const std::vector<PlanLine> theirs = sf.look(b, SF_START, 2);
+            if (theirs.empty()) continue;
+            const PlanLine then = ours(after({raw.line[0]}), 2 * SF_NODES);
+            const double best = std::max(points(theirs[0].score), points(then.score));
+            const bool fine = points(then.score) >= best - 0.04;
+            const int state = state_of(theirs[0].score);
+            std::string judged;
+            struct Result { int kind; bool ok; };
+            std::vector<Result> results;
+            for (const RecapClaim& c : recapper.claims()) {
+                bool ok = false;
+                std::string seen;
+                const auto note = [&](LineScore s) { seen = s.mateIn ? "#" + std::to_string(s.mateIn) : std::to_string(s.cp); };
+                if (c.kind == RecapClaim::STANDS) ok = close(c.state, state), note(theirs[0].score);
+                else if (c.kind == RecapClaim::ONLY) ok = theirs[0].moves[0] == raw.line[0] && (theirs.size() < 2 || points(theirs[1].score) <= best - 0.05), note(theirs.size() > 1 ? theirs[1].score : LineScore{});
+                else if (c.kind == RecapClaim::WINS) {
+                    std::vector<Move> l = joined(raw.line[0], then.moves);
+                    if (l.size() > 9) l.resize(9);
+                    ok = !tell(b, to_quiet_end(b, l), 0).empty();
+                    seen = line_to_san(b, l);
+                } else {
+                    const PlanLine p = ours(after(c.moves), SF_NODES);
+                    note(p.score);
+                    const double lost = best - points(p.score);
+                    ok = c.kind == RecapClaim::THREAT ? lost >= 0.06 : c.kind == RecapClaim::STOPPED ? lost <= 0.04 : c.kind == RecapClaim::WORSE ? lost >= 0.04 : close(c.state, state_of(p.score));
+                }
+                results.push_back({c.kind, ok});
+                judged += "\n    " + std::string(ok ? "ok   " : "WRONG ") + NAMES[c.kind] + " (" + seen + ")";
+            }
+            std::string text;
+            double count = 0;
+            for (const Recap::Part& p : recap.parts) {
+                text += "\n  [" + p.heading + "] " + p.text;
+                count += double(std::count(p.text.begin(), p.text.end(), ' ') + 1);
+            }
+            const std::lock_guard lock(print);
+            ++positions, nodes += used, words += count;
+            good.add(fine);
+            bool bad = !fine;
+            for (const Result& r : results) kinds[r.kind].add(r.ok), all.add(r.ok), bad = bad || !r.ok;
+            perfect += !bad;
+            if (show || (wrong && bad))
+                std::printf("\n%s  (%d, Stockfish %d/#%d%s)  %s\n  = %s%s%s\n", b.fen().c_str(), raw.score.cp, theirs[0].score.cp, theirs[0].score.mateIn, fine ? "" : (" BAD MOVE, better " + move_text(b, theirs[0].moves[0])).c_str(),
+                    line_to_san(b, {raw.line.begin(), raw.line.begin() + std::min<std::size_t>(6, raw.line.size())}).c_str(), recap.title.c_str(), text.c_str(), judged.c_str());
+        }
+    });
+    for (std::thread& t : pool) t.join();
+    if (planOnly) {
+        std::printf("\n%d positions, %d quiet, %d of them without a plan\n  a target               %s\n  an idea                %s\n", positions, quiet, silent, target.text().c_str(), idea.text().c_str());
+        return 0;
+    }
+    std::printf("\n%d positions, %.0f million nodes and %.0f words each; nothing wrong at all in %d%%\n", positions, nodes / positions / 1e6, words / positions, 100 * perfect / std::max(1, positions));
+    std::printf("the move is good: %s\nall claims: %s\n", good.text().c_str(), all.text().c_str());
+    for (int k = 0; k < RecapClaim::COUNT; ++k) std::printf("  %-8s %s\n", NAMES[k], kinds[k].text().c_str());
+}

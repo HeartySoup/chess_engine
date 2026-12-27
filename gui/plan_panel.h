@@ -1,32 +1,29 @@
 #pragma once
 
-#include <QLabel>
 #include <QWidget>
 
 #include <functional>
 #include <vector>
 
-#include "balance_story.h"
-#include "board_study.h"
-#include "commentary.h"
-#include "plan.h"
+#include "board.h"
+#include "recap.h"
 
-class LineLabel;
-class QGridLayout;
+class QLabel;
 class QPushButton;
 class QScrollArea;
 class QVBoxLayout;
 
 // ---------------------------------------------------------------------------
 // The Plan tab: whose plan it is (always the side to move), a button that has
-// it made, and under them the plan as a short story (plan_story.h): what kind it is, one title,
-// what on the board leads to it, a few sections, and the line. A click on a
-// part shows on the board what it's about, and so does pointing at one of the
-// labels ("Pinned: knight on f6").
+// it made, and under them the position as a recap (recap.h): a title, and a few
+// short paragraphs. Pointing at one shows on the board what it's about, and a
+// click keeps it there. The last line can be clicked through move by move.
 //
-// It only shows. MainWindow has the plan made, and draws on the board.
+// The text is as big as there is room for. If the window is too low even for
+// small text, what matters least is left out.
+//
+// It only shows. MainWindow has the recap made, and draws on the board.
 // ---------------------------------------------------------------------------
-struct PlanStory;
 class PlanPanel : public QWidget {
     Q_OBJECT
 
@@ -34,16 +31,13 @@ public:
     PlanPanel();
 
     void set_side(Color side);         // who is to move, so whose plan it is
-    void show_hint();                  // there's no plan yet
-    void show_progress(double done);   // 0 to 1: one is being made
+    void show_hint();                  // there's nothing yet
+    void show_progress(double done);   // 0 to 1: it's being made
     void show_message(const QString& text);
-    // `why`: the explanation, or nothing while it's being worked out.
-    // `study`: what's on the board, the same.
-    void show_plan(const GamePlan& plan, const Commentary* why, const BoardStudy* study = nullptr, const BalanceStory* balance = nullptr);
-    // The labels that the plan starts from: these get a sign on the board.
-    const std::vector<BoardLabel>& labels() const { return shownLabels; }
-    void set_labels_on(bool on);       // the button for them
-    void show_explaining(double done);  // 0 to 1: how far that is
+    // `planning`: the longer plan will still come (see show_planning).
+    void show_recap(const Recap& recap, bool planning = false);
+    void show_planning(double done);   // 0 to 1: how far that is
+    void set_labels_on(bool on);       // the button for the signs on the board
 
 Q_SIGNALS:
     void plan_wanted();
@@ -53,30 +47,29 @@ Q_SIGNALS:
     // A move in the line was clicked: play the first `count` of these.
     void line_clicked(const std::vector<Move>& moves, int count);
 
+protected:
+    void resizeEvent(QResizeEvent* event) override;
+    void showEvent(QShowEvent* event) override;
+
 private:
     void clear();
-    void settle();  // gives what was added its place (settle_parts)
-    void add_heading(const QString& text);
     void add_text(const QString& text, const char* name);
-    // A part of the plan that can be clicked.
-    void add_part(const QString& text, Bitboard squares, const std::vector<Move>& moves);
-    void add_row(const QString& tag, const QString& text, Bitboard squares, const std::vector<Move>& moves, int tagWidth);
-    void fill(const GamePlan& plan, const PlanStory& story);
-    bool fits() const;  // without scrolling
-    void add_labels(const GamePlan& plan, const PlanStory& story);
+    void add_part(const Recap::Part& part);
+    void fill(const Recap& recap);
+    void fit();          // fills it in again, with as much as there is room for
+    bool fits() const;   // without scrolling
     void mark_chosen();  // on the board: the chosen part, or nothing
-    // Shows `squares` and `moves` on the board while this part is chosen.
-    void make_clickable(QWidget* part, std::function<void()>& clicked, Bitboard squares, const std::vector<Move>& moves);
 
     QLabel* sideLabel;  // "Plan for White", in the color of the side
     QPushButton* labelsButton;
     QScrollArea* scroll;
-    QWidget* inside;  // what scrolls ...
+    QWidget* inside;    // what scrolls ...
     QVBoxLayout* rows;  // ... and its parts, one below the other
-    std::vector<QWidget*> parts;  // the ones that can be clicked
-    struct Marks { Bitboard squares; std::vector<Move> moves; };
-    std::vector<Marks> partMarks;  // what each of them shows
-    std::vector<BoardLabel> shownLabels;
-    QLabel* explaining = nullptr;
-    int chosen = -1;              // ... and the one shown on the board
+    Recap shown;        // all of it, also what there's no room for
+    bool filled = false, waiting = false;
+    double textSize = 10;  // in points
+    std::vector<QWidget*> parts;       // the ones that can be clicked ...
+    std::vector<Recap::Part> content;  // ... and what each of them says
+    QLabel* planningLabel = nullptr;
+    int chosen = -1;                   // the one that is kept on the board
 };

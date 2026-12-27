@@ -444,7 +444,7 @@ MainWindow::MainWindow(const QString& engineProgram) {
     connect(planPanel, &PlanPanel::labels_wanted, this, &MainWindow::set_labels_shown);
     connect(planPanel, &PlanPanel::line_clicked, this, [this](const std::vector<Move>& moves, int count) { play_moves(current, moves, count); });
     connect(planner, &Planner::progress, planPanel, &PlanPanel::show_progress);
-    connect(planner, &Planner::explained, planPanel, &PlanPanel::show_explaining);
+    connect(planner, &Planner::planning, planPanel, &PlanPanel::show_planning);
     connect(planner, &Planner::ready, this, &MainWindow::show_plan);
     connect(planner, &Planner::failed, this, [this](const QString& reason) { planPanel->show_message("No plan. " + reason); });
 
@@ -1040,25 +1040,31 @@ void MainWindow::go_to(int node) {
 
 void MainWindow::make_plan() {
     tabs->setCurrentWidget(planPanel);
-    planner->stop();
-    if (planner->find(board)) show_plan();
-    else planner->make(board);
+    planner->make(board);
+    if (planner->recap(board)) show_plan();
 }
 
 void MainWindow::show_plan() {
     planPanel->set_side(board.side_to_move());
+    const Recap* recap = planner->recap(board);
     const GamePlan* plan = planner->find(board);
-    if (!plan) { planPanel->show_hint(); show_labels(); return; }
-    planPanel->show_plan(*plan, planner->explanation(board), planner->study(board), planner->balance(board));
+    // The longer plan may be ready first: then the recap is still on its way.
+    if (recap) planPanel->show_recap(tell_recap(*recap, planner->balance(board), plan), recap->quiet && !plan && planner->running());
+    else if (!planner->running()) planPanel->show_hint();
     show_labels();
-    planner->go_on(board);
 }
 
 void MainWindow::show_labels() {
     if (!labelsShown || tabs->currentWidget() != planPanel) { boardWidget->set_tags({}); return; }
     const GamePlan* plan = planner->find(board);
     if (const BoardStudy* study = plan ? planner->study(board) : nullptr) {
-        boardWidget->set_tags(board_tags(study->start, study->labels, planPanel->labels(), plan->side, board, plan));
+        // What the best move takes off is worth that much: "misplaced" would say the opposite.
+        std::vector<BoardLabel> labels = study->labels;
+        if (const Recap* recap = planner->recap(board); recap && !recap->line.empty())
+            std::erase_if(labels, [&](const BoardLabel& l) { return l.kind == BoardLabel::MISPLACED && recap->line[0].to() == l.square; });
+        BoardStudy kept = *study;
+        kept.labels = labels;
+        boardWidget->set_tags(board_tags(study->start, labels, tell_plan(*plan, nullptr, &kept).labels, plan->side, board, plan));
         return;
     }
     const std::vector<BoardLabel> labels = board_labels(board);
@@ -1507,6 +1513,7 @@ void MainWindow::show_review_part() {
     // The plan needs the room too. (The File menu has both of these.)
     startButton->setVisible(!onPlan);
     setupButton->setVisible(!onPlan);
+    reviewButton->setVisible(!onPlan || reviewer->running());  // (it says how far the review is)
 }
 
 namespace {

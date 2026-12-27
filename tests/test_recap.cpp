@@ -1,0 +1,227 @@
+// Tests for the recap of a position (recap.h). Prints "all checks passed", or
+// each check that failed.
+//
+// How often it's right is measured by tools/recap_check, not here.
+
+#include <algorithm>
+#include <atomic>
+#include <cstdio>
+#include <random>
+#include <string>
+#include <vector>
+
+#include "bitboard.h"
+#include "line_words.h"
+#include "movegen.h"
+#include "notation.h"
+#include "recap.h"
+#include "setup.h"
+#include "words.h"
+#include "../tools/play_out.h"
+
+static std::atomic<int> failures = 0;
+#define CHECK(cond) do { if (!(cond)) { std::printf("FAIL line %d: %s\n", __LINE__, #cond); ++failures; } } while (0)
+#define SAME(a, b) do { const std::string x = (a), y = (b); if (x != y) { std::printf("FAIL line %d: \"%s\" instead of \"%s\"\n", __LINE__, x.c_str(), y.c_str()); ++failures; } } while (0)
+
+static Board position(const std::string& fen) {
+    Board b;
+    if (!b.set_fen(fen)) { std::printf("FAIL: bad position %s\n", fen.c_str()); ++failures; }
+    return b;
+}
+static bool has(const std::string& text, const char* words) { return text.find(words) != std::string::npos; }
+
+// The recap, with much shorter looks than in the app.
+static Recap recap(const Board& b, int part = 20) {
+    TranspositionTable tt(part == 1 ? 128 : 32);  // as in recap_check
+    Recapper r(b);
+    int looks = 0;
+    double last = -1;
+    while (!r.done() && ++looks < 60) {
+        CHECK(r.progress() < 1); CHECK(r.progress() >= last);
+        last = r.progress();
+        r.answer(plan_lines(look(r.position(), std::max(3000, r.nodes() / part), r.line_count(), tt)));
+    }
+    CHECK(r.done()); CHECK(r.progress() == 1);
+    return r.result();
+}
+static const Recap::Part* part(const Recap& r, Recap::Part::Kind kind) {
+    for (const Recap::Part& p : r.parts) if (p.kind == kind) return &p;
+    return nullptr;
+}
+static std::string text(const Recap& r, Recap::Part::Kind kind) { const Recap::Part* p = part(r, kind); return p ? p->text : ""; }
+
+// What every recap has to be: whole sentences, moves between pairs of stars,
+// nobody called by the wrong name.
+static void check_words(const Recap& r) {
+    CHECK(!r.title.empty()); CHECK(!has(r.title, "**"));
+    for (const Recap::Part& p : r.parts) {
+        const std::string& t = p.text;
+        const char end = t.empty() ? ' ' : t.back();
+        std::size_t stars = 0;
+        for (std::size_t at = 0; (at = t.find("**", at)) != std::string::npos; at += 2) ++stars;
+        const bool good = !p.heading.empty() && (end == '.' || end == '!' || end == '?') && stars % 2 == 0 && !has(t, "  ") && !has(t, "..  ") && !has(t, ". .") && !has(t, " ,") && !has(t, "which .") && !has(t, ", ,") && t[0] != ' ';
+        if (!good) { std::printf("FAIL words: [%s] %s\n   in %s\n", p.heading.c_str(), t.c_str(), r.start.fen().c_str()); ++failures; }
+        const std::string we = r.start.side_to_move() == WHITE ? "White" : "Black";
+        if (has(t, (we + " would").c_str()) || has(t, (we + " has ").c_str()) || has(t, (we + " answers").c_str())) { std::printf("FAIL who: %s\n", t.c_str()); ++failures; }
+        for (Move m : p.moves) CHECK(!m.is_null());
+    }
+}
+
+int main() {
+    init_attack_tables();
+
+    // ---- Who has more ----
+    {
+        const auto say = [](const char* fen, Color us) { return material_text(position(fen), us).text; };
+        SAME(say("4k3/8/8/8/8/8/8/4K3 w - - 0 1", WHITE), "Material is even");
+        // A rook up for two pawns, though the bishops and knights aren't the same.
+        const char* rook = "r2r4/1bq1bkpQ/p3p3/1p1nP3/3N4/2P1B1N1/PP4PP/4R1K1 b - - 0 19";
+        SAME(say(rook, BLACK), "You're up a rook for two pawns"); SAME(say(rook, WHITE), "You're down a rook, with two pawns for it");
+        CHECK(material_text(position(rook), BLACK).value == 3); CHECK(material_text(position(rook), WHITE).value == -3);
+        SAME(say("4k3/ppp5/8/8/8/8/PPP5/4K2R w - - 0 1", WHITE), "You're up a rook");
+        SAME(say("4k1n1/ppp5/8/8/8/8/PPP5/4K2R w - - 0 1", WHITE), "You're up the exchange (a rook for a knight)");
+        SAME(say("4k1n1/pppp4/8/8/8/8/PPP5/4K2R w - - 0 1", WHITE), "You're up the exchange (a rook for a knight), but down a pawn");
+        SAME(say("4k1n1/pppp4/8/8/8/8/PPP5/4K2R b - - 0 1", BLACK), "You're down the exchange (a rook for a knight), but up a pawn");
+        SAME(say("4k1n1/ppp5/8/8/8/8/PPPP4/4K2R b - - 0 1", BLACK), "You're down the exchange (a rook for a knight), and also a pawn");
+        SAME(say("4kbn1/ppp5/8/8/8/8/PPPP4/4K2R w - - 0 1", WHITE), "You have a rook and a pawn for a knight and a bishop, which is about even");
+        SAME(say("4k1n1/ppp5/8/8/8/8/PPP5/4KB2 w - - 0 1", WHITE), "Material is even");  // a bishop for a knight
+        SAME(say("4k3/ppp5/8/8/8/8/PPP5/4KBN1 b - - 0 1", BLACK), "You're down a knight and a bishop");
+        SAME(say("4k3/pppp4/8/8/8/8/PP6/4KB2 w - - 0 1", WHITE), "You're up a bishop for two pawns");
+        SAME(say("3qk3/ppp5/8/8/8/8/PPP5/R3K2R w - - 0 1", WHITE), "You're up two rooks for a queen");
+    }
+
+    // ---- Small words ----
+    SAME(to_you("Black's king isn't safe, and Black has to hurry", BLACK), "Your king isn't safe, and you have to hurry");
+    SAME(to_you("White's knight looks at Black's king", BLACK), "White's knight looks at your king");
+    CHECK(state_of({0, 3}) == 5 && state_of({0, -3}) == -5 && state_of({10, 0}) == 0 && state_of({-80, 0}) == -2 && state_of({160, 0}) == 3 && state_of({400, 0}) == 4);
+    SAME(state_text(3), "winning"); SAME(state_text(-3), "losing");
+
+    // ---- A rook up, with a threat to stop: the one that was told wrong before ----
+    {
+        const Board b = position("r2r4/1bq1bkpQ/p3p3/1p1nP3/3N4/2P1B1N1/PP4PP/4R1K1 b - - 0 19");
+        const Recap r = recap(b, 4);
+        check_words(r);
+        SAME(r.title, "Stop the threat first: 19... Nxe3");
+        CHECK(text(r, Recap::Part::STAND).rfind("You're up a rook for two pawns, and you're ", 0) == 0 && has(text(r, Recap::Part::STAND), "winning"));
+        CHECK(has(text(r, Recap::Part::THREAT), "White would play **20. Rf1+**, a check right down the f-file."));
+        CHECK(has(text(r, Recap::Part::MOVE), "trades the knight for the bishop on e3")); CHECK(has(text(r, Recap::Part::MOVE), "**20... Nxf1**, which wins the rook on f1"));
+        CHECK(!r.quiet);
+        // Told again with why, and shorter: what's needed stays.
+        Recap told = tell_recap(r, nullptr, nullptr);
+        CHECK(told.parts.size() == r.parts.size());
+        int steps = 0;
+        while (shorten(told) && steps < 20) ++steps;
+        CHECK(steps < 20); CHECK(part(told, Recap::Part::STAND) && part(told, Recap::Part::THREAT) && part(told, Recap::Part::MOVE)); CHECK(told.parts.size() == 3);
+    }
+
+    // ---- Tactics, mates, and nothing to choose ----
+    {
+        Recap r = recap(position("8/2q1k1pp/8/8/8/2N5/PP3PPP/6K1 w - - 0 1"));
+        check_words(r);
+        CHECK(r.title.rfind("1. Nd5+ wins ", 0) == 0); CHECK(has(text(r, Recap::Part::MOVE), "forks the king and the queen")); CHECK(has(text(r, Recap::Part::STAND), "You're down a queen"));
+        r = recap(position("6k1/5ppp/8/8/8/8/5PPP/R5K1 w - - 0 1"));
+        check_words(r);
+        SAME(r.title, "1. Ra8# is checkmate"); CHECK(has(text(r, Recap::Part::STAND), "forced checkmate")); CHECK(!part(r, Recap::Part::THREAT));
+        r = recap(position("7k/8/8/8/8/8/r7/1r4K1 w - - 0 1"));  // no move left
+        CHECK(r.over); CHECK(r.parts.empty()); CHECK(has(r.title, "nothing to plan")); CHECK(!shorten(r)); CHECK(tell_recap(r, nullptr, nullptr).over);
+        r = recap(position("k7/8/8/8/8/1p6/8/K6r w - - 0 1"));
+        check_words(r); CHECK(has(r.title, "is the only legal move"));
+        r = recap(position("4k3/8/8/8/8/4r3/3P4/4K3 w - - 0 1"));
+        check_words(r); CHECK(has(text(r, Recap::Part::THREAT), "You're in check"));
+    }
+
+    // ---- Only told as won if it's won against their second-best answer, too ----
+    {
+        // (This needs the longer looks of the app.)
+        const Recap r = recap(position("r2q2rk/p1p2p2/2p5/3np2b/3NQb2/5P2/PPP1K3/RN1R4 w - - 1 21"), 1);
+        check_words(r);
+        CHECK(!has(text(r, Recap::Part::MOVE), "wins the queen"));
+        CHECK(!has(text(r, Recap::Part::MOVE), "attacks the bishop on h5 and pins the bishop on h5"));
+    }
+
+    // ---- Taking back: the material is counted after it ----
+    {
+        Board b;
+        std::string error;
+        for (const char* m : {"e4", "e5", "Nf3", "Nc6", "Bb5", "a6", "Bxc6"}) b.make_move(parse_san(b, m, error));
+        const Recap r = recap(b);
+        check_words(r);
+        CHECK(has(r.title, "Take back: 4... ")); CHECK(has(text(r, Recap::Part::STAND), "White has just taken something, so you take back. After that material is even"));
+    }
+
+    // ---- The longer plan, and why the score is what it is ----
+    {
+        const Board b = position("r1bq1rk1/pp2bppp/2n1pn2/3p4/2PP4/2N2N2/PP2BPPP/R1BQ1RK1 w - - 0 9");
+        Recap r = recap(b);
+        r.quiet = true;
+        GamePlan plan;
+        plan.start = b; plan.side = WHITE; plan.line = r.line; plan.score = r.score;
+        Theme theme{};
+        theme.kind = Theme::SQUARE; theme.side = WHITE; theme.sure = 0.95; theme.title = "Use the weak square e5"; theme.because = "No black pawn can guard e5 any more."; theme.target = square_bb(square_from_string("e5"));
+        theme.roles.push_back({square_from_string("f3"), "Knight f3", "goes to e5", {r.line[0]}, 1, 1});
+        plan.themes = {theme};
+        BalanceStory why;
+        for (const Imbalance::Kind kind : {Imbalance::BISHOP_PAIR, Imbalance::KING}) {
+            BalanceStory::Reason reason;
+            reason.what = {kind, kind == Imbalance::KING ? BLACK : WHITE, 20, kind == Imbalance::KING ? "White's unsafe king" : "White's two bishops", kind == Imbalance::KING ? "no pawn covers it on the g-file" : "Black has none", 0, 0, false};
+            why.reasons.push_back(reason);
+        }
+        const Recap told = tell_recap(r, &why, &plan);
+        check_words(told);
+        CHECK(has(text(told, Recap::Part::PLAN), "One good plan: use the weak square e5. No black pawn can guard e5 any more. Your knight on f3 goes to e5.")); SAME(told.title, r.title);
+        // A piece that goes somewhere else in the line isn't told about, and without any there's no plan.
+        plan.themes[0].roles[0].moves = {Move(r.line[0].from(), Square(r.line[0].to() ^ 7))};
+        CHECK(!part(tell_recap(r, &why, &plan), Recap::Part::PLAN));
+        CHECK(has(told.parts[0].text, "you have both bishops, and Black doesn't")); CHECK(has(told.parts[0].text, "your king isn't safe: no pawn covers it on the g-file"));
+        r.quiet = false;
+        CHECK(!part(tell_recap(r, nullptr, &plan), Recap::Part::PLAN));
+
+        // What the best move has to do with it: proven, seen, or nothing at all.
+        const std::string name = move_text(b, r.line[0]), before = text(r, Recap::Part::MOVE);
+        const auto linked = [&](Imbalance::Kind kind, Color good, const std::string& use, const std::string& because) {
+            BalanceStory one;
+            BalanceStory::Reason reason;
+            reason.what = {kind, good, 20, "", "", 0, 0, false};
+            reason.use = use; reason.because = because; reason.when = use.empty() ? -1 : 0; reason.moves = {r.line[0]};
+            one.reasons = {reason};
+            const std::string after = text(tell_recap(r, &one, nullptr), Recap::Part::MOVE);
+            return after.substr(std::min(before.size(), after.size()));
+        };
+        if (!part(r, Recap::Part::THREAT) && before.size() < 200) {
+            SAME(linked(Imbalance::BISHOP_PAIR, WHITE, name + " opens lines for the bishops", ""), " That's how you make the most of your two bishops: it opens lines for the bishops.");
+            SAME(linked(Imbalance::BISHOP_PAIR, BLACK, name + " trades one of them off", ""), " It also does something about Black's two bishops: it trades one of them off.");
+            SAME(linked(Imbalance::BISHOP_PAIR, WHITE, "", "with a knight instead of the bishop, " + name + " wouldn't be good"), " And it only works because of your two bishops: with a knight instead of the bishop, it wouldn't be good.");
+            SAME(linked(Imbalance::KING, WHITE, "", "without the queens, " + name + " wouldn't be good"), " It only works with the queens on the board, though: without them, it wouldn't be good.");
+            SAME(linked(Imbalance::DEVELOPMENT, WHITE, name + " brings out one more piece", ""), "");
+            SAME(linked(Imbalance::KING, WHITE, "", ""), "");
+        } else { std::printf("FAIL: the example has changed: %s\n", before.c_str()); ++failures; }
+    }
+
+    // ---- Any position: whole sentences, and always something to say ----
+    std::mt19937 random(11);
+    int told = 0;
+    for (int game = 0; game < 60; ++game) {
+        Board b;
+        const int plies = 4 + int(random() % 60);
+        for (int i = 0; i < plies && !over(b); ++i) {
+            MoveList legal;
+            generate_legal_moves(b, legal);
+            b.make_move(*(legal.begin() + random() % legal.size()));
+        }
+        const Recap r = recap(b, 600);
+        const BalanceStory none;
+        const Recap whole = tell_recap(r, &none, nullptr);
+        if (r.over) continue;
+        ++told;
+        check_words(whole);
+        CHECK(part(whole, Recap::Part::STAND)); CHECK(part(whole, Recap::Part::MOVE)); CHECK(!whole.line.empty());
+        // The line can be played.
+        Board at = b;
+        for (Move m : whole.line) { CHECK(is_legal(at, m)); if (!is_legal(at, m)) break; at.make_move(m); }
+    }
+    std::printf("%d positions told\n", told);
+
+    if (failures == 0) { std::printf("all checks passed\n"); return 0; }
+    std::printf("%d FAILURES\n", failures.load());
+    return 1;
+}
