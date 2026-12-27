@@ -97,7 +97,7 @@ int main(int argc, char** argv) {
 
     std::atomic<std::size_t> next{skip};
     std::mutex print;
-    constexpr const char* NAMES[] = {"stands", "threat", "stopped", "only", "worse", "ends", "wins", "follows", "menace", "trade", "wish", "likes", "calm", "takes", "may take"};
+    constexpr const char* NAMES[] = {"stands", "threat", "stopped", "only", "worse", "ends", "wins", "follows", "menace", "trade", "wish", "likes", "calm", "takes", "may take", "leads", "tempo", "costs", "left", "also"};
     Count good, all, kinds[RecapClaim::COUNT];
     int positions = 0, perfect = 0;
     Count target, idea;
@@ -213,6 +213,30 @@ int main(int argc, char** argv) {
                     const PlanLine top = ours(after({c.moves.begin(), c.moves.end() - 1}), SF_NODES), p = ours(after(c.moves), SF_NODES);
                     note(p.score);
                     ok = std::abs(points(top.score) - points(p.score)) <= 0.04;
+                } else if (c.kind == RecapClaim::LEADS) {
+                    // It's still bad in the end, and none of your answers in it is a mistake.
+                    const PlanLine p = ours(after(c.moves), SF_NODES);
+                    note(p.score);
+                    ok = best - points(p.score) >= 0.04;  // as for WORSE
+                    for (std::size_t i = 2; i < c.moves.size() && ok; i += 2) {
+                        const std::vector<Move> to(c.moves.begin(), c.moves.begin() + i), with(c.moves.begin(), c.moves.begin() + i + 1);
+                        ok = points(ours(after(to), SF_NODES).score) - points(ours(after(with), SF_NODES).score) <= 0.06;
+                        if (!ok) judge += " mistake at " + std::to_string(i);
+                    }
+                } else if (c.kind == RecapClaim::COSTS) {
+                    // Two thirds of it, in Stockfish's line.
+                    std::vector<Move> l = joined(c.moves[0], ours(after(c.moves), 2 * SF_NODES).moves);
+                    if (l.size() > 10) l.resize(10);
+                    const double was = raw.materialValue, now = material_text(played(b, to_quiet_end(b, l)), b.side_to_move()).value;
+                    ok = 100 * (was - now) >= 0.66 * c.state;
+                    judge = std::to_string(c.state) + ", there " + std::to_string(int(100 * (was - now)));
+                } else if (c.kind == RecapClaim::LEFT) {
+                    Board was = b;
+                    was.undo_move();
+                    was = pass_from(was);
+                    const PlanLine top = ours(was, SF_NODES), p = ours(played(was, {c.moves[0]}), SF_NODES);
+                    note(p.score);
+                    ok = points(top.score) - points(p.score) >= 0.04;
                 } else {
                     // Far ahead, a rook more hardly shows in points. So here it's
                     // about two thirds of a pawn, or a mate that is closer.
@@ -220,7 +244,7 @@ int main(int argc, char** argv) {
                     const PlanLine p = ours(after(c.moves), SF_NODES);
                     note(p.score);
                     const double lost = best - points(p.score);
-                    ok = c.kind == RecapClaim::THREAT || c.kind == RecapClaim::FOLLOWS ? lost >= 0.06 : c.kind == RecapClaim::MENACE ? gains(theirs[0].score, p.score) : c.kind == RecapClaim::STOPPED || c.kind == RecapClaim::TRADE || c.kind == RecapClaim::TAKES ? lost <= 0.04 : c.kind == RecapClaim::CALM || c.kind == RecapClaim::MAY_TAKE ? lost <= 0.14 : c.kind == RecapClaim::WORSE ? lost >= 0.04 : close(c.state, state_of(p.score));
+                    ok = c.kind == RecapClaim::TEMPO ? lost >= 0.06 && p.score.cp < 30 : c.kind == RecapClaim::THREAT || c.kind == RecapClaim::FOLLOWS ? lost >= 0.06 : c.kind == RecapClaim::MENACE ? gains(theirs[0].score, p.score) : c.kind == RecapClaim::STOPPED || c.kind == RecapClaim::TRADE || c.kind == RecapClaim::TAKES || c.kind == RecapClaim::ALSO ? lost <= 0.04 : c.kind == RecapClaim::CALM || c.kind == RecapClaim::MAY_TAKE ? lost <= 0.14 : c.kind == RecapClaim::WORSE ? lost >= 0.04 : close(c.state, state_of(p.score));
                 }
                 results.push_back({c.kind, ok});
                 judged += "\n    " + std::string(ok ? "ok   " : "WRONG ") + NAMES[c.kind] + " (" + judge + ")";

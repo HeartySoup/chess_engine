@@ -72,6 +72,15 @@
 // without them in 81 of 90, where the version before had 80. "Nothing you have
 // to stop" is right in 34 of 35, and what is warned about is bad in 48 of 50.
 //
+// Then it had to say why, not only what. A warning goes on until the loss can be
+// seen (LEADS), or counts the pieces a few moves later (COSTS); "even, but it's
+// your move" (TEMPO); what their last move left alone (LEFT); why a threat has
+// no point any more; and which other moves are about as good (ALSO). On 144
+// positions (from games used before, some of them also in this round): 95% of 551
+// claims are right, and the move is good in 139. LEADS 4 of 5, COSTS 15 of 17,
+// TEMPO 8 of 9, LEFT 3 of 4, ALSO 53 of 57. The first of these are few: that
+// shows that they aren't nonsense, not how good they are.
+//
 // Used like PlanBuilder: search position() with line_count() lines and
 // nodes() nodes, and give the lines to answer(), until done().
 // ---------------------------------------------------------------------------
@@ -105,6 +114,7 @@ struct Recap {
     std::string material, verdict;
     double materialValue = 0;      // in pawns, for the side to move
     Move trade;                    // for whoever is well ahead: a trade that is about as good as the best move
+    bool left = false;             // the best move uses what their last move left alone
     Bitboard traps = 0;            // pieces that look free, but taking them is bad
     std::vector<Idea> planIdeas;   // what "The plan" is about if it has no target: for recap_check
 };
@@ -127,6 +137,11 @@ struct RecapClaim {
         CALM,     // doing nothing costs little
         TAKES,    // taking this piece is as good as the best move
         MAY_TAKE, // ... or not as good, but no mistake
+        LEADS,    // after a bad move it goes on like this: no mistakes in it, and it's still bad
+        TEMPO,    // better only because it's your move
+        COSTS,    // after a bad move this much material is lost, compared with now (state: in centipawns)
+        LEFT,     // the best move was bad one move ago (a null move, and then it)
+        ALSO,     // this other move is about as good
         COUNT
     } kind;
     std::vector<Move> moves;  // from the start (a null move is a pass)
@@ -187,6 +202,10 @@ private:
     std::string answer_text(const Board& after, const std::string& does, bool& counter, std::vector<Move>& show);
     std::string own_threat(const Board& after, const std::string& does, std::vector<Move>& show);
     std::string next_idea(const Board& after, std::vector<Move>& show);
+    std::string point_of(const Board& at, const std::vector<Move>& line, Move first, bool big, std::vector<Move>& show);
+    std::string cost_of(Move bad, const std::vector<Move>& line);
+    std::string defused(const Board& after, Move again, Move reply);
+    void tell_as_good();
     void tell_next();
     void tell_others();
     void tell_lesson();
@@ -206,6 +225,7 @@ private:
     bool takesBack = false;
     Move threat;              // what they would play, if doing nothing is bad
     double threatCost = 0;
+    Move followUp;            // what comes after it, if that is the point of it
     Move wished;              // the same if it isn't bad: what they would like to play
     bool stopped = false;     // ... and it doesn't work any more
     bool wins = false;        // the best move wins something

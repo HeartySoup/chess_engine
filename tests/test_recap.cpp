@@ -293,6 +293,49 @@ int main() {
         else CHECK(has(next, "White's best answer is ") || has(next, "White takes back with "));
     });
 
+    // ---- Why, and not only what ----
+    jobs.emplace_back([] {
+        // Even material, but it's your move: the queen would be lost otherwise.
+        Recap r = recap(position("2kr1bnr/pppb1ppp/4pq2/n2p4/P2P4/1QP1PN2/1P3PPP/RNB1KB1R w KQ - 1 8"), 1);
+        check_words(r);
+        CHECK(has(text(r, Recap::Part::STAND), "Material is even, but it's your move, and that makes the difference: you're "));
+        // Nothing hangs here, so that isn't said.
+        r = recap(position("r1bqkbnr/pppp1ppp/2n5/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R w KQkq - 2 3"));
+        check_words(r); CHECK(!has(text(r, Recap::Part::STAND), "makes the difference"));
+    });
+    jobs.emplace_back([] {
+        // The queen leaves f6, and with it f5: a move before, it covered that.
+        Board b = position("2k3r1/ppp2p2/3b1q2/3P3Q/1P1p1P2/P2P1RP1/4PK2/2R5 b - - 2 27");
+        std::string error;
+        b.make_move(parse_san(b, "Qe7", error));
+        const Recap r = recap(b, 1);
+        check_words(r);
+        SAME(move_text(b, r.line[0]), "28. Qf5+");
+        CHECK(r.left && r.parts[1].name == "Black's last move" && has(r.parts[1].text, "it leaves f5 alone: from f6 the queen covered it."));
+        const Recap told = tell_recap(r, nullptr, nullptr);
+        check_words(told);
+        CHECK(has(text(told, Recap::Part::USE), "**28. Qf5+** goes right there. One move earlier, it would just have been taken."));
+    });
+    jobs.emplace_back([] {
+        // A warning goes on until everybody can see what is wrong.
+        const Recap r = recap(position("2kr4/ppp5/2n4q/3p1R2/3Pn3/4PN2/PPPQK1P1/R5N1 w - - 11 22"), 1);
+        check_words(r);
+        bool shown = false;
+        for (const Recap::Part& p : r.parts)
+            if (p.kind == Recap::Part::ALTERNATIVE && has(p.text, "**22... Ng3+**")) shown = has(p.text, "but then comes **23... Nxf5**, which wins the rook on f5.") && p.moves.size() == 3;
+        CHECK(shown);
+        // Taking back wins nothing.
+        const Recap trade = recap(position("r3r1k1/5pp1/p1p4p/3pP3/PP1P1KbN/2P3P1/3B3P/R7 b - - 3 26"), 1);
+        check_words(trade);
+        for (const Recap::Part& p : trade.parts) CHECK(!has(p.text, "which wins the bishop on f5"));
+    });
+    jobs.emplace_back([] {
+        // The threat had a point, and the best move takes it away.
+        const Recap r = recap(position("2k1rb1r/ppP2p1p/2b4p/8/2B5/5NR1/PPP3KP/RN1n4 w - - 0 19"), 1);
+        check_words(r);
+        if (r.line[0].to() == square_from_string("d2") && has(text(r, Recap::Part::THREAT), "**20... Nxc4**")) CHECK(has(text(r, Recap::Part::MOVE), "the bishop on c4 is safe now: the knight protects it from d2."));
+    });
+
     // ---- The engine next to the board looked for longer: then it's about its move ----
     jobs.emplace_back([] {
         // White just put a bishop where it can be taken. The recap's own look liked 18... b4.
@@ -311,6 +354,8 @@ int main() {
         CHECK(r.traps == square_bb(square_from_string("h6")));
         const auto why = std::find_if(r.parts.begin(), r.parts.end(), [](const Recap::Part& p) { return p.answers; });
         CHECK(why != r.parts.end() && has(why->text, "**18... gxh6** grabs the bishop on h6") && has(why->text, "**19. Rxf7**"));
+        // A rook is given up: what for is told, too.
+        CHECK(why != r.parts.end() && (has(why->text, "What for? After **19... Kxf7 20. ") || has(why->text, "but then comes") || has(why->text, "and then comes") || has(why->text, "checkmate")));
         // The question and its answer are the last to go.
         Recap told = tell_recap(r, nullptr, nullptr);
         for (int i = 0; i < 20 && told.parts.size() > 5; ++i) if (!shorten(told)) break;
