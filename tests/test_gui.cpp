@@ -595,7 +595,8 @@ static void cards_test(Ui& ui) {
             for (int n = int(random() % (most + 1)); n > 0; --n) recap.parts.push_back({kind, heading, random() % 2 ? text : "**6. d4** & that's it.", square_bb(Square(27)), recap.line});
         };
         some(Recap::Part::STAND, "Where you stand", 1, "You're up the exchange (a rook for a knight), but don't get carried away: Black's knights are better, and your king isn't safe: no pawn covers it on the f-file and the g-file.");
-        some(Recap::Part::THREAT, "What Black wants", 1, "If you did nothing, Black would play **6... Nxe4**, which wins the pawn on e4. And just like that, Black is clearly better.");
+        if (random() % 2) some(Recap::Part::WISH, "What Black wants", 1, "Nothing you have to stop right now. With a free move, Black would play **6... O-O**, which brings the king to safety.");
+        else some(Recap::Part::THREAT, "What Black wants", 1, "If you did nothing, Black would play **6... Nxe4**, which wins the pawn on e4. And just like that, Black is clearly better.");
         for (int n = int(random() % 5); n > 0; --n) {
             recap.parts.push_back({Recap::Part::LINK, "What's on the board, and what to do about it", "open the position up: two bishops love long diagonals. So **6. d4** opens lines for the bishops.", square_bb(Square(27)), recap.line});
             recap.parts.back().name = random() % 2 ? "Your two bishops (Black has only one)" : "Up a rook & <two> pawns"; recap.parts.back().good = random() % 2;

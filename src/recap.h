@@ -16,7 +16,8 @@
 //   (on top)             Who has more pieces, counted on the board as it is
 //                        now, and does the engine agree?
 //   What they want       What would the other side play if you did nothing, why
-//                        does it work, and what comes after it?
+//                        does it work, and what comes after it? If there is no
+//                        threat: what would they like to do (WISH)?
 //   The best move now    What does it do, and above all: how does it deal with
 //                        that threat? It takes the piece, blocks, covers the
 //                        square, or it hits back with a bigger threat. And what
@@ -51,6 +52,13 @@
 // general advice, the way a trainer would give it; only what the line does for
 // them is seen on the board.
 //
+// Then quiet positions got more to say: what they would like to do, the small
+// things a move does (small_facts in move_facts.h), and what you would play
+// next. On 179 positions (again from games used before): 94% of 530 claims are
+// right; their wish is a good move in 36 of 38, your next one in 21 of 21.
+// Warnings about other moves were right in 90% of 143; now not where the game
+// was bad anyway and stays so (8 of 13): 93% of the other 130.
+//
 // Tried and dropped, because it was wrong too often: "it helps against X"
 // (11 of 16), "it gets X ready" (6 of 8), and "these ideas keep coming up" for
 // positions without a plan (about half).
@@ -60,11 +68,12 @@
 // ---------------------------------------------------------------------------
 struct Recap {
     struct Part {
-        enum Kind { STAND, THREAT, MOVE, NEXT, ALTERNATIVE, PLAN, LESSON, LINK } kind;
+        enum Kind { STAND, THREAT, MOVE, NEXT, ALTERNATIVE, PLAN, LESSON, LINK, WISH } kind;
         std::string heading;       // "What White wants"
         std::string text;          // moves stand between two stars: "**19... Nxe3**"
         Bitboard squares = 0;      // to show on the board
         std::vector<Move> moves;
+        // WISH: what they would like to do, if there is no threat (THREAT).
         // LINK: what is on the board ("Your two bishops"), whether that's good
         // for "you", and in `text` the plan that comes from it.
         std::string name = {};
@@ -98,6 +107,8 @@ struct RecapClaim {
         FOLLOWS,  // the threat goes on like this, and it still costs as much
         MENACE,   // the best move threatens the last of these moves itself
         TRADE,    // this trade is about as good as the best move
+        WISH,     // no threat, but the last of these is what they would play after a pass
+        LIKES,    // ... and what you would play next, if they did nothing after the best move
         COUNT
     } kind;
     std::vector<Move> moves;  // from the start (a null move is a pass)
@@ -148,6 +159,7 @@ private:
     void tell_move();
     std::string answer_text(const Board& after, const std::string& does, bool& counter, std::vector<Move>& show);
     std::string own_threat(const Board& after, const std::string& does, std::vector<Move>& show);
+    std::string next_idea(const Board& after, std::vector<Move>& show);
     void tell_next();
     void tell_others();
     void tell_lesson();
@@ -166,6 +178,7 @@ private:
     bool takesBack = false;
     Move threat;              // what they would play, if doing nothing is bad
     double threatCost = 0;
+    Move wished;              // the same if it isn't bad: what they would like to play
     bool stopped = false;     // ... and it doesn't work any more
     bool wins = false;        // the best move wins something
     bool greedy = false;      // a move that takes something is what fails

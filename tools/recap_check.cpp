@@ -16,6 +16,8 @@
 //   wins        does the best move win material in Stockfish's line, too?
 //   follows     does it still cost a lot after the moves that show the point of the threat?
 //   trade       is that trade about as good as the best move?
+//   wish        is what they would play if you did nothing a good move for them?
+//   likes       is what you would play next, if they did nothing, a good move?
 //   menace      is what the best move threatens good, if they do nothing about it?
 
 #include <algorithm>
@@ -89,7 +91,7 @@ int main(int argc, char** argv) {
 
     std::atomic<std::size_t> next{skip};
     std::mutex print;
-    constexpr const char* NAMES[] = {"stands", "threat", "stopped", "only", "worse", "ends", "wins", "follows", "menace", "trade"};
+    constexpr const char* NAMES[] = {"stands", "threat", "stopped", "only", "worse", "ends", "wins", "follows", "menace", "trade", "wish", "likes"};
     Count good, all, kinds[RecapClaim::COUNT];
     int positions = 0, perfect = 0;
     Count target, idea;
@@ -198,6 +200,11 @@ int main(int argc, char** argv) {
                     if (l.size() > 9) l.resize(9);
                     ok = !tell(b, to_quiet_end(b, l), 0).empty();
                     seen = line_to_san(b, l);
+                } else if (c.kind == RecapClaim::WISH || c.kind == RecapClaim::LIKES) {
+                    // About as good as the best move there.
+                    const PlanLine top = ours(after({c.moves.begin(), c.moves.end() - 1}), SF_NODES), p = ours(after(c.moves), SF_NODES);
+                    note(p.score);
+                    ok = std::abs(points(top.score) - points(p.score)) <= 0.04;
                 } else {
                     // Far ahead, a rook more hardly shows in points. So here it's
                     // about two thirds of a pawn, or a mate that is closer.

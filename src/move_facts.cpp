@@ -330,3 +330,66 @@ std::vector<MoveFact> move_facts(const Board& before, Move m, const std::vector<
     std::stable_sort(facts.begin(), facts.end(), [](const auto& a, const auto& b) { return a.weight > b.weight; });
     return facts;
 }
+
+std::vector<SmallFact> small_facts(const Board& before, Move m) {
+    std::vector<SmallFact> all;
+    const Color us = before.side_to_move(), them = opposite(us);
+    const Square from = m.from(), to = m.to();
+    const PieceType mover = type_of(before.piece_on(from));
+    if (m.is_capture() || m.flag() == KING_CASTLE || m.flag() == QUEEN_CASTLE || m.is_promotion() || before.in_check()) return all;
+    Board after = before;
+    after.make_move(m);
+    const std::string me = word_of(mover), they = name_of(them);
+    const Bitboard was = attacks_from(before, from), is = attacks_from(after, to);
+    const auto add = [&](SmallFact::Kind kind, const std::string& text, Bitboard squares) { all.push_back({kind, text, squares}); };
+    const auto times = [](const Board& b, Square s, Color c) { return std::popcount(b.attackers_to(s) & b.pieces(c)); };
+
+    // One more protector for something that needs it.
+    for (Bitboard p = is & ~was & after.pieces(us) & ~after.pieces(us, KING); p;) {
+        const Square s = pop_lsb(p);
+        const int attackers = times(before, s, them);
+        if (!attackers || times(before, s, us) > attackers) continue;
+        add(SmallFact::GUARDS, "protects the " + piece_on_text(after, s) + (times(before, s, us) ? " once more" : ""), square_bb(s));
+        break;
+    }
+    const Square king = after.king_square(them);
+    const Bitboard ring = king_attacks(king) | square_bb(king);
+    if (mover != KING && mover != PAWN && std::popcount(is & ring) >= std::max(2, std::popcount(was & ring) + 2))
+        add(SmallFact::AT_KING, "aims the " + me + " at the squares around " + they + "'s king", is & ring);
+    for (Bitboard p = is & ~was & after.pieces(them) & ~after.pieces(them, KING); p;) {
+        const Square s = pop_lsb(p);
+        if (times(after, s, us) < times(after, s, them)) continue;
+        add(SmallFact::PRESSES, "puts pressure on the " + piece_on_text(after, s), square_bb(s));
+        break;
+    }
+    if (is_slider(mover)) {
+        // Behind one piece there's a bigger one.
+        const Bitboard big = after.pieces(them, KING) | (mover == QUEEN ? 0 : after.pieces(them, QUEEN));
+        for (Bitboard p = big; p;) {
+            const Square s = pop_lsb(p);
+            if (!(piece_attacks(after.piece_on(to), to, 0) & square_bb(s)) || (piece_attacks(before.piece_on(from), from, 0) & square_bb(s))) continue;
+            const Bitboard way = between_bb(to, s) & after.occupied();
+            if (std::popcount(way) != 1) continue;
+            add(SmallFact::FACES, "puts the " + me + " on the same line as " + they + "'s " + word_of(type_of(after.piece_on(s))), square_bb(s) | between_bb(to, s));
+            break;
+        }
+    }
+    if (mover != PAWN && mover != KING) {
+        const int had = room(before, from), has = room(after, to);
+        if (has >= had + 4) add(SmallFact::ROOM, "gives the " + me + " more room: " + std::to_string(has) + " squares to go to instead of " + std::to_string(had), is & ~after.pieces(us));
+    }
+    if (mover == KNIGHT || mover == BISHOP || mover == PAWN) {
+        const Bitboard center = (RANK_1_BB << 24 | RANK_1_BB << 32) & (file_bb(3) | file_bb(4));
+        const Bitboard now = is & center;
+        if (std::popcount(now) == 2 && std::popcount(was & center) == 0) add(SmallFact::CENTER, "takes control of " + squares_text(now) + " in the center", now);
+    }
+    // Another piece sees more.
+    for (Bitboard p = after.pieces(us) & ~square_bb(to); p;) {
+        const Square s = pop_lsb(p);
+        if (!is_slider(type_of(after.piece_on(s))) || !(attacks_from(before, s) & square_bb(from)) || room(after, s) < room(before, s) + 3) continue;
+        add(SmallFact::FREES, "gives the " + piece_on_text(after, s) + " more room", attacks_from(after, s) & ~after.pieces(us));
+        break;
+    }
+    std::stable_sort(all.begin(), all.end(), [](const auto& a, const auto& b) { return a.kind < b.kind; });
+    return all;
+}

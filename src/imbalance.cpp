@@ -285,6 +285,7 @@ struct Finder {
             if (!(file_bb(file_of(s)) & b.pieces(c, PAWN))) detail = std::string("no ") + (c == WHITE ? "white" : "black") + " pawn stands on the " + file_text(file_of(s)) + ", in the way of the rook";
         }
         if (detail.empty() && foe) detail = count_of(own) == 1 && count_of(foe) == 1 ? "it has " + std::to_string(mine) + " squares to go to, the other one " + std::to_string(theirs)
+                                                                                    : count_of(own) == 1 ? "it has " + std::to_string(mine) + " squares to go to, both of " + name_of(them) + "'s together " + std::to_string(theirs)
                                                                                     : "together they have " + std::to_string(mine) + " squares to go to, " + name_of(them) + "'s " + std::to_string(theirs);
         const bool one = count_of(own) == 1;
         add(Imbalance::BETTER_ROOKS, w, name_of(c) + "'s " + (foe ? "better" : "active") + " rook" + (one ? "" : "s"), own, !one).detail = detail;

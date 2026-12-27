@@ -75,6 +75,13 @@ std::string is_now(int state, const std::string& they) {
     return they + " is " + state_text(-state);
 }
 
+// Is this worth telling as the idea of a move that isn't played (yet)? What it
+// wins is told only where that is checked, and small preparations say nothing.
+bool is_idea(const std::string& does) {
+    for (const char* no : {"wins", "takes", "mates", "makes room for the", "opens a line", "brings the king closer", "gets the"}) if (starts(does, no)) return false;
+    return !does.empty() && does.find(" going to a") == std::string::npos && does.find(" going to h") == std::string::npos;
+}
+
 // Pieces of `c` that stand between their king and an attacker.
 Bitboard pinned_of(const Board& b, Color c) {
     const Square k = b.king_square(c);
@@ -250,7 +257,7 @@ void Recapper::add(Recap::Part::Kind kind, std::string heading, std::string text
 void Recapper::explain() {
     found = {};
     claimed.clear();
-    threat = Move();
+    threat = wished = Move();
     threatCost = 0;
     stopped = wins = greedy = false;
     lasts = true;
@@ -347,6 +354,13 @@ void Recapper::tell_threat() {
     const Move wish = pass.moves[0];
     if (threatCost < THREAT) {
         found.quiet = true;
+        // Nothing to stop. But it still helps to know what they are up to.
+        // (If it wins something and still doesn't cost much, something else is going on.)
+        const std::string does = takesBack || pass.score.mateIn || found.score.mateIn ? "" : purpose_text(free, pass.moves, 26);
+        if (!is_idea(does)) return;
+        wished = wish;
+        add(Recap::Part::WISH, "What " + they + " wants", "Nothing you have to stop right now. With a free move, " + they + " would play " + bold(free, wish) + ", which " + does + ".", square_bb(wish.to()), {wish});
+        claimed.push_back({RecapClaim::WISH, {Move(), wish}});
         return;
     }
     // Is it a threat, or is only your own chance gone then?
@@ -534,6 +548,41 @@ void Recapper::tell_move() {
         const std::string own = own_threat(after, does, show);
         text += own.empty() || !text.empty() ? own : bold(name) + " comes with a threat:" + own.substr(own.find(':') + 1);
         if (!own.empty()) found.quiet = false;
+        // A quiet move deserves more than one short sentence: what else it does,
+        // what it stops, and what it's good for next.
+        else if (!start.in_check()) {
+            std::vector<std::string> small;
+            const bool plain_ = does.empty() || does.size() < 60;
+            if (plain_ && !after.in_check() && does.find(" and ") == std::string::npos)
+                for (const SmallFact& f : small_facts(start, best)) {
+                    // (Not what was said already, and nothing twice about the same piece.)
+                    if (f.kind == SmallFact::PRESSES && does.find("attacks the ") != std::string::npos) continue;
+                    const std::size_t on = f.text.rfind(" on ");
+                    const std::string piece = on == std::string::npos ? "" : f.text.substr(on, 6);
+                    if (small.size() == (does.empty() ? 2u : 1u) || (!piece.empty() && (does.find(piece) != std::string::npos || (!small.empty() && small[0].find(piece) != std::string::npos)))) continue;
+                    small.push_back(f.text);
+                    squares |= f.squares;
+                }
+            if (does.empty() && !small.empty()) {
+                // Rather the small thing that fits the line, if there is one.
+                const std::string quiet = quiet_text(start, line, last, state_of(found.score), &squares);
+                if (starts(quiet, "is a quiet move")) does = small[0] + (small.size() > 1 ? ", and it " + small[1] : "");
+                else does = quiet + (quiet.find(small[0].substr(0, 12)) == std::string::npos ? ", and it " + small[0] : "");
+                text = bold(name) + " " + does + ".";
+            } else if (!small.empty()) text += " It also " + small[0] + ".";
+            if (!wished.is_null() && !after.in_check() && best.to() != wished.from() && still(after, wished).is_null()) {
+                if (does.empty()) does = quiet_text(start, line, last, state_of(found.score), &squares), text = bold(name) + " " + does + ".";
+                text += " After it, " + they + " can't play " + bold(pass_from(start), wished) + " any more.";
+            }
+            const std::string idea = next_idea(after, show);
+            if (!idea.empty()) {
+                if (text.empty()) {
+                    const std::string quiet = quiet_text(start, line, last, state_of(found.score), &squares);
+                    text = bold(name) + " " + (starts(quiet, "is a quiet move") ? "is a quiet move, but it has an idea" : quiet) + ".";
+                }
+                text += idea;
+            }
+        }
     }
     if (secondPoints <= bestPoints - ALONE) {
         const int now = state_of(found.score), other = state_of(wide.size() > 1 ? wide[1].score : LineScore{});
@@ -544,7 +593,7 @@ void Recapper::tell_move() {
     if (does.empty() && !wins && (text.empty() || starts(text, " "))) {
         std::string quiet = quiet_text(start, line, last, state_of(found.score), &squares);
         // (Not "nothing to win right now", and then a threat.)
-        if (!threat.is_null() && !text.empty() && starts(quiet, "is a quiet move")) quiet = "looks quiet, but there's a point to it";
+        if (!threat.is_null() && !text.empty() && starts(quiet, "is a quiet move")) quiet = best.from() == threat.to() ? "gets the " + std::string(word_of(type_of(start.piece_on(best.from())))) + " out of the way" : "looks quiet, but there's a point to it";
         text = bold(name) + " " + quiet + "." + text;
     }
     if (wins) found.quiet = false;
@@ -584,7 +633,7 @@ std::string Recapper::own_threat(const Board& after, const std::string& does, st
     if (!next.mateIn && then.from() == best.to() && then.is_capture() && does.find("attack") != std::string::npos && type_of(after.piece_on(then.to())) != PAWN)
         return threat.is_null() ? " " + they + " has to do something about that first." : " And now it's " + they + " who has to react.";
     // (Nobody sees a mate in 10.)
-    const std::string what = twice.score.mateIn > 4 ? "starts an attack that leads to mate" : purpose_text(free, twice.moves, 24);
+    const std::string what = twice.score.mateIn == 1 ? "is checkmate" : twice.score.mateIn > 4 ? "starts an attack that leads to mate" : purpose_text(free, twice.moves, 24);
     return (threat.is_null() ? " It comes with a threat, too: " : " And it makes a threat of its own: ") + bold(free, then) + " next, which " + what + ".";
 }
 
@@ -668,6 +717,23 @@ std::string Recapper::answer_text(const Board& after, const std::string& does, b
 }
 
 // The next moves, as a story. What is left at the end is counted on the board.
+// What the best move is good for: what you would play next if they did nothing.
+std::string Recapper::next_idea(const Board& after, std::vector<Move>& show) {
+    const std::vector<Move>& line = found.line;
+    if (after.in_check() || is_over(after) || (line.size() > 1 && line[1].to() == line[0].to())) return "";
+    const Board free = pass_from(after);
+    if (is_over(free)) return "";
+    const PlanLine& twice = ask(free, 1, LOOK)[0];
+    const Move then = twice.moves[0];
+    // It comes in the line anyway: then it's told there.
+    if (twice.score.mateIn || (line.size() > 2 && line[2].from() == then.from() && line[2].to() == then.to())) return "";
+    const std::string does = purpose_text(free, twice.moves, 30);
+    if (!is_idea(does)) return "";
+    show.push_back(then);
+    claimed.push_back({RecapClaim::LIKES, {line[0], Move(), then}});
+    return " Next you'd like to play " + bold(free, then) + ", which " + does + ".";
+}
+
 void Recapper::tell_next() {
     if (found.score.mateIn || found.line.size() < 3) return;
     const Color us = start.side_to_move();
@@ -690,7 +756,9 @@ void Recapper::tell_next() {
         std::string does = short_clause(does_text(at, rest, last, 1, &squares));
         const bool back = starts(does, "takes back");
         if (back) does.clear();
-        if (i == 1) text = back ? they + " takes back with " + bold(at, m) : they + "'s best answer is " + bold(at, m);
+        // They do what they wanted: that was told already.
+        if (i == 1 && !wished.is_null() && m.from() == wished.from() && m.to() == wished.to()) { text = they + " goes ahead with " + bold(at, m); does.clear(); }
+        else if (i == 1) text = back ? they + " takes back with " + bold(at, m) : they + "'s best answer is " + bold(at, m);
         else if (!own) text += back ? " " + they + " takes back with " + bold(at, m) : " " + they + " answers " + bold(at, m);
         else text += back ? ", and you take back with " + bold(at, m) : i == 2 ? ", and then you play " + bold(at, m) : ", and you go on with " + bold(at, m);
         // Of their moves only what you would feel.
@@ -754,6 +822,9 @@ void Recapper::tell_others() {
         if (points(s) > bestPoints - WORSE) continue;
         const int then = state_of(s);
         if (then >= 3) continue;  // it wins as well: nothing to warn about
+        // Bad already, and it stays that way: that teaches nothing, and was right
+        // in only 8 of 13.
+        if (now < 0 && then >= now) continue;
         if (takesBack && !m.is_capture() && !at.in_check()) continue;  // not taking back: nobody has to be told
         const Move answer = reply.moves[0];
         const std::string name = move_text(start, m);
@@ -793,7 +864,7 @@ void Recapper::tell_others() {
             else if (std::find(answers_told.begin(), answers_told.end(), answer) != answers_told.end()) continue;
             else text += "But then " + they + " has " + bold(at, answer) + (why.empty() ? "" : ", which " + why);
             text += ". ";
-            if (then >= now) text += now > 0 ? std::string("You'd still be ") + state_text(then) + ", but by much less." : now == 0 ? "It isn't lost yet, but it's worse for you." : "That makes it even harder.";
+            if (then >= now) text += now > 0 ? std::string("You'd still be ") + state_text(then) + ", but by much less." : "It isn't lost yet, but it's worse for you.";
             else if (now > 0 && then <= 0) text += then == 0 ? "And your advantage is gone: " + would_be(0, they) + "." : "And suddenly " + would_be(then, they) + ".";
             else if (then > 0) text += now >= 3 && then == 2 ? "You'd still be better, but a big part of your advantage is gone." : std::string("You'd only be ") + state_text(then) + ".";
             else text += capital(would_be(then, they)) + ".";
@@ -913,7 +984,10 @@ std::optional<Recap::Part> material_link(const Recap& r, const std::string& they
         if (own) p.text += trade.when == 0 ? move + " does exactly that." : "Then " + move + " does that.";
         else if (trade.when > 0) p.text += "In the line below it happens soon.";
         else if (!r.trade.is_null()) p.text += bold(r.start, r.trade) + " would do that at once, and it's about as good as the best move.", p.moves = {r.trade};
-        else p.text += "But there's no hurry: the best line keeps them on for now.";
+        else if (const Trade later = trade_in(r.start, r.line, r.line.size()); later.when >= 0) {
+            const Board then = played(r.start, first_of(r.line, later.when));
+            p.text += "There's no need to force it: in the line below it comes with " + bold(then, later.move) + ".";
+        } else p.text += "But there's no hurry: the best line keeps them on for now.";
         return p;
     }
     if (state >= 1) return {};  // something else is going on than who has more
@@ -939,7 +1013,7 @@ std::vector<Recap::Part> links_of(const Recap& r, const BalanceStory* balance, c
             if (reason.what.kind == Imbalance::MATERIAL || (!balance->counted.empty() && (reason.use.empty() || reason.use.find("starts the exchange") != std::string::npos))) continue;
             const Imbalance& i = reason.what;
             const bool own = i.good == us;
-            const std::string todo = plan_from(r.start, i, own, they);
+            std::string todo = plan_from(r.start, i, own, they);
             if (todo.empty() || all.size() >= 3) continue;
             Recap::Part p{Recap::Part::LINK, LINKS, "", i.squares, reason.moves};
             p.name = name_of(i, us);
@@ -962,6 +1036,8 @@ std::vector<Recap::Part> links_of(const Recap& r, const BalanceStory* balance, c
                 replace_all(use, "the own ", "your ");
                 const bool then = starts(use, "then ");
                 const std::string told = bold_moves(then ? use.substr(5) : use);
+                // The other way to deal with it: not theirs worse, but yours better.
+                if (!own && use.find("more to do") != std::string::npos) todo = i.kind == Imbalance::BETTER_ROOKS ? "get your own rooks working, too" : "get your own pieces working, too";
                 p.text = (against ? "" : todo + ". ") + (then ? "Then " : against ? "" : "So ") + told + ".";
             }
             all.push_back(p);
@@ -1073,7 +1149,7 @@ Recap tell_recap(const Recap& recap, const BalanceStory* balance, const GamePlan
                 if (const std::size_t at = now.find(" There's nothing to win right now, so"); at != std::string::npos) now.erase(at);
                 now += " It's the first step of the longer plan.";
             }
-            if (kept || !left) told.parts.insert(move() + 1, {Recap::Part::PLAN, "The longer plan", sentences(to_you("Nothing is on fire, so think longer term. One good plan: " + text, us)), squares, moves});
+            if (kept || !left) told.parts.insert(move() + 1, {Recap::Part::PLAN, "The longer plan", sentences(to_you(std::string(std::any_of(told.parts.begin(), told.parts.end(), [](const Recap::Part& p) { return p.kind == Recap::Part::WISH; }) ? "So there's time to think ahead." : "Nothing is on fire, so think longer term.") + " One good plan: " + text, us)), squares, moves});
         }
         // (What the engine's own games from here had most in common, if there's no
         // single plan, isn't told: it was right half the time.)
@@ -1102,6 +1178,7 @@ bool shorten(Recap& recap) {
     // The line says it, too, only with less words.
     if (drop(last(Recap::Part::NEXT))) return true;
     if (many(Recap::Part::LINK) > 1) return drop(last(Recap::Part::LINK));
+    if (drop(last(Recap::Part::WISH))) return true;
     if (drop(last(Recap::Part::ALTERNATIVE))) return true;
     if (!recap.line.empty()) { recap.line.clear(); return true; }
     return drop(last(Recap::Part::LINK));

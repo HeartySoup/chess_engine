@@ -109,6 +109,27 @@ int main() {
 
     // ---- Taking back and forth on one square ----
     // The pawn on e5 is attacked by a knight and protected by a knight.
+    // ---- The small things a quiet move does ----
+    {
+        const auto small = [](const char* fen, const char* san) {
+            const Board b = position(fen);
+            std::string error, all;
+            for (const SmallFact& f : small_facts(b, parse_san(b, san, error))) all += f.text + "; ";
+            return all;
+        };
+        const auto check = [&](const char* fen, const char* san, const std::string& wanted) {
+            const std::string is = small(fen, san);
+            if (is != wanted) { std::printf("FAIL small facts of %s: \"%s\" instead of \"%s\"\n", san, is.c_str(), wanted.c_str()); ++failures; }
+        };
+        check("4k3/8/8/8/8/8/8/1N2K3 w - - 0 1", "Nc3", "takes control of e4 and d5 in the center; gives the knight more room: 8 squares to go to instead of 3; ");
+        check("4k3/8/4p3/3p4/8/8/8/R5K1 w - - 0 1", "Rd1", "puts pressure on the pawn on d5; ");
+        check("4k3/8/2p1p3/3p4/8/8/8/R5K1 w - - 0 1", "Rd1", "");  // two pawns hold it: no pressure
+        check("4k3/8/5n2/8/4P3/8/8/R5K1 w - - 0 1", "Re1", "puts the rook on the same line as Black's king; protects the pawn on e4; ");
+        check("4k3/8/8/8/4P3/8/8/R5K1 w - - 0 1", "Rc1", "");  // nothing needs it
+        check("4k3/8/8/8/8/8/4P3/4KB2 w - - 0 1", "e4", "gives the bishop on f1 more room; ");
+        check("4k3/8/4p3/3p4/8/8/8/3R2K1 w - - 0 1", "Rxd5", "");  // a capture isn't a quiet move
+    }
+
     CHECK(exchange(position("4k3/8/2n5/4p3/8/5N2/8/4K3 w - - 0 1"), at("e5"), WHITE) == 0);
     CHECK(exchange(position("4k3/8/8/4p3/8/5N2/8/4K3 w - - 0 1"), at("e5"), WHITE) == 100);
     // A rook behind a rook counts too; and a pawn may take first.

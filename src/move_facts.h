@@ -30,6 +30,20 @@ struct MoveFact {
 // important first.
 std::vector<MoveFact> move_facts(const Board& before, Move m, const std::vector<Move>& next = {}, Move last = Move());
 
+// What a quiet move changes that is easily missed. It's only counted, so it's
+// true whenever it's told. And it's a reason: Stockfish's best quiet move has
+// it more often than the other quiet moves of the same position (1581
+// positions, tools/small_facts_check.cpp): CENTER 4.2 times as often, PRESSES
+// 2.1, FACES and FREES 1.9, AT_KING and ROOM 1.8, GUARDS 1.6. In that order.
+// Dropped, because that was chance: "moves before a pawn can chase it away"
+// (1.0 among moves of the same piece) and "gets off the line of a rook" (1.0).
+struct SmallFact {
+    enum Kind { CENTER, PRESSES, FACES, FREES, AT_KING, ROOM, GUARDS, COUNT } kind;
+    std::string text;      // as in MoveFact
+    Bitboard squares = 0;
+};
+std::vector<SmallFact> small_facts(const Board& before, Move m);
+
 // What the side `by` wins (in centipawns) by starting to take on `s`, if both
 // sides always take with their cheapest piece, and stop when it's bad for
 // them. 0 if it's better not to. The pieces in `without` don't join in: pinned

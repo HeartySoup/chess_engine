@@ -252,6 +252,22 @@ int main() {
         SAME(told.parts[0].name, "Target pawn on e5"); CHECK(told.parts[0].good); CHECK(has(told.parts[0].text, "**6. d4** attacks it")); CHECK(told.parts[0].squares & square_bb(square_from_string("e5")));
     }
 
+    // ---- Nothing to stop: then what they would like to do is told, and more about a quiet move ----
+    jobs.emplace_back([] {
+        const Recap r = recap(position("r4rk1/pp1n1pp1/2p5/4p1Nb/3pP2P/3P4/PPP2PB1/R3K2R b KQ - 3 18"), 4);
+        check_words(r);
+        CHECK(!part(r, Recap::Part::THREAT));
+        const std::string wish = text(r, Recap::Part::WISH), move = text(r, Recap::Part::MOVE), next = text(r, Recap::Part::NEXT);
+        CHECK(has(wish, "Nothing you have to stop right now. With a free move, White would play **19. ")); CHECK(has(wish, ", which "));
+        // Not only "a quiet move", and not the same attack twice.
+        CHECK(!has(move, "There's nothing to win right now")); CHECK(move.size() > 40);
+        CHECK(!(has(move, "attacks the ") && has(move, "It also puts pressure")));
+        // If it's what they play next as well, its purpose isn't told again.
+        const std::string wished = wish.substr(wish.find("**"), wish.find("**", wish.find("**") + 2) - wish.find("**") + 2);
+        if (has(next, wished.c_str())) CHECK(has(next, "White goes ahead with "));
+        else CHECK(has(next, "White's best answer is ") || has(next, "White takes back with "));
+    });
+
     // ---- Any position: whole sentences, and always something to say ----
     std::mt19937 random(11);
     int told = 0;
@@ -269,6 +285,7 @@ int main() {
         if (r.over) continue;
         ++told;
         check_words(whole);
+        CHECK(!(part(whole, Recap::Part::THREAT) && part(whole, Recap::Part::WISH)));  // a threat, or no threat
         CHECK(part(whole, Recap::Part::STAND)); CHECK(part(whole, Recap::Part::MOVE)); CHECK(!whole.line.empty());
         // The line can be played.
         Board at = b;
