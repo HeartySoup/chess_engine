@@ -5,6 +5,7 @@
 
 #include "move_facts.h"
 #include "movegen.h"
+#include "sacrifice.h"
 #include "squares.h"
 #include "words.h"
 
@@ -61,9 +62,9 @@ Found what_it_does(const Step& t, const BoardLabel& l) {
     if (owner == them) {
         if (to == s) {
             const bool even = exchange(t.after, s, them) >= value_of(t.at, s) - 10 && exchange(t.after, s, them) > 0;
+            if (gives_up(t.at, t.m)) return {LabelLink::TAKES, "gives up the " + piece + " for it"};
             return {LabelLink::TAKES, even ? "trades it off" : "takes it"};
         }
-        if (l.kind == BoardLabel::POISONED) return {};
         // It should guard this square, and can't.
         if (l.kind == BoardLabel::PINNED || l.kind == BoardLabel::OVERWORKED) {
             const bool guards = (t.after.attackers_to(to) & at) != 0;
@@ -133,7 +134,6 @@ Found what_it_does(const Step& t, const BoardLabel& l) {
         if (l.kind == BoardLabel::OVERWORKED || l.kind == BoardLabel::LOOSE) return {LabelLink::MOVES, "moves it", true};
         return {LabelLink::MOVES, "gets it away", l.kind == BoardLabel::UNSTABLE};
     }
-    if (l.kind == BoardLabel::POISONED) return {};
     // Whoever attacks it is gone.
     if (trouble && t.m.is_capture() && t.m.flag() != EP_CAPTURE && (t.at.attackers_to(s) & t.at.pieces(them) & square_bb(to))) return {LabelLink::HELPS, "takes the " + std::string(word_of(type_of(t.at.piece_on(to)))) + " that attacks it", true};
     if (l.kind == BoardLabel::LINED_UP) {
@@ -202,10 +202,7 @@ LabelLink link_label(const Board& start, Color side, const std::vector<Move>& li
     // Nothing is done about it: is there a reason?
     if (line.empty()) return link;
     const std::string best = named(start, line[0]), we = name_of(side);
-    if (label.kind == BoardLabel::POISONED) {
-        link.text = label.good == side ? "So " + we + " doesn't have to protect it." : "So " + we + " leaves it alone.";
-        link.kind = LabelLink::WAITS;
-    } else if (label.kind == BoardLabel::HANGING || label.kind == BoardLabel::BADLY_GUARDED) {
+    if (label.kind == BoardLabel::HANGING || label.kind == BoardLabel::BADLY_GUARDED) {
         link.text = label.good == side ? best + " is even better than taking it." : best + " is worth more than saving it.";
         link.kind = LabelLink::WAITS;
     }

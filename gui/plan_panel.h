@@ -62,15 +62,15 @@ private:
     bool fits() const;   // without scrolling
     void mark_chosen();  // on the board: the chosen part, or nothing
 
-    QLabel* sideLabel;  // "Plan for White", in the color of the side
+    QLabel *sideDot, *sideLabel;  // "Plan for White", with a dot in the color of the side
     QPushButton* labelsButton;
     QScrollArea* scroll;
     QWidget* inside;    // what scrolls ...
     QVBoxLayout* rows;  // ... and its parts, one below the other
+    QVBoxLayout* into = nullptr;  // where the next part goes: there, or into the card of the best move
     Recap shown;        // all of it, also what there's no room for
     QString note;       // above it
     bool filled = false, waiting = false;
-    double textSize = 10;  // in points
     std::vector<QWidget*> parts;       // the ones that can be clicked ...
     std::vector<Recap::Part> content;  // ... and what each of them says
     QLabel* planningLabel = nullptr;

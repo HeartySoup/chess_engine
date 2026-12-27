@@ -140,6 +140,38 @@ int main() {
         CHECK(steps < 20); CHECK(part(told, Recap::Part::STAND) && part(told, Recap::Part::THREAT) && part(told, Recap::Part::MOVE)); CHECK(told.parts.size() == 3);
     });
 
+    // ---- A bishop for two pawns is a sacrifice, not "it takes the pawn" ----
+    jobs.emplace_back([] {
+        const Recap r = recap(position("1r2r1k1/3bbpp1/1qn2n1p/1pp5/3p4/1B1P1NN1/PP1B1PPP/R1Q1R1K1 w - - 2 19"), 1);
+        check_words(r);
+        if (has(r.title, "19. Bxh6")) {
+            const std::string t = text(r, Recap::Part::MOVE);
+            SAME(r.title, "Sacrifice the bishop: 19. Bxh6");
+            CHECK(has(t, "a bishop for two pawns")); CHECK(has(t, "after **19... gxh6 20. Qxh6** the pawns on h6 and g7 are gone from in front of it, and only the one on f7 is left"));
+            CHECK(!has(t, "wins a rook")); CHECK(has(t, "So Black does better to leave it alone"));
+        }
+    });
+    // ... and what it buys is read off the board, without an engine.
+    jobs.emplace_back([] {
+        const Board b = position("1r2r1k1/3bbpp1/1qn2n1p/1pp5/3p4/1B1P1NN1/PP1B1PPP/R1Q1R1K1 w - - 2 19");
+        const auto line = [](Board at, std::initializer_list<const char*> sans) {
+            std::vector<Move> all;
+            std::string error;
+            for (const char* san : sans) all.push_back(parse_san(at, san, error)), at.make_move(all.back());
+            return all;
+        };
+        const std::vector<Move> king = line(b, {"Bxh6", "gxh6", "Qxh6"});
+        CHECK(gives_up(b, king[0])); CHECK(takers(played(b, {king[0]}), king[0].to()).size() == 1);
+        const Sacrifice s = sacrifice_of(b, king, {150, 0});
+        CHECK(s.why == Sacrifice::KING); SAME(s.price, "a bishop for two pawns");
+        // A trade isn't one, and a piece that is won back at once is only lent.
+        const Board c = position("r1bq1rk1/2ppbppp/p1n2n2/1p6/Q1B1P3/5N2/PPP2PPP/RNB2RK1 w - b6 0 9");
+        const std::vector<Move> lent = line(c, {"Bxb5", "axb5", "Qxa8"});
+        const Sacrifice l = sacrifice_of(c, lent, {164, 0});
+        CHECK(l.why == Sacrifice::BACK); SAME(l.price, "a bishop for a pawn"); CHECK(has(l.reason, "**9... axb5 10. Qxa8**"));
+        CHECK(!gives_up(position("4k3/8/2n5/8/3N4/8/3P4/4K3 w - - 0 1"), line(position("4k3/8/2n5/8/3N4/8/3P4/4K3 w - - 0 1"), {"Nxc6"})[0]));
+    });
+
     // ---- A threat that isn't stopped, but answered with a bigger one ----
     jobs.emplace_back([] {
         const Recap r = recap(position("r2q1rk1/pp2bppp/4p3/1Q4B1/1PP3n1/P2B4/2K2PPP/6NR w - - 5 22"), 1);
@@ -336,6 +368,19 @@ int main() {
         if (r.line[0].to() == square_from_string("d2") && has(text(r, Recap::Part::THREAT), "**20... Nxc4**")) CHECK(has(text(r, Recap::Part::MOVE), "the bishop on c4 is safe now: the knight protects it from d2."));
     });
 
+    jobs.emplace_back([] {
+        // What they wanted is a mistake now, and why.
+        const Board b = position("5rk1/ppq5/4p1pp/2pnb2r/4N3/P1P2PB1/1P1Q2PP/R4RK1 w - - 4 23");
+        const Recap r = recap(b, 1);
+        check_words(r);
+        SAME(move_text(b, r.line[0]), "23. Bxe5");
+        if (has(text(r, Recap::Part::WISH), "**23... Nf4**")) CHECK(has(text(r, Recap::Part::MOVE), "And it spoils **23... Nf4**: now you'd have **24. Bxc7**, which wins the queen on c7."));
+        // A warning doesn't end in something that nobody would feel.
+        const Recap quiet = recap(position("rnb1kbnr/1p2pppp/p3b2q/3Q4/1B6/4PN2/P1P2PPP/1R2KB1R w Kkq - 1 16"), 1);
+        check_words(quiet);
+        for (const Recap::Part& p : quiet.parts) if (p.kind == Recap::Part::ALTERNATIVE) CHECK(!has(p.text, "more room") && !has(p.text, "to safety. You"));
+    });
+
     // ---- The engine next to the board looked for longer: then it's about its move ----
     jobs.emplace_back([] {
         // White just put a bishop where it can be taken. The recap's own look liked 18... b4.
@@ -355,7 +400,7 @@ int main() {
         const auto why = std::find_if(r.parts.begin(), r.parts.end(), [](const Recap::Part& p) { return p.answers; });
         CHECK(why != r.parts.end() && has(why->text, "**18... gxh6** grabs the bishop on h6") && has(why->text, "**19. Rxf7**"));
         // A rook is given up: what for is told, too.
-        CHECK(why != r.parts.end() && (has(why->text, "What for? After **19... Kxf7 20. ") || has(why->text, "but then comes") || has(why->text, "and then comes") || has(why->text, "checkmate")));
+        CHECK(why != r.parts.end() && (has(why->text, "What for? After **19... Kxf7 20. ") || has(why->text, "**19. Rxf7**, a sacrifice: a rook for ") || has(why->text, "but then comes") || has(why->text, "and then comes") || has(why->text, "checkmate")));
         // The question and its answer are the last to go.
         Recap told = tell_recap(r, nullptr, nullptr);
         for (int i = 0; i < 20 && told.parts.size() > 5; ++i) if (!shorten(told)) break;

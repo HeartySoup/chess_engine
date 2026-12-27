@@ -313,7 +313,6 @@ void choose_labels(const GamePlan& plan, const BoardStudy& study, PlanStory& sto
         double part = link.when == 0 ? 2 : link.when == 1 ? 1.5 : link.when > 1 ? 1.2 : 1;
         if (link.kind == LabelLink::USES) part *= 1.5;
         if (aim) part *= puzzle ? 1.4 : 3;  // the one that belongs to the title comes first
-        if (l.kind == BoardLabel::POISONED) part *= 0.6;
         // To protect or move on what stands well already is no answer to anything.
         if (l.good == plan.side && link.kind == LabelLink::HELPS && l.kind != BoardLabel::PASSED_PAWN && l.kind != BoardLabel::PAWN_BREAK && !aim) continue;
         if (l.good == plan.side && (link.kind == LabelLink::HELPS || link.kind == LabelLink::MOVES) && l.kind != BoardLabel::PASSED_PAWN && l.kind != BoardLabel::PAWN_BREAK && !aim) part *= 0.5;

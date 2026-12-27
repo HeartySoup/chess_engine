@@ -88,8 +88,11 @@ struct Finder {
                 bool falls = false;
                 for (Bitboard g = guards; g && !falls;) falls = exchange(b, s, them, square_bb(pop_lsb(g))) >= A_PAWN;
                 if (!falls) continue;
+                const bool cheap = (guards & b.pieces(c, PAWN)) != 0;
+                PieceType least = QUEEN;
+                for (PieceType t : {ROOK, BISHOP, KNIGHT}) if (attackers & b.pieces(them, t)) least = t;
                 add(BoardLabel::TARGET, s, them, 20 + value_of(b, s) / 50.0 + (pawn ? 0 : 6),
-                    "It's attacked " + times(a) + " and protected " + times(d) + ". One protector less, and it can be won.", "", attackers | guards);
+                    "It's attacked " + times(a) + " and protected " + times(d) + (a > d && cheap && !(attackers & b.pieces(them, PAWN)) ? ". But a pawn protects it, so whoever takes it gives up a " + std::string(word_of(least)) + "." : ". One protector less, and it can be won."), "", attackers | guards);
             }
             for (Bitboard p = b.pieces(c); p;) {
                 const Square s = pop_lsb(p);
@@ -305,7 +308,7 @@ std::vector<Pin> pins_on(const Board& b, Color c) {
 }
 
 const char* label_name(BoardLabel::Kind k) {
-    constexpr const char* NAMES[] = {"Hanging", "Poisoned", "Badly guarded", "Misplaced", "Target", "Pinned", "Overworked", "Trapped", "Loose", "Stuck", "Strong", "Weak pawn", "Passed pawn", "Exposed king", "Weak square",
+    constexpr const char* NAMES[] = {"Hanging", "Badly guarded", "Misplaced", "Target", "Pinned", "Overworked", "Trapped", "Loose", "Stuck", "Strong", "Weak pawn", "Passed pawn", "Exposed king", "Weak square",
         "Tension", "Overextended", "Cramping", "Unstable", "Attacker", "King's guard", "Pawn break", "Future passer", "Waiting rook", "Fork square", "Lined up"};
     static_assert(sizeof(NAMES) / sizeof(*NAMES) == std::size_t(BoardLabel::COUNT));
     return NAMES[int(k)];
@@ -314,7 +317,6 @@ const char* label_name(BoardLabel::Kind k) {
 const char* label_meaning(BoardLabel::Kind k) {
     switch (k) {
         case BoardLabel::HANGING: return "It can be taken right now, and whoever does that gains something.";
-        case BoardLabel::POISONED: return "It looks as if it could simply be taken. But whoever takes it loses more than they win.";
         case BoardLabel::BADLY_GUARDED: return "There are enough protectors if you count them. It can be won all the same, because they can't do their job.";
         case BoardLabel::MISPLACED: return "A piece on a bad square: somewhere else it would do much more. Bringing it there is often a plan of its own.";
         case BoardLabel::TARGET: return "At least as many attackers as protectors. It holds for now, but there's nothing to spare: add an attacker, chase away a protector, or use a tactic.";

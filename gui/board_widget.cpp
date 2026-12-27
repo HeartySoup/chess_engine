@@ -573,18 +573,16 @@ void BoardWidget::draw_badge(QPainter& painter) const {
 void BoardWidget::draw_tags(QPainter& painter) const {
     QFont font = painter.font();
     font.setBold(true);
+    // All in one size, so that no word looks more important than another: as large
+    // as the longest of them allows.
+    const double width = square_rect(Square(0)).width(), padding = width * 0.035;
+    font.setPixelSize(100);
+    const double longest = QFontMetricsF(font).horizontalAdvance("Badly guarded") / 100;
+    font.setPixelSize(std::max(7, int((width - 2 * padding) / longest)));
     for (const BoardTag& t : tags) {
         if (!t.drawn) continue;
         const QRectF square = square_rect(t.square);
-        const double most = square.width() * 0.96, padding = square.width() * 0.05;
-        // As large as fits: "Badly guarded" is a long word for one square.
-        double size = std::max(8.0, square.width() * 0.17);
-        font.setPixelSize(int(size));
-        double wide = QFontMetricsF(font).horizontalAdvance(t.word) + 2 * padding;
-        if (wide > most) {
-            font.setPixelSize(std::max(6, int(size * most / wide)));
-            wide = QFontMetricsF(font).horizontalAdvance(t.word) + 2 * padding;
-        }
+        const double wide = QFontMetricsF(font).horizontalAdvance(t.word) + 2 * padding;
         const double high = QFontMetricsF(font).height() * 1.02;
         const QRectF sign(square.center().x() - wide / 2, square.bottom() - high - square.height() * 0.02, wide, high);
         painter.setPen(QPen(QColor(255, 255, 255, 170), 1));

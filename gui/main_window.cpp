@@ -1072,25 +1072,15 @@ void MainWindow::show_labels() {
                 const bool threatens = std::any_of(recap->parts.begin(), recap->parts.end(), [&](const Recap::Part& p) { return p.kind == Recap::Part::THREAT && std::any_of(p.moves.begin(), p.moves.end(), [&](Move m) { return m.from() == l.square; }); });
                 return threatens || recap->line[0].to() == l.square;
             });
-        // The recap looked for longer whether taking a piece is a trap. Step 1 asks
-        // about it, so its sign is always drawn.
-        std::vector<BoardLabel> traps;
+        // The recap looked for longer whether taking a piece is a trap. If it is,
+        // no sign may say that the piece can be won. (The text says why not.)
         if (const Recap* recap = planner->recap(board))
-            for (const Recap::Part& p : recap->parts) {
-                if (!p.answers) continue;
-                const Square trap = p.moves[0].to();
-                std::erase_if(labels, [&](const BoardLabel& l) { return l.square == trap && (l.kind == BoardLabel::HANGING || l.kind == BoardLabel::POISONED || l.kind == BoardLabel::BADLY_GUARDED); });
-                traps.push_back({ BoardLabel::POISONED, trap, opposite(board.side_to_move()), 90, count_text(board, trap) + " But taking it is bad.",
-                                                QString::fromStdString(p.text).remove("**").toStdString(), square_bb(trap), p.moves, true });
-                labels.insert(labels.begin(), traps.back());
-            }
+            std::erase_if(labels, [&](const BoardLabel& l) { return (recap->traps & square_bb(l.square)) && (l.kind == BoardLabel::HANGING || l.kind == BoardLabel::BADLY_GUARDED); });
         BoardStudy kept = *study;
         kept.labels = labels;
         GamePlan told = *plan;
         if (const Recap* recap = planner->recap(board); recap && !recap->line.empty()) told.line = recap->line;
-        std::vector<BoardLabel> drawn = tell_plan(told, nullptr, &kept).labels;
-        for (const BoardLabel& t : traps)
-            if (std::none_of(drawn.begin(), drawn.end(), [&](const BoardLabel& l) { return l.square == t.square; })) drawn.push_back(t);
+        const std::vector<BoardLabel> drawn = tell_plan(told, nullptr, &kept).labels;
         boardWidget->set_tags(board_tags(study->start, labels, drawn, plan->side, board, &told));
         return;
     }

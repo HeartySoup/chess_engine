@@ -15,7 +15,7 @@
 //   Can it really be taken?   Every piece that is attacked gets taken, and
 //       compared with doing nothing instead. Where that goes against what
 //       counting attackers and protectors says, there's something to explain:
-//       a poisoned pawn, or a protector that is pinned.
+//       a protector that is pinned.
 //   Is that square really guarded?   A piece goes there, though a protector
 //       could take it by counting, if that one is pinned.
 //   Can two things be attacked at once?   A move that forks two pieces, or
@@ -31,7 +31,6 @@
 //
 //   hanging                         95% of 622
 //   badly guarded                   86% of 184
-//   poisoned                        93% of 42
 //   only seems to be guarded        97% of 36
 //   misplaced                       84% of 1170
 //   fork square                     92% of 39
@@ -76,7 +75,7 @@ public:
 
     static constexpr int QUICK = 60000, SURE = 400000, PLACE = 40000, AGAIN = 250000, LONG = 800000;  // nodes
     // In centipawns, against doing nothing.
-    static constexpr int WINS = 80, LOSES = -40;
+    static constexpr int WINS = 80;
     // A protected piece that can be won is harder to believe: a third look, and more.
     static constexpr int WINS_ANYWAY = 100;
     // How much more a piece is worth on the better square.

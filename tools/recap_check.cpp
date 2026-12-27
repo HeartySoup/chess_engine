@@ -97,7 +97,7 @@ int main(int argc, char** argv) {
 
     std::atomic<std::size_t> next{skip};
     std::mutex print;
-    constexpr const char* NAMES[] = {"stands", "threat", "stopped", "only", "worse", "ends", "wins", "follows", "menace", "trade", "wish", "likes", "calm", "takes", "may take", "leads", "tempo", "costs", "left", "also"};
+    constexpr const char* NAMES[] = {"stands", "threat", "stopped", "only", "worse", "ends", "wins", "follows", "menace", "trade", "wish", "likes", "calm", "takes", "may take", "leads", "tempo", "costs", "left", "also", "spoils", "accepts"};
     Count good, all, kinds[RecapClaim::COUNT];
     int positions = 0, perfect = 0;
     Count target, idea;
@@ -230,6 +230,13 @@ int main(int argc, char** argv) {
                     const double was = raw.materialValue, now = material_text(played(b, to_quiet_end(b, l)), b.side_to_move()).value;
                     ok = 100 * (was - now) >= 0.66 * c.state;
                     judge = std::to_string(c.state) + ", there " + std::to_string(int(100 * (was - now)));
+                } else if (c.kind == RecapClaim::ACCEPTS) {
+                    // For whoever gives: about as good as anything else, also when it's taken.
+                    const bool own = c.moves.size() == 2;
+                    const PlanLine top = ours(after({c.moves.begin(), c.moves.end() - 2}), 2 * SF_NODES), p = ours(after(c.moves), 2 * SF_NODES);
+                    note(p.score);
+                    const double have = own ? points(p.score) : 1 - points(p.score), could = own ? points(top.score) : 1 - points(top.score);
+                    ok = have >= could - 0.06 && (!c.state || have >= 0.53);
                 } else if (c.kind == RecapClaim::LEFT) {
                     Board was = b;
                     was.undo_move();
@@ -244,7 +251,7 @@ int main(int argc, char** argv) {
                     const PlanLine p = ours(after(c.moves), SF_NODES);
                     note(p.score);
                     const double lost = best - points(p.score);
-                    ok = c.kind == RecapClaim::TEMPO ? lost >= 0.06 && p.score.cp < 30 : c.kind == RecapClaim::THREAT || c.kind == RecapClaim::FOLLOWS ? lost >= 0.06 : c.kind == RecapClaim::MENACE ? gains(theirs[0].score, p.score) : c.kind == RecapClaim::STOPPED || c.kind == RecapClaim::TRADE || c.kind == RecapClaim::TAKES || c.kind == RecapClaim::ALSO ? lost <= 0.04 : c.kind == RecapClaim::CALM || c.kind == RecapClaim::MAY_TAKE ? lost <= 0.14 : c.kind == RecapClaim::WORSE ? lost >= 0.04 : close(c.state, state_of(p.score));
+                    ok = c.kind == RecapClaim::SPOILS ? lost <= -0.03 : c.kind == RecapClaim::TEMPO ? lost >= 0.06 && p.score.cp < 30 : c.kind == RecapClaim::THREAT || c.kind == RecapClaim::FOLLOWS ? lost >= 0.06 : c.kind == RecapClaim::MENACE ? gains(theirs[0].score, p.score) : c.kind == RecapClaim::STOPPED || c.kind == RecapClaim::TRADE || c.kind == RecapClaim::TAKES || c.kind == RecapClaim::ALSO ? lost <= 0.04 : c.kind == RecapClaim::CALM || c.kind == RecapClaim::MAY_TAKE ? lost <= 0.14 : c.kind == RecapClaim::WORSE ? lost >= 0.04 : close(c.state, state_of(p.score));
                 }
                 results.push_back({c.kind, ok});
                 judged += "\n    " + std::string(ok ? "ok   " : "WRONG ") + NAMES[c.kind] + " (" + judge + ")";

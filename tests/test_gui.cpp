@@ -267,8 +267,6 @@ static int online_test() {
 }
 
 // What a label with <b> and <br> in it says.
-// "Step 2 \u00B7 What White wants" without its number.
-static QString without_step(const QString& s) { return s.startsWith("Step ") ? s.mid(s.indexOf(QChar(0xb7)) + 2) : s; }
 static QString plain_text(const QString& html) { QTextDocument d; d.setHtml(html); return d.toPlainText().replace('\n', ' ').replace(QChar(0xa0), ' '); }
 
 // The Plan tab. Also on its own: test_gui --plan [folder for pictures]
@@ -289,7 +287,7 @@ static void plan_test(Ui& ui, bool first = true, bool second = true) {
         for (QLabel* l : ui.window.findChild<PlanPanel*>()->findChildren<QLabel*>()) {
             if (l->isHidden()) continue;
             // (The best move has the title for a heading.)
-            if (l->objectName() == "heading" || l->objectName() == "planHeadline") in = l->objectName() == "planHeadline" ? QString(heading) == "The best move now" : without_step(l->text()) == heading;
+            if (l->objectName() == "planHeading" || l->objectName() == "planHeadline") in = l->objectName() == "planHeadline" ? QString(heading) == "The best move now" : l->text() == heading;
             else if (in && (l->objectName() == "planPart" || l->objectName() == "planLink")) found.push_back(l);
         }
         return found;
@@ -308,7 +306,7 @@ static void plan_test(Ui& ui, bool first = true, bool second = true) {
         return QString();
     };
     const auto headline = [&] {
-        for (QLabel* l : ui.window.findChildren<QLabel*>("planHeadline")) if (!l->isHidden()) return without_step(l->text());
+        for (QLabel* l : ui.window.findChildren<QLabel*>("planHeadline")) if (!l->isHidden()) return l->text();
         return QString();
     };
     const auto press = [](QWidget* w, QPointF at) {
@@ -413,9 +411,11 @@ static void plan_test(Ui& ui, bool first = true, bool second = true) {
     CHECK(says("What's on the board", "Up a rook for two pawns \u2192 trade pieces")); CHECK(says("The best move now", "19... Nxe3 does exactly that"));
     // The order to think in: the board, what they want, and then the move.
     {
-        QStringList steps;
-        for (QLabel* l : ui.window.findChild<PlanPanel*>()->findChildren<QLabel*>()) if (!l->isHidden() && l->text().startsWith("Step ")) steps << l->text();
-        CHECK(steps == QStringList({ QString::fromUtf8("Step 1 \u00B7 What's on the board"), QString::fromUtf8("Step 2 \u00B7 What White wants"), QString::fromUtf8("Step 3 \u00B7 Stop the threat first: 19... Nxe3") }));
+        QStringList order;
+        for (QLabel* l : ui.window.findChild<PlanPanel*>()->findChildren<QLabel*>()) if (!l->isHidden() && (l->objectName() == "planHeading" || l->objectName() == "planHeadline")) order << l->text();
+        CHECK(order.mid(0, 3) == QStringList({ "What's on the board", "What White wants", "Stop the threat first: 19... Nxe3" }));
+        // All in one size, also the title and the line.
+        for (QLabel* l : ui.window.findChild<PlanPanel*>()->findChildren<QLabel*>()) if (l->isVisible() && !l->text().isEmpty()) CHECK(l->font().pointSizeF() == 10);
     }
     ui.window.resize(small); run_for(80); shown_whole("a rook up, in a smaller window");
     // A quiet one: the longer plan is told as well. And the signs on the board.
@@ -458,8 +458,7 @@ static void plan_test(Ui& ui, bool first = true, bool second = true) {
         CHECK(wait_until([&] { return !noted().isEmpty(); }, 10000)); CHECK(noted().contains("18... Bf8")); ui.picture("plan_better");
         CHECK(wait_until([&] { return is_for("18... Bf8"); }, 60000)); CHECK(planned());
         CHECK(noted().isEmpty()); print("The engine's move"); shown_whole("the engine's move"); ui.picture("plan_followed");
-        for (const BoardTag& t : ui.board->board_tags()) if (square_to_string(t.square) == "h6") CHECK(QString(t.word) != "Hanging");
-        CHECK(std::any_of(ui.board->board_tags().begin(), ui.board->board_tags().end(), [](const BoardTag& t) { return square_to_string(t.square) == "h6" && QString(t.word) == "Poisoned" && t.drawn; }));
+        for (const BoardTag& t : ui.board->board_tags()) if (square_to_string(t.square) == "h6") CHECK(QString(t.word) != "Hanging" && QString(t.word) != "Badly guarded");
         QElapsedTimer again; again.start();
         hear("b4", 900000000); CHECK(wait_until([&] { return is_for("18... b4"); }, 10000)); CHECK(again.elapsed() < 4000);
     }

@@ -115,20 +115,35 @@ QLabel[chip="black"] { background: #403d39; color: #f5f5f5; border: 1px solid #4
 QLabel#line { font-size: 10.5pt; }
 #card, #engineBox { background: @sunken; border-radius: 8px; }
 #verdict { color: @muted; }
-#planSide[chip="black"] { background: #0c0b0a; border-color: #6b6762; }
-#planHeadline { font-size: 13pt; font-weight: 700; }
+#planDot { border-radius: 8px; border: 1px solid #8b8782; }
+#planDot[side="white"] { background: #ffffff; }
+#planDot[side="black"] { background: #0c0b0a; }
+#planSide, #planFind, #labels { font-size: 10pt; }
+#planSide { font-weight: 700; }
+QPushButton#labels { background: transparent; border: 1px solid @border; color: @muted; padding: 6px 13px; }
+QPushButton#labels:hover { background: @hover; }
+QPushButton#labels:checked { border-color: @accent; color: @text; }
+QPushButton#planFind { background: @accent; color: white; }
+QPushButton#planFind:hover { background: @accentDark; }
 #planPart { background: @sunken; border: 1px solid @sunken; border-radius: 6px; }
 QLabel#planPart { padding: 4px 9px; }
 #planPart:hover { background: @hover; }
 #planPart[chosen="true"] { border-color: #e1781a; }
-QLabel#planLink { background: @sunken; border: 1px solid @border; border-left: 4px solid #b03028; border-radius: 6px; padding: 3px 8px; }
-QLabel#planLink[good="true"] { border-left-color: #26783e; }
-QLabel#planLink:hover { background: @hover; }
-QLabel#planLink[chosen="true"] { border-top-color: #e1781a; border-right-color: #e1781a; border-bottom-color: #e1781a; }
 #cardTag { color: @muted; font-weight: 600; }
 #cardSo { font-weight: 700; }
-#planBalance { padding: 0 9px; }
-#planNote { color: #e1781a; }
+#planInside QLabel { font-size: 10pt; }
+#planInside QLabel#planHeading { color: @muted; font-weight: 600; padding: 0 8px; }
+#planInside QLabel#planHeadline { font-weight: 700; padding: 0 8px; }
+#planInside QLabel#planKind, #planInside QLabel#planBalance { padding: 0 8px; }
+#planInside QLabel#planBalance { color: @muted; }
+#planInside QLabel#planNote { color: #e1781a; padding: 0 8px; }
+#planInside QLabel#planPart { background: transparent; border: 1px solid transparent; border-radius: 6px; padding: 1px 7px; }
+#planInside QLabel#planLink { background: transparent; border: 1px solid transparent; border-left: 3px solid #b03028; border-radius: 0; padding: 1px 7px; margin-left: 8px; }
+#planInside QLabel#planLink[good="true"] { border-left-color: @accent; }
+#planInside QLabel#planPart:hover, #planInside QLabel#planLink:hover { background: @hover; }
+#planInside QLabel#planPart[chosen="true"] { border-color: #e1781a; }
+#planInside QLabel#planLink[chosen="true"] { background: @hover; }
+#planBest { background: @sunken; border: 1px solid @border; border-radius: 8px; }
 #habitStatus { color: @muted; }
 QLabel#planPart[example="true"] { margin-left: 14px; }
 QLabel#accuracy { background: @sunken; border-radius: 6px; font-size: 15pt; font-weight: 700; padding: 6px; }

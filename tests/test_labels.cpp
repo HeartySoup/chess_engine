@@ -223,15 +223,13 @@ int main() {
     {
         const std::string fen = "3r2k1/5ppp/8/8/8/8/3P1PPP/4R1K1 b - - 0 1";
         const BoardStudy s = study(fen);
-        const BoardLabel* l = find(s.labels, BoardLabel::POISONED, "d2");
-        CHECK(l); if (l) { CHECK(l->good == WHITE); CHECK(has(l->hidden, "White mates")); CHECK(l->moves.size() == 2); }
         CHECK(!find(s.labels, BoardLabel::HANGING, "d2"));
         // The same as an idea of Black's.
         const auto a = std::find_if(s.attempts.begin(), s.attempts.end(), [](const Attempt& x) { return x.kind == Attempt::TAKE && !x.works; });
         CHECK(a != s.attempts.end()); if (a != s.attempts.end()) { CHECK(a->idea == "Take the pawn on d2 with the rook"); CHECK(a->loses); CHECK(has(a->why, "White mates")); }
         // With a way out for the king it's just a pawn.
         const BoardStudy free = study("3r2k1/5pp1/7p/8/8/8/3P1PPP/4R1K1 b - - 0 1");
-        CHECK(!find(free.labels, BoardLabel::POISONED, "d2")); CHECK(find(free.labels, BoardLabel::HANGING, "d2"));
+        CHECK(find(free.labels, BoardLabel::HANGING, "d2"));
     }
     // Nobody can wait while in check: only the facts.
     {

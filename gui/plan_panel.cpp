@@ -1,11 +1,13 @@
 #include "plan_panel.h"
 
 #include <algorithm>
+#include <cmath>
 
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QPushButton>
 #include <QScrollArea>
+#include <QTextDocument>
 #include <QTimer>
 #include <QVBoxLayout>
 
@@ -21,25 +23,34 @@ class RecapPart : public PartLabel {
 public:
     std::function<void(bool)> pointed;
 
-    RecapPart(const Recap::Part& part, double points) : PartLabel("") {
+    explicit RecapPart(const Recap::Part& part) : PartLabel("") {
         const bool row = !part.name.empty();
         if (row) setObjectName("planLink"), setProperty("good", part.good);
         setTextFormat(Qt::RichText);
-        QFont big = font();
-        big.setPointSizeF(points);
-        setFont(big);
-        setStyleSheet(QString("font-size: %1pt;").arg(points));  // (a style sheet goes before the font)
+        setIndent(0);  // or Qt adds one, because of the border
         setText((row ? "<b>" + QString::fromStdString(part.name).toHtmlEscaped().replace(" (", "</b> (") + (part.name.find(" (") == std::string::npos ? "</b>" : "") + (part.text.empty() ? QString() : QString::fromUtf8(" \u2192 ")) : QString()) + moves_in_bold(part.text));
     }
 
-    // "**19... Nxe3** trades": what stands between two stars becomes bold, and
-    // isn't broken in the middle.
+    // Qt takes the room at the sides off twice, and then leaves an empty row.
+    int heightForWidth(int width) const override {
+        ensurePolished();
+        QTextDocument words;
+        words.setDefaultFont(font());
+        words.setDocumentMargin(0);
+        words.setHtml(text());
+        const QSize sides = size() - contentsRect().size();
+        words.setTextWidth(std::max(1, width - sides.width()));
+        return int(std::ceil(words.size().height())) + sides.height();
+    }
+
+    // "**19... Nxe3** trades": what stands between two stars becomes bold. A
+    // number stays with its move, also at the end of a row.
     static QString moves_in_bold(const std::string& text) {
         QString html;
         const QStringList pieces = QString::fromStdString(text).split("**");
         for (int i = 0; i < pieces.size(); ++i) {
             const QString piece = pieces[i].toHtmlEscaped();
-            html += i % 2 ? "<b>" + QString(piece).replace(" ", "&nbsp;") + "</b>" : piece;
+            html += i % 2 ? "<b>" + QString(piece).replace(". ", ".&nbsp;") + "</b>" : piece;
         }
         return html;
     }
@@ -49,6 +60,15 @@ protected:
     void leaveEvent(QEvent*) override { if (pointed) pointed(false); }
 };
 
+// Holds a few rows: the best move, or anything that needs room at its sides.
+QVBoxLayout* rows_in(QWidget* box, int side, int above) {
+    auto* rows = new QVBoxLayout(box);
+    rows->setContentsMargins(side, above, side, above);
+    rows->setSpacing(2);
+    return rows;
+}
+constexpr int GAP = 8;  // between two sections
+
 }  // namespace
 
 PlanPanel::PlanPanel() {
@@ -56,30 +76,35 @@ PlanPanel::PlanPanel() {
     column->setContentsMargins(0, 8, 0, 0);
     column->setSpacing(8);
     auto* buttons = new QHBoxLayout;
+    sideDot = new QLabel;
+    sideDot->setObjectName("planDot");
+    sideDot->setFixedSize(16, 16);
+    buttons->addWidget(sideDot);
     sideLabel = new QLabel;
     sideLabel->setObjectName("planSide");
-    sideLabel->setAlignment(Qt::AlignCenter);
     sideLabel->setToolTip("The plan is always for the side to move.");
     set_side(WHITE);
     buttons->addWidget(sideLabel, 1);
     auto* findButton = new QPushButton("Find the plan");
     findButton->setToolTip("What should the side to move do here, and why? (P)");
     connect(findButton, &QPushButton::clicked, this, &PlanPanel::plan_wanted);
-    buttons->addWidget(findButton, 1);
+    findButton->setObjectName("planFind");
+    buttons->addWidget(findButton);
     labelsButton = new QPushButton("Labels");
     labelsButton->setObjectName("labels");
     labelsButton->setCheckable(true);
     labelsButton->setChecked(true);
-    labelsButton->setToolTip("Signs on the pieces: what's pinned, poisoned, a target... Point at a piece to read what it means.");
+    labelsButton->setToolTip("Signs on the pieces: what's pinned, misplaced, a target... Point at a piece to read what it means.");
     connect(labelsButton, &QPushButton::toggled, this, &PlanPanel::labels_wanted);
     labelsButton->setSizePolicy(QSizePolicy::Maximum, QSizePolicy::Fixed);  // the plan is the main thing
     buttons->addWidget(labelsButton);
     column->addLayout(buttons);
 
     inside = new QWidget;
+    inside->setObjectName("planInside");
     rows = new QVBoxLayout(inside);
     rows->setContentsMargins(0, 0, 6, 0);
-    rows->setSpacing(4);
+    rows->setSpacing(2);
     scroll = new QScrollArea;
     scroll->setWidget(inside);
     scroll->setWidgetResizable(true);
@@ -91,15 +116,22 @@ PlanPanel::PlanPanel() {
 
 void PlanPanel::set_side(Color side) {
     sideLabel->setText(side == WHITE ? "Plan for White" : "Plan for Black");
-    set_chip(sideLabel, side == WHITE ? "white" : "black");
+    sideDot->setProperty("side", side == WHITE ? "white" : "black");
+    sideDot->style()->unpolish(sideDot);  // the style sheet looks at it again
+    sideDot->style()->polish(sideDot);
 }
 
 void PlanPanel::clear() {
     while (QLayoutItem* item = rows->takeAt(0)) {
         // Later, not now: this can be called from a click on one of them.
-        if (QWidget* w = item->widget()) { w->hide(); w->deleteLater(); }
+        if (QWidget* w = item->widget()) {
+            for (QWidget* part : w->findChildren<QWidget*>()) part->hide();
+            w->hide();
+            w->deleteLater();
+        }
         delete item;
     }
+    into = rows;
     parts.clear();
     content.clear();
     planningLabel = nullptr;
@@ -116,7 +148,7 @@ void PlanPanel::show_message(const QString& text) {
 }
 
 void PlanPanel::show_hint() {
-    show_message("What is going on here? Explains the position like a recap: step by step, in the order to think in a game. First look at what's on the board, then ask what the other side wants, and only then choose a move.\n\nThe signs on the board say what stands out already. Point at any piece to see what's known about it.");
+    show_message("What is going on here? Explains the position like a recap, in the order to think in a game. First look at what's on the board, then ask what the other side wants, and only then choose a move.\n\nThe signs on the board say what stands out already. Point at any piece to see what's known about it.");
 }
 
 void PlanPanel::show_progress(double done) {
@@ -130,9 +162,10 @@ void PlanPanel::show_planning(double done) {
 void PlanPanel::add_text(const QString& text, const char* name) {
     auto* label = new QLabel(text);
     label->setObjectName(name);
+    label->setIndent(0);
     label->setWordWrap(true);
     label->setTextFormat(Qt::PlainText);
-    rows->addWidget(label);
+    into->addWidget(label);
     label->show();
 }
 
@@ -147,7 +180,7 @@ void PlanPanel::mark_chosen() {
 }
 
 void PlanPanel::add_part(const Recap::Part& part) {
-    auto* label = new RecapPart(part, textSize);
+    auto* label = new RecapPart(part);
     if (part.squares || !part.moves.empty()) {
         const int index = int(parts.size());
         parts.push_back(label);
@@ -165,7 +198,7 @@ void PlanPanel::add_part(const Recap::Part& part) {
             mark_chosen();
         };
     }
-    rows->addWidget(label);
+    into->addWidget(label);
     label->show();
 }
 
@@ -188,13 +221,15 @@ bool PlanPanel::fits() const {
 void PlanPanel::fit() {
     if (layout()) layout()->activate();  // the room there is now, and not the one before a tab was changed
     Recap recap = shown;
-    // As big as there's room for, before anything is left out.
-    for (const double size : {12.0, 11.0, 10.0}) {
-        textSize = size;
-        fill(recap);
-        if (!isVisible() || fits()) break;
-    }
+    // Always in the same size: rather a part less than smaller letters.
+    fill(recap);
     while (isVisible() && !fits() && shorten(recap)) fill(recap);
+    // The moves go early. If something longer went after them, there may be room again.
+    if (isVisible() && fits() && recap.line.empty() && !shown.line.empty()) {
+        recap.line = shown.line;
+        fill(recap);
+        if (!fits()) recap.line.clear(), fill(recap);
+    }
     filled = true;
 }
 
@@ -212,21 +247,28 @@ void PlanPanel::showEvent(QShowEvent* event) {
 void PlanPanel::fill(const Recap& recap) {
     clear();
     // In the order in which to think: look at the board, ask what they want, and
-    // only then choose a move. So these three have a number, and the move isn't
-    // given away before its turn.
+    // only then choose a move. So the move isn't given away before its turn. It
+    // has the only card, so the eye finds it all the same.
     const auto& all = recap.parts;
+    using P = Recap::Part;
     const QString line = QString::fromStdString(Recap::GOES_ON);
     QString above;
-    int step = 0;
-    const auto steps = [&](const QString& heading) { return QString("Step %1 \u00B7 %2").arg(++step).arg(heading); };
-    const auto head = [&](const Recap::Part& part) {
+    const auto new_section = [&] {
+        into = rows;
+        if (rows->count()) rows->addSpacing(GAP);
+    };
+    const auto head = [&](const P& part) {
         const QString heading = QString::fromStdString(part.heading);
         if (heading == above) return;
         above = heading;
-        using P = Recap::Part;
-        if (part.kind == P::MOVE) add_text(steps(QString::fromStdString(recap.title)), "planHeadline");
-        else if (part.kind == P::STAND || part.kind == P::NOTICE || part.kind == P::LINK || part.kind == P::THREAT || part.kind == P::WISH) add_text(steps(heading), "heading");
-        else add_text(heading, "heading");
+        new_section();
+        if (part.kind != P::MOVE) return add_text(heading, "planHeading");
+        auto* card = new QFrame;
+        card->setObjectName("planBest");
+        rows->addWidget(card);
+        card->show();
+        into = rows_in(card, 0, 5);
+        add_text(QString::fromStdString(recap.title), "planHeadline");
     };
     if (!note.isEmpty()) add_text(note, "planNote");
     // Nothing but a title: the game is over.
@@ -240,11 +282,12 @@ void PlanPanel::fill(const Recap& recap) {
         else add_part(part);
     }
     if (waiting) {
+        new_section();
         add_text("", "planBalance");
         planningLabel = qobject_cast<QLabel*>(rows->itemAt(rows->count() - 1)->widget());
         show_planning(0);
     }
-    if (next || !recap.line.empty()) add_text(line, "heading");
+    if (next || !recap.line.empty()) new_section(), add_text(line, "planHeading");
     if (next) add_part(*next);
     if (!recap.line.empty()) {
         auto* moves = new LineLabel(2);
@@ -254,9 +297,12 @@ void PlanPanel::fill(const Recap& recap) {
         moves->setText(QString::fromStdString(line_to_san(recap.start, soon)));
         moves->setToolTip("The engine's line. Click a move to play up to it.");
         moves->clicked = [this, line = recap.line](int count) { Q_EMIT line_clicked(line, count); };
-        rows->addWidget(moves);
-        moves->show();
+        auto* box = new QWidget;  // so that it starts where the texts do
+        rows_in(box, 8, 0)->addWidget(moves);
+        rows->addWidget(box);
+        box->show();
     }
+    into = rows;
     rows->addStretch();
     settle_parts(inside);
 }

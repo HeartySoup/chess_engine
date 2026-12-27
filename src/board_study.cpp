@@ -204,7 +204,7 @@ void BoardStudent::try_captures() {
             Move best;
             std::vector<Move> line;
             const int first = best_of(QUICK, best, line);
-            if (!(first >= WINS || (looksWon && first <= LOSES))) continue;
+            if (first < WINS) continue;
             const int sure = best_of(SURE, best, line);
             const std::vector<Move> end = to_quiet_end(at, line);
             const double size = value_of(start, s) / 30.0;
@@ -230,19 +230,6 @@ void BoardStudent::try_captures() {
                     l.squares = squares;
                     l.moves = shown.empty() ? std::vector<Move>{best} : shown;
                 }
-                found.labels.push_back(l);
-            } else if (looksWon && sure <= LOSES && first <= LOSES) {
-                if (line.size() < 2) continue;
-                Move same;
-                std::vector<Move> other;
-                if (best_of(LONG, same, other) > LOSES) continue;
-                const std::vector<Move> won = until_won(at, line, 1);
-                BoardLabel l{BoardLabel::POISONED, s, owner, 55 + size, count_text(start, s) + " But taking it is bad.", "", squares, won.empty() ? std::vector<Move>(line.begin(), line.begin() + 2) : won, true};
-                std::string wrong = story_of(at, won, 1);
-                if (wrong.empty()) wrong = answer_text(at, line);
-                Board after = at;
-                after.make_move(best);
-                l.hidden = "After " + how + ", " + (!wrong.empty() ? wrong : move_text(after, line[1]) + " is a strong answer.");
                 found.labels.push_back(l);
             }
         }

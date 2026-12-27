@@ -42,7 +42,6 @@
 struct BoardLabel {
     enum Kind {
         HANGING,        // it can be won right now                           (tried out)
-        POISONED,       // it looks as if it can be taken, but that's bad    (tried out)
         BADLY_GUARDED,  // it looks protected, but it can be won             (tried out)
         MISPLACED,      // it would do much more on another square           (tried out)
         TARGET,         // as many attackers as protectors
@@ -78,7 +77,7 @@ struct BoardLabel {
     std::vector<Move> moves;   // the same: how it's done, the first by `good`
     bool tried = false;        // the engine tried it out
 };
-const char* label_name(BoardLabel::Kind k);     // "Poisoned"
+const char* label_name(BoardLabel::Kind k);     // "Pinned"
 const char* label_meaning(BoardLabel::Kind k);  // what the word means, for any position
 
 // The facts, for both sides, those that matter most first. A piece can have

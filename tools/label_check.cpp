@@ -6,7 +6,6 @@
 //
 //   hanging, badly guarded   taking it is worth at least 0.4 more than waiting
 //   weak square              (that only seems to be guarded) going there loses nothing
-//   poisoned                 taking it is worse than waiting
 //   misplaced                the side is better off by at least 0.4 with it on the
 //                            square that is named
 //   an idea that fails       it's worse than the best move by 0.05 points, and
@@ -135,7 +134,7 @@ int main(int argc, char** argv) {
                     std::string verdict;
                     const Color owner = opposite(l.good);
                     if (sf && l.tried) {
-                        const Board at = turn_of(b, l.kind == BoardLabel::POISONED ? owner : l.good), waits = turn_of(b, opposite(at.side_to_move()));
+                        const Board at = turn_of(b, l.good), waits = turn_of(b, opposite(at.side_to_move()));
                         const Color c = l.kind == BoardLabel::MISPLACED ? owner : at.side_to_move();
                         int gain = 0;
                         if (l.kind == BoardLabel::MISPLACED) {
@@ -152,7 +151,7 @@ int main(int argc, char** argv) {
                             after.make_move(l.moves[0]);
                             gain = worth(after, c) - worth(waits, c);
                         }
-                        const bool right = l.kind == BoardLabel::POISONED ? gain <= 0 : l.kind == BoardLabel::WEAK_SQUARE ? gain >= -15 : gain >= 40;
+                        const bool right = l.kind == BoardLabel::WEAK_SQUARE ? gain >= -15 : gain >= 40;
                         ++here[label_name(l.kind)].all;
                         here[label_name(l.kind)].right += right;
                         if (!l.hidden.empty()) { ++here[std::string(label_name(l.kind)) + ", with a hidden reason"].all; here[std::string(label_name(l.kind)) + ", with a hidden reason"].right += right; }

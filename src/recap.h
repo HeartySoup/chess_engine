@@ -8,6 +8,7 @@
 #include "board.h"
 #include "board_study.h"
 #include "plan.h"
+#include "sacrifice.h"
 
 // ---------------------------------------------------------------------------
 // A position, told the way a commentator would tell it in a recap of the game:
@@ -81,6 +82,24 @@
 // TEMPO 8 of 9, LEFT 3 of 4, ALSO 53 of 57. The first of these are few: that
 // shows that they aren't nonsense, not how good they are.
 //
+// Many warnings still ended too early (19 of 50). Now, if nothing is won and no
+// material is lost, they go on to the next move that attacks something. And a
+// quiet move says so if it turns what they wanted into a mistake (SPOILS). On 120
+// other positions: 93% of 483 claims are right, the move is good in 115, LEADS is
+// right in 13 of 15, SPOILS in 2 of 2 (with an easier limit before: 3 of 4), and
+// COSTS only in 9 of 12.
+//
+// Then sacrifices had to be told as what they are (sacrifice.h): what is given
+// up, what it's for, whether it should be taken, and why the best move makes it
+// fail. And whatever is only won some moves later comes with those moves. On
+// 176 positions, 66 of them with a sacrifice: 94% of 733 claims are right, the
+// move is good in 171, and what is said about taking the piece (ACCEPTS) in 32
+// of 32.
+//
+// Tried and dropped: what the line leads to in the end ("a few moves later your
+// rooks are better", by comparing the imbalances). Less than half of that was
+// also there after Stockfish's moves.
+//
 // Used like PlanBuilder: search position() with line_count() lines and
 // nodes() nodes, and give the lines to answer(), until done().
 // ---------------------------------------------------------------------------
@@ -142,6 +161,8 @@ struct RecapClaim {
         COSTS,    // after a bad move this much material is lost, compared with now (state: in centipawns)
         LEFT,     // the best move was bad one move ago (a null move, and then it)
         ALSO,     // this other move is about as good
+        SPOILS,   // after the best move, what they wanted to play (the last of these) is a mistake
+        ACCEPTS,  // a sacrifice is taken (the last of these), and that is no mistake of whoever gave it (state 1: but one to take it)
         COUNT
     } kind;
     std::vector<Move> moves;  // from the start (a null move is a pass)
@@ -186,7 +207,7 @@ public:
     // In points (0 to 1): 0.1 is about 0.9 pawns in an even game.
     // Ahead by this many pawns, trades help. (See tools/trade_check.cpp.)
     static constexpr double LEAD = 2;
-    static constexpr double THREAT = 0.1, WORSE = 0.08, ALONE = 0.1, SAME = 0.02;
+    static constexpr double THREAT = 0.1, WORSE = 0.08, ALONE = 0.1, SAME = 0.02, SPOILED = 0.07;
 
 private:
     struct Question { Board at; int lines = 1, nodes = 0; };
@@ -201,9 +222,17 @@ private:
     void tell_move();
     std::string answer_text(const Board& after, const std::string& does, bool& counter, std::vector<Move>& show);
     std::string own_threat(const Board& after, const std::string& does, std::vector<Move>& show);
+    std::string spoiled(const Board& after, std::vector<Move>& show);
     std::string next_idea(const Board& after, std::vector<Move>& show);
-    std::string point_of(const Board& at, const std::vector<Move>& line, Move first, bool big, std::vector<Move>& show);
+    std::string point_of(const Board& at, const std::vector<Move>& line, Move first, bool big, bool small, std::vector<Move>& show);
+    // A move that gives up material: what it costs, and what it's good for. None
+    // if it isn't one, or if it isn't clear that it works.
+    struct Offer { std::vector<Move> line; LineScore score; Sacrifice what; bool taken = false; };  // (score: for whoever gives; taken: in the line itself)
+    std::optional<Offer> offer_of(const Board& b, const std::vector<Move>& moves, LineScore score);
+    std::string offer_text(const Board& b, const Offer& o, const std::vector<Move>& before);
+    std::string won_text(const Board& b, const std::vector<Move>& moves, double least);
     std::string cost_of(Move bad, const std::vector<Move>& line);
+    std::string refused(const Board& after, Move again, std::vector<Move>& show);
     std::string defused(const Board& after, Move again, Move reply);
     void tell_as_good();
     void tell_next();
@@ -226,10 +255,12 @@ private:
     Move threat;              // what they would play, if doing nothing is bad
     double threatCost = 0;
     Move followUp;            // what comes after it, if that is the point of it
+    std::optional<Offer> given;  // ... and if it's a sacrifice
     Move wished;              // the same if it isn't bad: what they would like to play
     bool stopped = false;     // ... and it doesn't work any more
     bool wins = false;        // the best move wins something
     bool greedy = false;      // a move that takes something is what fails
+    bool lessonTold = false;  // material for king safety: explained once
     bool lasts = true;        // or else the chance to win something is gone after a pass
 };
 

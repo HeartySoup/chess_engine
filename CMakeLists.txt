@@ -57,6 +57,7 @@ set(CORE_FILES
     src/plan_story.cpp
     src/commentary.cpp
     src/line_words.cpp
+    src/sacrifice.cpp
     src/recap.cpp
     src/squares.cpp
     src/causes.cpp
@@ -203,6 +204,7 @@ add_fast_program(link_check tools/link_check.cpp)
 add_fast_program(imbalance_fit tools/imbalance_fit.cpp)
 add_fast_program(balance_check tools/balance_check.cpp)
 add_fast_program(recap_check tools/recap_check.cpp)
+add_fast_program(sacrifice_check tools/sacrifice_check.cpp)
 add_fast_program(trade_check tools/trade_check.cpp)
 add_fast_program(small_facts_check tools/small_facts_check.cpp)
 add_fast_program(best_move_check tools/best_move_check.cpp)
