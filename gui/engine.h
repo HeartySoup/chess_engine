@@ -26,6 +26,7 @@ struct AnalysisLine {
 struct Analysis {
     std::vector<AnalysisLine> lines;  // best first, never empty
     std::uint64_t nodesPerSecond = 0;
+    std::uint64_t nodes = 0;          // positions it has looked at so far
 };
 
 // ---------------------------------------------------------------------------

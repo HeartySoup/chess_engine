@@ -1,6 +1,7 @@
 #include "planner.h"
 
 #include <QThread>
+#include <QTimer>
 
 #include <algorithm>
 
@@ -41,6 +42,9 @@ Planner::Planner(const QString& engineProgram, QObject* parent) : QObject(parent
     threads = std::clamp(QThread::idealThreadCount() / 2, 1, 8);
     deep = new Engine(engineProgram, this, 256, threads);
     engine = new Engine(engineProgram, this, 32);  // the memory the plans were measured with
+    steady = new QTimer(this);
+    steady->setSingleShot(true);
+    connect(steady, &QTimer::timeout, this, &Planner::follow);
     connect(deep, &Engine::finished, this, &Planner::deep_done);
     connect(engine, &Engine::finished, this, &Planner::engine_done);
     connect(deep, &Engine::failed, this, [this](const QString& reason) {
@@ -64,19 +68,28 @@ std::string Planner::key_of(const Board& position) {
     return key;
 }
 
-const Recap* Planner::recap(const Board& position) const { return known(recaps, key_of(position)); }
-const BalanceStory* Planner::balance(const Board& position) const { return known(balances, key_of(position)); }
+std::string Planner::told_key(const std::string& of) const {
+    const auto move = told.find(of);
+    return move == told.end() ? "" : of + "|" + move->second;
+}
+const Recap* Planner::recap(const Board& position) const { return known(recaps, told_key(key_of(position))); }
+const BalanceStory* Planner::balance(const Board& position) const { return known(balances, told_key(key_of(position))); }
 const GamePlan* Planner::find(const Board& position) const { return known(plans, key_of(position)); }
 const BoardStudy* Planner::study(const Board& position) const { return known(studies, key_of(position)); }
 
 void Planner::make(const Board& position) {
     stop();
     key = key_of(position);
-    if (!recaps.count(key)) {
-        deep->forget();
-        recapper.emplace(position);
-    } else if (!balances.count(key) && !recaps[key].over) {
-        weigher.emplace(position, recaps[key].line, recaps[key].score);
+    const bool better = heardKey == key && !heard.empty();
+    following = better ? heard[0].moves[0] : Move();
+    // Made already for that move?
+    if (better && recaps.count(key + "|" + following.to_uci())) told[key] = following.to_uci();
+    const Recap* made = known(recaps, told_key(key));
+    if (!made || (better && !made->over && made->line[0] != following)) {
+        if (!made) deep->forget();
+        recapper.emplace(position, better ? heard : std::vector<PlanLine>());
+    } else if (!balances.count(told_key(key)) && !made->over) {
+        weigher.emplace(position, made->line, made->score);
     }
     if (const GamePlan* plan = known(plans, key)) {
         if (!plan->over && !studies.count(key)) {
@@ -98,7 +111,43 @@ void Planner::make(const Board& position) {
     if (builder || student) look();
 }
 
+void Planner::hear(const Board& position, const Analysis& analysis) {
+    if (analysis.nodes < ENOUGH || analysis.lines.empty()) return;
+    std::vector<PlanLine> lines = lines_of(analysis, position);
+    std::erase_if(lines, [](const PlanLine& l) { return l.moves.empty(); });
+    if (lines.empty()) return;
+    const std::string now = key_of(position);
+    const bool news = heardKey != now || heard.empty() || heard[0].moves[0] != lines[0].moves[0];
+    heardKey = now, heardAt = position, heard = std::move(lines);
+    const auto shown = told.find(now);
+    const bool other = shown != told.end() && shown->second != heard[0].moves[0].to_uci();
+    if (news || (other && !steady->isActive())) steady->start(STEADY);
+}
+
+void Planner::follow() {
+    // Only for a position that a plan was asked for.
+    const bool making = recapper && key == heardKey;
+    const Recap* made = heardAt ? recap(*heardAt) : nullptr;
+    if (heard.empty() || (!making && !made) || (made && made->over)) return;
+    const Move now = heard[0].moves[0];
+    const std::vector<Move>& line = making ? recapper->result().line : made->line;
+    if (!line.empty() && line[0] == now) return;
+    deep->stop();
+    recapper.reset();
+    weigher.reset();
+    key = heardKey;
+    following = now;
+    const std::string known_ = key + "|" + now.to_uci();
+    if (const Recap* before = known(recaps, known_)) {
+        told[key] = now.to_uci();
+        if (!balances.count(known_)) weigher.emplace(before->start, before->line, before->score);
+    } else recapper.emplace(*heardAt, heard);
+    Q_EMIT ready();
+    if (recapper || weigher) look_deep();
+}
+
 void Planner::stop() {
+    steady->stop();
     if (recapper || weigher) deep->stop();
     if (builder || student) engine->stop();
     recapper.reset();
@@ -109,13 +158,15 @@ void Planner::stop() {
 
 void Planner::look_deep() {
     if (recapper && recapper->done()) {
-        const Recap& recap = recaps[key] = recapper->result();
+        const Recap done = recapper->result();
         recapper.reset();
+        told[key] = done.line.empty() ? "" : done.line[0].to_uci();
+        const Recap& recap = recaps[told_key(key)] = done;
         if (!recap.over && !recap.line.empty()) weigher.emplace(recap.start, recap.line, recap.score);
         Q_EMIT ready();
     }
     if (weigher && weigher->done()) {
-        balances[key] = weigher->result();
+        balances[told_key(key)] = weigher->result();
         weigher.reset();
         Q_EMIT ready();
     }

@@ -5,6 +5,7 @@
 #include <map>
 #include <optional>
 #include <string>
+#include <vector>
 
 #include "balance_story.h"
 #include "board.h"
@@ -13,6 +14,7 @@
 #include "recap.h"
 
 class Engine;
+class QTimer;
 struct Analysis;
 
 // ---------------------------------------------------------------------------
@@ -27,6 +29,12 @@ struct Analysis;
 // position out many times, and then tries out what stands on the board
 // (board_study.h). That takes half a minute, and the recap doesn't wait for
 // it. It has one thread and little memory, because it was measured like that.
+//
+// The recap has to be about the move that the engine next to the board shows. That
+// engine may be on for minutes, so sooner or later it knows better than any
+// short look: hear() is told what it says. A new recap starts with its lines,
+// and if it changes its mind (and stays with that for a moment), the recap is
+// made again for the new move.
 //
 // What is ready is kept, so going back to a position shows it at once.
 // ---------------------------------------------------------------------------
@@ -45,6 +53,11 @@ public:
     // was working on.
     void make(const Board& position);
     void stop();
+    // What the engine on the board says about this position, as often as it does.
+    void hear(const Board& position, const Analysis& analysis);
+    // The best move of the recap that is being made again: the old one is still
+    // there meanwhile. Else a null move.
+    Move better() const { return recapper && told.count(key) ? following : Move(); }
     bool running() const { return recapper || weigher || builder || student; }
 
 Q_SIGNALS:
@@ -55,6 +68,8 @@ Q_SIGNALS:
 
 private:
     static std::string key_of(const Board& position);
+    std::string told_key(const std::string& key) const;  // of the recap that is shown for it
+    void follow();      // the engine on the board likes another move now
     void look_deep();   // the first engine's next question
     void look();        // the second one's
     void deep_done(const Analysis& analysis);
@@ -62,10 +77,19 @@ private:
 
     int threads = 1;  // of the first engine
     Engine *deep, *engine;
-    std::map<std::string, Recap> recaps;             // by key_of
-    std::map<std::string, BalanceStory> balances;    // the same
-    std::map<std::string, GamePlan> plans;           // the same
+    std::map<std::string, Recap> recaps;             // by key_of and the best move ...
+    std::map<std::string, BalanceStory> balances;    // ... the same ...
+    std::map<std::string, std::string> told;         // ... and which move that is, by key_of
+    std::map<std::string, GamePlan> plans;           // by key_of
     std::map<std::string, BoardStudy> studies;       // the same
+    static constexpr std::uint64_t ENOUGH = 40000000;  // positions: from then on it knows better than the recap's own look
+    static constexpr int STEADY = 2000;                // milliseconds that it has to stay with a move
+    std::string heardKey;                   // of the position the engine on the board talks about,
+    std::optional<Board> heardAt;           // that position,
+    std::vector<PlanLine> heard;            // and its lines, for the side to move
+    QTimer* steady;
+    Move following;                         // the move that the recap is being made for, if it's one of those
+
     std::string key;                        // of the position it works on ...
     std::optional<Recapper> recapper;       // ... and how far the first engine is:
     std::optional<BalanceStudent> weigher;  // this comes after the recap

@@ -3,6 +3,8 @@
 //
 //   recap_check GAMES [--skip N] [--positions N] [--show] [--wrong] [--threads N]
 //   recap_check --fens FILE [--show] ...      positions, one FEN in each line
+//   recap_check GAMES --seen N ...            as with the engine on next to the board:
+//                                             it has looked at N million positions
 //   recap_check GAMES --plan ...              only "The plan" of quiet positions:
 //                                             does Stockfish's own play go for it, too?
 //
@@ -18,6 +20,8 @@
 //   trade       is that trade about as good as the best move?
 //   wish        is what they would play if you did nothing a good move for them?
 //   likes       is what you would play next, if they did nothing, a good move?
+//   calm        does doing nothing really cost little?
+//   takes       is it as good to take that piece? (may take: is it no mistake?)
 //   menace      is what the best move threatens good, if they do nothing about it?
 
 #include <algorithm>
@@ -73,6 +77,7 @@ int main(int argc, char** argv) {
     std::string file;
     std::size_t skip = 0, most = 24;
     int threads = 12;
+    std::uint64_t seen = 0;
     bool show = false, wrong = false, fens = false, planOnly = false;
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i];
@@ -83,6 +88,7 @@ int main(int argc, char** argv) {
         else if (a == "--wrong") wrong = true;
         else if (a == "--fens") fens = true;
         else if (a == "--plan") planOnly = true;
+        else if (a == "--seen") seen = std::strtoull(argv[++i], nullptr, 10) * 1000000;
         else file = a;
     }
     std::vector<std::string> games;
@@ -91,7 +97,7 @@ int main(int argc, char** argv) {
 
     std::atomic<std::size_t> next{skip};
     std::mutex print;
-    constexpr const char* NAMES[] = {"stands", "threat", "stopped", "only", "worse", "ends", "wins", "follows", "menace", "trade", "wish", "likes"};
+    constexpr const char* NAMES[] = {"stands", "threat", "stopped", "only", "worse", "ends", "wins", "follows", "menace", "trade", "wish", "likes", "calm", "takes", "may take"};
     Count good, all, kinds[RecapClaim::COUNT];
     int positions = 0, perfect = 0;
     Count target, idea;
@@ -121,7 +127,9 @@ int main(int argc, char** argv) {
             }
             if (over(b)) continue;
             tt.clear();
-            Recapper recapper(b);
+            std::vector<PlanLine> longer;
+            if (seen) longer = plan_lines(look(b, seen, 3, tt)), tt.clear();
+            Recapper recapper(b, longer);
             double used = 0;
             while (!recapper.done()) { used += recapper.nodes(); recapper.answer(plan_lines(look(recapper.position(), recapper.nodes(), recapper.line_count(), tt))); }
             const Recap& raw = recapper.result();
@@ -191,15 +199,15 @@ int main(int argc, char** argv) {
             std::vector<Result> results;
             for (const RecapClaim& c : recapper.claims()) {
                 bool ok = false;
-                std::string seen;
-                const auto note = [&](LineScore s) { seen = s.mateIn ? "#" + std::to_string(s.mateIn) : std::to_string(s.cp); };
+                std::string judge;
+                const auto note = [&](LineScore s) { judge = s.mateIn ? "#" + std::to_string(s.mateIn) : std::to_string(s.cp); };
                 if (c.kind == RecapClaim::STANDS) ok = close(c.state, state), note(theirs[0].score);
                 else if (c.kind == RecapClaim::ONLY) ok = theirs[0].moves[0] == raw.line[0] && (theirs.size() < 2 || points(theirs[1].score) <= best - 0.05), note(theirs.size() > 1 ? theirs[1].score : LineScore{});
                 else if (c.kind == RecapClaim::WINS) {
                     std::vector<Move> l = joined(raw.line[0], then.moves);
                     if (l.size() > 9) l.resize(9);
                     ok = !tell(b, to_quiet_end(b, l), 0).empty();
-                    seen = line_to_san(b, l);
+                    judge = line_to_san(b, l);
                 } else if (c.kind == RecapClaim::WISH || c.kind == RecapClaim::LIKES) {
                     // About as good as the best move there.
                     const PlanLine top = ours(after({c.moves.begin(), c.moves.end() - 1}), SF_NODES), p = ours(after(c.moves), SF_NODES);
@@ -212,15 +220,15 @@ int main(int argc, char** argv) {
                     const PlanLine p = ours(after(c.moves), SF_NODES);
                     note(p.score);
                     const double lost = best - points(p.score);
-                    ok = c.kind == RecapClaim::THREAT || c.kind == RecapClaim::FOLLOWS ? lost >= 0.06 : c.kind == RecapClaim::MENACE ? gains(theirs[0].score, p.score) : c.kind == RecapClaim::STOPPED || c.kind == RecapClaim::TRADE ? lost <= 0.04 : c.kind == RecapClaim::WORSE ? lost >= 0.04 : close(c.state, state_of(p.score));
+                    ok = c.kind == RecapClaim::THREAT || c.kind == RecapClaim::FOLLOWS ? lost >= 0.06 : c.kind == RecapClaim::MENACE ? gains(theirs[0].score, p.score) : c.kind == RecapClaim::STOPPED || c.kind == RecapClaim::TRADE || c.kind == RecapClaim::TAKES ? lost <= 0.04 : c.kind == RecapClaim::CALM || c.kind == RecapClaim::MAY_TAKE ? lost <= 0.14 : c.kind == RecapClaim::WORSE ? lost >= 0.04 : close(c.state, state_of(p.score));
                 }
                 results.push_back({c.kind, ok});
-                judged += "\n    " + std::string(ok ? "ok   " : "WRONG ") + NAMES[c.kind] + " (" + seen + ")";
+                judged += "\n    " + std::string(ok ? "ok   " : "WRONG ") + NAMES[c.kind] + " (" + judge + ")";
             }
             std::string text;
             double count = 0;
             for (const Recap::Part& p : recap.parts) {
-                text += "\n  [" + (p.kind == Recap::Part::LINK ? p.name + "] -> " : p.heading + "] ") + p.text;
+                text += "\n  [" + (p.name.empty() ? p.heading + "] " : (p.kind == Recap::Part::USE ? "  so: " : "") + p.name + "] -> ") + p.text;
                 count += double(std::count(p.text.begin(), p.text.end(), ' ') + 1);
             }
             const std::lock_guard lock(print);

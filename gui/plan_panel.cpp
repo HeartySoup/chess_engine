@@ -1,5 +1,7 @@
 #include "plan_panel.h"
 
+#include <algorithm>
+
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QPushButton>
@@ -20,14 +22,14 @@ public:
     std::function<void(bool)> pointed;
 
     RecapPart(const Recap::Part& part, double points) : PartLabel("") {
-        const bool row = part.kind == Recap::Part::LINK;
+        const bool row = !part.name.empty();
         if (row) setObjectName("planLink"), setProperty("good", part.good);
         setTextFormat(Qt::RichText);
         QFont big = font();
         big.setPointSizeF(points);
         setFont(big);
         setStyleSheet(QString("font-size: %1pt;").arg(points));  // (a style sheet goes before the font)
-        setText((row ? "<b>" + QString::fromStdString(part.name).toHtmlEscaped().replace(" (", "</b> (") + (part.name.find(" (") == std::string::npos ? "</b>" : "") + QString::fromUtf8(" \u2192 ") : QString()) + moves_in_bold(part.text));
+        setText((row ? "<b>" + QString::fromStdString(part.name).toHtmlEscaped().replace(" (", "</b> (") + (part.name.find(" (") == std::string::npos ? "</b>" : "") + (part.text.empty() ? QString() : QString::fromUtf8(" \u2192 ")) : QString()) + moves_in_bold(part.text));
     }
 
     // "**19... Nxe3** trades": what stands between two stars becomes bold, and
@@ -77,7 +79,7 @@ PlanPanel::PlanPanel() {
     inside = new QWidget;
     rows = new QVBoxLayout(inside);
     rows->setContentsMargins(0, 0, 6, 0);
-    rows->setSpacing(5);
+    rows->setSpacing(4);
     scroll = new QScrollArea;
     scroll->setWidget(inside);
     scroll->setWidgetResizable(true);
@@ -114,7 +116,7 @@ void PlanPanel::show_message(const QString& text) {
 }
 
 void PlanPanel::show_hint() {
-    show_message("What is going on here? Explains the position like a recap: where you stand, what the other side wants, the best move and why it works, and why the tempting ones don't.\n\nThe signs on the board say what stands out already. Point at any piece to see what's known about it.");
+    show_message("What is going on here? Explains the position like a recap: step by step, in the order to think in a game. First look at what's on the board, then ask what the other side wants, and only then choose a move.\n\nThe signs on the board say what stands out already. Point at any piece to see what's known about it.");
 }
 
 void PlanPanel::show_progress(double done) {
@@ -167,12 +169,13 @@ void PlanPanel::add_part(const Recap::Part& part) {
     label->show();
 }
 
-void PlanPanel::show_recap(const Recap& recap, bool planning) {
+void PlanPanel::show_recap(const Recap& recap, bool planning, const QString& above) {
     // The same again (something else got ready): leave what is chosen alone.
-    const auto text = [](const Recap& r) { std::string all = r.title; for (const Recap::Part& p : r.parts) all += "|" + p.text; return all; };
-    if (filled && waiting == planning && text(shown) == text(recap)) return;
+    const auto text = [](const Recap& r) { std::string all = r.title; for (const Recap::Part& p : r.parts) all += "|" + p.name + p.text; return all; };
+    if (filled && waiting == planning && note == above && text(shown) == text(recap)) return;
     shown = recap;
     waiting = planning;
+    note = above;
     fit();
 }
 
@@ -208,32 +211,47 @@ void PlanPanel::showEvent(QShowEvent* event) {
 
 void PlanPanel::fill(const Recap& recap) {
     clear();
-    // How it stands, what to play, and then why: each heading once.
+    // In the order in which to think: look at the board, ask what they want, and
+    // only then choose a move. So these three have a number, and the move isn't
+    // given away before its turn.
     const auto& all = recap.parts;
-    const bool stand = !all.empty() && all[0].kind == Recap::Part::STAND;
-    if (stand) add_text(QString::fromStdString(all[0].text), "planKind");
-    add_text(QString::fromStdString(recap.title), "planHeadline");
     const QString line = QString::fromStdString(Recap::GOES_ON);
     QString above;
-    const auto head = [&](const QString& heading) { if (heading != above) add_text(above = heading, "heading"); };
+    int step = 0;
+    const auto steps = [&](const QString& heading) { return QString("Step %1 \u00B7 %2").arg(++step).arg(heading); };
+    const auto head = [&](const Recap::Part& part) {
+        const QString heading = QString::fromStdString(part.heading);
+        if (heading == above) return;
+        above = heading;
+        using P = Recap::Part;
+        if (part.kind == P::MOVE) add_text(steps(QString::fromStdString(recap.title)), "planHeadline");
+        else if (part.kind == P::STAND || part.kind == P::NOTICE || part.kind == P::LINK || part.kind == P::THREAT || part.kind == P::WISH) add_text(steps(heading), "heading");
+        else add_text(heading, "heading");
+    };
+    if (!note.isEmpty()) add_text(note, "planNote");
+    // Nothing but a title: the game is over.
+    if (std::none_of(all.begin(), all.end(), [](const Recap::Part& p) { return p.kind == Recap::Part::MOVE; })) add_text(QString::fromStdString(recap.title), "planHeadline");
     // The next moves come last, together with the line to click through.
     const Recap::Part* next = nullptr;
-    for (std::size_t i = stand; i < all.size(); ++i) {
-        if (all[i].kind == Recap::Part::NEXT) { next = &all[i]; continue; }
-        head(QString::fromStdString(all[i].heading));
-        add_part(all[i]);
+    for (const Recap::Part& part : all) {
+        if (part.kind == Recap::Part::NEXT) { next = &part; continue; }
+        head(part);
+        if (part.kind == Recap::Part::STAND) add_text(QString::fromStdString(part.text), "planKind");
+        else add_part(part);
     }
     if (waiting) {
         add_text("", "planBalance");
         planningLabel = qobject_cast<QLabel*>(rows->itemAt(rows->count() - 1)->widget());
         show_planning(0);
     }
-    if (next || !recap.line.empty()) head(line);
+    if (next || !recap.line.empty()) add_text(line, "heading");
     if (next) add_part(*next);
     if (!recap.line.empty()) {
         auto* moves = new LineLabel(2);
         moves->setObjectName("line");
-        moves->setText(QString::fromStdString(line_to_san(recap.start, recap.line)));
+        // (Five moves of each side: nobody sees further than that anyway.)
+        const std::vector<Move> soon(recap.line.begin(), recap.line.begin() + std::min<std::size_t>(recap.line.size(), 10));
+        moves->setText(QString::fromStdString(line_to_san(recap.start, soon)));
         moves->setToolTip("The engine's line. Click a move to play up to it.");
         moves->clicked = [this, line = recap.line](int count) { Q_EMIT line_clicked(line, count); };
         rows->addWidget(moves);

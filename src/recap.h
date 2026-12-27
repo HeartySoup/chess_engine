@@ -13,18 +13,18 @@
 // A position, told the way a commentator would tell it in a recap of the game:
 // to "you", in the order in which a player should think.
 //
-//   (on top)             Who has more pieces, counted on the board as it is
-//                        now, and does the engine agree?
+//   What's on the board  First look, before any move is thought of. Who has more
+//                        pieces, and does the engine agree? What did their last
+//                        move do, and is there something to take (NOTICE)? And
+//                        what there is -> the plan that comes from it (LINK).
 //   What they want       What would the other side play if you did nothing, why
 //                        does it work, and what comes after it? If there is no
 //                        threat: what would they like to do (WISH)?
 //   The best move now    What does it do, and above all: how does it deal with
 //                        that threat? It takes the piece, blocks, covers the
 //                        square, or it hits back with a bigger threat. And what
-//                        does it do besides defending?
-//   What's on the board  Rows (LINK): what there is -> the plan that comes from
-//                        it -> what the best line does for that. "Up a rook ->
-//                        trade pieces. 19... Nxe3 does exactly that."
+//                        does it do besides defending? Then what it does about
+//                        the things that were seen first (USE).
 //   The longer plan      In quiet positions: where the pieces go (plan_story.h).
 //   Looks good, but ...  A move that looks good, and what is wrong with it.
 //   How it could go      The next few moves, and what is left after them.
@@ -63,12 +63,21 @@
 // (11 of 16), "it gets X ready" (6 of 8), and "these ideas keep coming up" for
 // positions without a plan (about half).
 //
+// The best move has to be the one that the engine shows next to the board. That
+// one may have looked for much longer, so its lines can be given to Recapper:
+// then the recap is about its best move, and only the rest is asked for.
+//
+// Since it's told in this order (134 positions, from games used before): 95% of
+// 423 claims are right. With the engine's lines the move is good in 42 of 44;
+// without them in 81 of 90, where the version before had 80. "Nothing you have
+// to stop" is right in 34 of 35, and what is warned about is bad in 48 of 50.
+//
 // Used like PlanBuilder: search position() with line_count() lines and
 // nodes() nodes, and give the lines to answer(), until done().
 // ---------------------------------------------------------------------------
 struct Recap {
     struct Part {
-        enum Kind { STAND, THREAT, MOVE, NEXT, ALTERNATIVE, PLAN, LESSON, LINK, WISH } kind;
+        enum Kind { STAND, THREAT, MOVE, NEXT, ALTERNATIVE, PLAN, LESSON, LINK, WISH, NOTICE, USE } kind;
         std::string heading;       // "What White wants"
         std::string text;          // moves stand between two stars: "**19... Nxe3**"
         Bitboard squares = 0;      // to show on the board
@@ -76,10 +85,15 @@ struct Recap {
         // WISH: what they would like to do, if there is no threat (THREAT).
         // LINK: what is on the board ("Your two bishops"), whether that's good
         // for "you", and in `text` the plan that comes from it.
+        // NOTICE: the same for what else there is to see, and to ask yourself.
+        // USE: what the best line does about one of those two.
         std::string name = {};
         bool good = true;
+        bool answers = false;      // ALTERNATIVE: a question that a NOTICE asks
     };
     static constexpr const char* GOES_ON = "How it could go";  // the heading of NEXT
+    static constexpr const char* BOARD = "What's on the board";   // ... of STAND, NOTICE and LINK
+    static constexpr const char* BEST = "The best move now";      // ... of MOVE and USE
     Board start;
     std::string title;             // "Stop the threat first: 19... Nxe3"
     std::vector<Part> parts;
@@ -91,6 +105,7 @@ struct Recap {
     std::string material, verdict;
     double materialValue = 0;      // in pawns, for the side to move
     Move trade;                    // for whoever is well ahead: a trade that is about as good as the best move
+    Bitboard traps = 0;            // pieces that look free, but taking them is bad
     std::vector<Idea> planIdeas;   // what "The plan" is about if it has no target: for recap_check
 };
 
@@ -109,6 +124,9 @@ struct RecapClaim {
         TRADE,    // this trade is about as good as the best move
         WISH,     // no threat, but the last of these is what they would play after a pass
         LIKES,    // ... and what you would play next, if they did nothing after the best move
+        CALM,     // doing nothing costs little
+        TAKES,    // taking this piece is as good as the best move
+        MAY_TAKE, // ... or not as good, but no mistake
         COUNT
     } kind;
     std::vector<Move> moves;  // from the start (a null move is a pass)
@@ -131,7 +149,9 @@ std::string to_you(std::string text, Color us);
 class Recapper {
 public:
     // The other side's move before it, if there was one, is taken from the board.
-    explicit Recapper(const Board& start);
+    // `seen`: the best lines of an engine that looked at it for longer, if there
+    // is one. The first is the best move then.
+    explicit Recapper(const Board& start, std::vector<PlanLine> seen = {});
 
     bool done() const { return finished; }
     const Board& position() const { return wanted.at; }
@@ -143,6 +163,11 @@ public:
     const std::vector<RecapClaim>& claims() const { return claimed; }
 
     static constexpr int WIDE = 12000000, LOOK = 3000000, AGAIN = 6000000, GLANCE = 3000;  // nodes
+    // The best move alone gets a longer look, after the one with four lines. That
+    // changes it in 24 of 110 positions, and it loses 0.0045 points on average
+    // then instead of 0.0064 (tools/best_move_check).
+    static constexpr int DEEP = 36000000;
+    static constexpr int TAKING = 40000000;  // whether something that looks free is a trap: that can take long to show
     // In points (0 to 1): 0.1 is about 0.9 pawns in an even game.
     // Ahead by this many pawns, trades help. (See tools/trade_check.cpp.)
     static constexpr double LEAD = 2;
@@ -152,9 +177,11 @@ private:
     struct Question { Board at; int lines = 1, nodes = 0; };
     struct Missing {};  // as in Commentator
     const std::vector<PlanLine>& ask(const Board& at, int lines, int nodes);
+    const std::vector<PlanLine>& best_lines();  // of the start, by the longest look at each
     void explain();
     void choose_line();
     void tell_stand();
+    void tell_last();
     void tell_threat();
     void tell_move();
     std::string answer_text(const Board& after, const std::string& does, bool& counter, std::vector<Move>& show);
@@ -166,6 +193,7 @@ private:
     void add(Recap::Part::Kind kind, std::string heading, std::string text, Bitboard squares = 0, std::vector<Move> moves = {});
 
     Board start;
+    std::vector<PlanLine> seen, merged;  // (merged: what best_lines() found)
     std::map<std::string, std::vector<PlanLine>> answers;
     Question wanted;
     bool finished = false;

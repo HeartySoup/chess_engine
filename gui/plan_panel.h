@@ -15,8 +15,9 @@ class QVBoxLayout;
 
 // ---------------------------------------------------------------------------
 // The Plan tab: whose plan it is (always the side to move), a button that has
-// it made, and under them the position as a recap (recap.h): a title, and a few
-// short paragraphs. Pointing at one shows on the board what it's about, and a
+// it made, and under them the position as a recap (recap.h), in the order in
+// which to think: what's on the board, what they want, and then the best move.
+// Pointing at one shows on the board what it's about, and a
 // click keeps it there. The last line can be clicked through move by move.
 //
 // The text is as big as there is room for. If the window is too low even for
@@ -35,7 +36,8 @@ public:
     void show_progress(double done);   // 0 to 1: it's being made
     void show_message(const QString& text);
     // `planning`: the longer plan will still come (see show_planning).
-    void show_recap(const Recap& recap, bool planning = false);
+    // `note`: a line above it all.
+    void show_recap(const Recap& recap, bool planning = false, const QString& note = {});
     void show_planning(double done);   // 0 to 1: how far that is
     void set_labels_on(bool on);       // the button for the signs on the board
 
@@ -66,6 +68,7 @@ private:
     QWidget* inside;    // what scrolls ...
     QVBoxLayout* rows;  // ... and its parts, one below the other
     Recap shown;        // all of it, also what there's no room for
+    QString note;       // above it
     bool filled = false, waiting = false;
     double textSize = 10;  // in points
     std::vector<QWidget*> parts;       // the ones that can be clicked ...

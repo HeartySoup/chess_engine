@@ -32,9 +32,9 @@ static Board position(const std::string& fen) {
 static bool has(const std::string& text, const char* words) { return text.find(words) != std::string::npos; }
 
 // The recap, with much shorter looks than in the app.
-static Recap recap(const Board& b, int part = 20) {
+static Recap recap(const Board& b, int part = 20, const std::vector<PlanLine>& seen = {}) {
     TranspositionTable tt(part == 1 ? 128 : 32);  // as in recap_check
-    Recapper r(b);
+    Recapper r(b, seen);
     int looks = 0;
     double last = -1;
     while (!r.done() && ++looks < 60) {
@@ -52,13 +52,27 @@ static const Recap::Part* part(const Recap& r, Recap::Part::Kind kind) {
 static std::string text(const Recap& r, Recap::Part::Kind kind) { const Recap::Part* p = part(r, kind); return p ? p->text : ""; }
 
 // What every recap has to be: whole sentences, moves between pairs of stars,
-// nobody called by the wrong name.
+// nobody called by the wrong name. And in the order to think in: what is on the
+// board, what they want, and only then the move.
 static void check_words(const Recap& r) {
+    int stage = 0;
+    for (const Recap::Part& p : r.parts) {
+        using P = Recap::Part;
+        const int now = p.kind == P::STAND ? 0 : p.kind == P::NOTICE || p.kind == P::LINK ? 1 : p.kind == P::THREAT || p.kind == P::WISH ? 2 : p.kind == P::MOVE ? 3 : p.kind == P::USE ? 4 : 5;
+        if (now < stage) { std::printf("FAIL order: [%s] %s\n   in %s\n", p.heading.c_str(), p.text.c_str(), r.start.fen().c_str()); ++failures; }
+        stage = now;
+        // Nothing is answered that wasn't seen first.
+        if (p.kind == P::USE) CHECK(std::any_of(r.parts.begin(), r.parts.end(), [&](const P& q) { return (q.kind == P::LINK || q.kind == P::NOTICE) && q.name.rfind(p.name, 0) == 0; }));
+        // Whoever asks gets an answer.
+        if (has(p.text, "gift or trap?")) CHECK(std::any_of(r.parts.begin(), r.parts.end(), [&](const P& q) { return q.answers && q.moves[0] == p.moves[0]; }));
+    }
     CHECK(!r.title.empty()); CHECK(!has(r.title, "**"));
     for (const Recap::Part& p : r.parts) {
         const std::string& t = p.text;
         // A row has a name, and only a row.
-        CHECK((p.kind == Recap::Part::LINK) == !p.name.empty()); CHECK(!has(p.name, "**"));
+        const bool row = p.kind == Recap::Part::LINK || p.kind == Recap::Part::NOTICE || p.kind == Recap::Part::USE;
+        CHECK(row == !p.name.empty()); CHECK(!has(p.name, "**"));
+        if (row && t.empty()) continue;  // only seen: what the move does about it comes later
         const char end = t.empty() ? ' ' : t.back();
         std::size_t stars = 0;
         for (std::size_t at = 0; (at = t.find("**", at)) != std::string::npos; at += 2) ++stars;
@@ -114,13 +128,15 @@ int main() {
         CHECK(!r.quiet);
         // Told again with why, and shorter: what's needed stays.
         Recap told = tell_recap(r, nullptr, nullptr);
-        // What follows from having more, and that the move does it. It comes after the threat.
+        check_words(told);
+        // What follows from having more, and that the move does it.
         CHECK(!has(text(told, Recap::Part::LESSON), "trade pieces"));  // (the row says it already)
         const Recap::Part* row = part(told, Recap::Part::LINK);
-        CHECK(row && row > part(told, Recap::Part::MOVE) && row->good);
-        if (row) { SAME(row->name, "Up a rook for two pawns"); CHECK(has(row->text, "trade pieces: ") && has(row->text, "**19... Nxe3** does exactly that.")); }
+        CHECK(row && row->good);
+        if (row) { SAME(row->name, "Up a rook for two pawns"); CHECK(has(row->text, "trade pieces: ")); CHECK(!has(row->text, "Nxe3")); }
+        CHECK(has(text(told, Recap::Part::USE), "**19... Nxe3** does exactly that: it trades pieces."));
         int steps = 0;
-        while (shorten(told) && steps < 20) ++steps;
+        while (shorten(told) && steps < 20) ++steps, check_words(told);
         CHECK(steps < 20); CHECK(part(told, Recap::Part::STAND) && part(told, Recap::Part::THREAT) && part(told, Recap::Part::MOVE)); CHECK(told.parts.size() == 3);
     });
 
@@ -134,7 +150,7 @@ int main() {
         // Down the exchange, and still a trade: that is said, not hidden.
         const Recap told = tell_recap(r, nullptr, nullptr);
         check_words(told);
-        CHECK(has(text(told, Recap::Part::LINK), "normally you'd avoid trades now")); CHECK(part(told, Recap::Part::LINK) && !part(told, Recap::Part::LINK)->good);
+        CHECK(has(text(told, Recap::Part::LINK), "avoid trades, and keep your pieces active")); CHECK(has(text(told, Recap::Part::USE), "normally you'd avoid trades, but here **22. Bxe7** is still the best move.")); CHECK(part(told, Recap::Part::LINK) && !part(told, Recap::Part::LINK)->good);
     });
 
     // ---- Tactics, mates, and nothing to choose ----
@@ -151,6 +167,14 @@ int main() {
         check_words(r); CHECK(has(r.title, "is the only legal move"));
         r = recap(position("4k3/8/8/8/8/4r3/3P4/4K3 w - - 0 1"));
         check_words(r); CHECK(has(text(r, Recap::Part::THREAT), "You're in check"));
+    });
+
+    // ---- With a mate on the board, nothing else is "good, too" ----
+    jobs.emplace_back([] {
+        const Recap r = recap(position("r3r1k1/1b3p1p/p1n3p1/3p1bq1/4R2b/1BPK1P2/PP3P2/RN1Q4 b - - 11 24"), 1);
+        check_words(r);
+        CHECK(has(r.title, "Mate in ")); CHECK(!has(text(r, Recap::Part::NOTICE), "is good, too"));
+        for (const Recap::Part& p : r.parts) if (p.kind == Recap::Part::NOTICE && has(p.name, "on f2")) CHECK(!has(p.text, "is good, too"));
     });
 
     // ---- Only told as won if it's won against their second-best answer, too ----
@@ -200,7 +224,7 @@ int main() {
             CHECK(told.parts.end() - first > 2);
             SAME(first[0].name, "Your two bishops (Black has none)"); CHECK(first[0].good); SAME(first[0].text, "open the position up: two bishops love long diagonals.");
             // Only one row without anything the line does for it.
-            CHECK(first[1].kind != Recap::Part::LINK);
+            CHECK(first[1].kind != Recap::Part::LINK); CHECK(!part(told, Recap::Part::USE));
         }
         r.quiet = false;
         CHECK(!part(tell_recap(r, nullptr, &plan), Recap::Part::PLAN));
@@ -215,13 +239,13 @@ int main() {
             one.reasons = {reason};
             const Recap after = tell_recap(r, &one, nullptr);
             const std::string move = text(after, Recap::Part::MOVE);
-            return text(after, Recap::Part::LINK) + "|" + move.substr(std::min(before.size(), move.size()));
+            return text(after, Recap::Part::LINK) + text(after, Recap::Part::USE) + "|" + move.substr(std::min(before.size(), move.size()));
         };
         if (!part(r, Recap::Part::THREAT) && before.size() < 200) {
             const std::string open = "open the position up: two bishops love long diagonals.", king = "bring pieces over there, and keep the queens on.", bold = "**" + name + "**";
-            SAME(linked(Imbalance::BISHOP_PAIR, WHITE, name + " opens lines for the bishops", ""), open + " So " + bold + " opens lines for the bishops.|");
-            SAME(linked(Imbalance::BISHOP_PAIR, WHITE, "then " + name + " opens lines for the bishops", ""), open + " Then " + bold + " opens lines for the bishops.|");
-            SAME(linked(Imbalance::BISHOP_PAIR, BLACK, name + " trades one of them off", ""), "trade one of them off, or keep the position closed. So " + bold + " trades one of them off.|");
+            SAME(linked(Imbalance::BISHOP_PAIR, WHITE, name + " opens lines for the bishops", ""), open + bold + " opens lines for the bishops.|");
+            SAME(linked(Imbalance::BISHOP_PAIR, WHITE, "then " + name + " opens lines for the bishops", ""), open + "then " + bold + " opens lines for the bishops.|");
+            SAME(linked(Imbalance::BISHOP_PAIR, BLACK, name + " trades one of them off", ""), "trade one of them off, or keep the position closed." + bold + " trades one of them off.|");
             SAME(linked(Imbalance::BISHOP_PAIR, WHITE, "", "with a knight instead of the bishop, " + name + " wouldn't be good"), open + "| And it only works because of your two bishops: with a knight instead of the bishop, it wouldn't be good.");
             SAME(linked(Imbalance::KING, WHITE, "", "without the queens, " + name + " wouldn't be good"), king + "| It only works with the queens on the board, though: without them, it wouldn't be good.");
             SAME(linked(Imbalance::PAWNS, BLACK, "", ""), "protect it, or get rid of it by trading pawns.|");
@@ -248,8 +272,9 @@ int main() {
         label(BoardLabel::TARGET, "e5"); label(BoardLabel::PAWN_BREAK, "d2"); label(BoardLabel::TARGET, "b7");
         const Recap told = tell_recap(r, nullptr, &plan, &study);
         check_words(told);
-        CHECK(told.parts.size() == 2);
-        SAME(told.parts[0].name, "Target pawn on e5"); CHECK(told.parts[0].good); CHECK(has(told.parts[0].text, "**6. d4** attacks it")); CHECK(told.parts[0].squares & square_bb(square_from_string("e5")));
+        const Recap::Part* use = part(told, Recap::Part::USE);
+        CHECK(use && told.parts[0].kind == Recap::Part::NOTICE); if (use) { SAME(use->name, "Target pawn on e5"); CHECK(has(use->text, "**6. d4** attacks it")); }
+        SAME(told.parts[0].name, "Target pawn on e5"); CHECK(told.parts[0].good); CHECK(!has(told.parts[0].text, "d4")); CHECK(told.parts[0].squares & square_bb(square_from_string("e5")));
     }
 
     // ---- Nothing to stop: then what they would like to do is told, and more about a quiet move ----
@@ -266,6 +291,34 @@ int main() {
         const std::string wished = wish.substr(wish.find("**"), wish.find("**", wish.find("**") + 2) - wish.find("**") + 2);
         if (has(next, wished.c_str())) CHECK(has(next, "White goes ahead with "));
         else CHECK(has(next, "White's best answer is ") || has(next, "White takes back with "));
+    });
+
+    // ---- The engine next to the board looked for longer: then it's about its move ----
+    jobs.emplace_back([] {
+        // White just put a bishop where it can be taken. The recap's own look liked 18... b4.
+        Board b = position("r2r2k1/1bq1bppp/p3p3/1p1nP3/3N4/2PQB1N1/PP4PP/4RRK1 w - - 0 18");
+        std::string error;
+        b.make_move(parse_san(b, "Bh6", error));
+        const Move best = parse_san(b, "Bf8", error), other = parse_san(b, "b4", error);
+        const Recap r = recap(b, 1, {{{47, 0}, {best}}, {{28, 0}, {other}}});
+        check_words(r);
+        CHECK(r.line[0] == best); CHECK(r.line.size() >= 3); CHECK(r.score.cp == 47); SAME(r.title, "Stop the threat first: 18... Bf8");
+        CHECK(has(text(r, Recap::Part::THREAT), "White would play **19. Bxg7**"));
+        if (!r.traps) for (const Recap::Part& p : r.parts) std::printf("  [%s] %s: %s\n", p.heading.c_str(), p.name.c_str(), p.text.c_str());
+        // First what is seen: their last move, and the bishop. It's a trap, and the recap says why.
+        CHECK(r.parts.size() > 3 && r.parts[1].name == "White's last move" && has(r.parts[1].text, "**18. Bh6** "));
+        CHECK(r.parts.size() > 3 && r.parts[2].name == "White's bishop on h6 can be taken" && has(r.parts[2].text, "gift or trap? What follows **18... gxh6**?"));
+        CHECK(r.traps == square_bb(square_from_string("h6")));
+        const auto why = std::find_if(r.parts.begin(), r.parts.end(), [](const Recap::Part& p) { return p.answers; });
+        CHECK(why != r.parts.end() && has(why->text, "**18... gxh6** grabs the bishop on h6") && has(why->text, "**19. Rxf7**"));
+        // The question and its answer are the last to go.
+        Recap told = tell_recap(r, nullptr, nullptr);
+        for (int i = 0; i < 20 && told.parts.size() > 5; ++i) if (!shorten(told)) break;
+        check_words(told);
+        CHECK(std::any_of(told.parts.begin(), told.parts.end(), [](const Recap::Part& p) { return p.answers; }));
+        // A move that can't be played is of no use.
+        const Recap none = recap(b, 200, {{{47, 0}, {Move(square_from_string("a1"), square_from_string("a2"))}}});
+        CHECK(!none.line.empty() && is_legal(b, none.line[0]));
     });
 
     // ---- Any position: whole sentences, and always something to say ----

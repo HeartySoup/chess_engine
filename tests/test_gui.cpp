@@ -267,6 +267,8 @@ static int online_test() {
 }
 
 // What a label with <b> and <br> in it says.
+// "Step 2 \u00B7 What White wants" without its number.
+static QString without_step(const QString& s) { return s.startsWith("Step ") ? s.mid(s.indexOf(QChar(0xb7)) + 2) : s; }
 static QString plain_text(const QString& html) { QTextDocument d; d.setHtml(html); return d.toPlainText().replace('\n', ' ').replace(QChar(0xa0), ' '); }
 
 // The Plan tab. Also on its own: test_gui --plan [folder for pictures]
@@ -286,7 +288,8 @@ static void plan_test(Ui& ui, bool first = true, bool second = true) {
         bool in = false;
         for (QLabel* l : ui.window.findChild<PlanPanel*>()->findChildren<QLabel*>()) {
             if (l->isHidden()) continue;
-            if (l->objectName() == "heading") in = l->text() == heading;
+            // (The best move has the title for a heading.)
+            if (l->objectName() == "heading" || l->objectName() == "planHeadline") in = l->objectName() == "planHeadline" ? QString(heading) == "The best move now" : without_step(l->text()) == heading;
             else if (in && (l->objectName() == "planPart" || l->objectName() == "planLink")) found.push_back(l);
         }
         return found;
@@ -305,7 +308,7 @@ static void plan_test(Ui& ui, bool first = true, bool second = true) {
         return QString();
     };
     const auto headline = [&] {
-        for (QLabel* l : ui.window.findChildren<QLabel*>("planHeadline")) if (!l->isHidden()) return l->text();
+        for (QLabel* l : ui.window.findChildren<QLabel*>("planHeadline")) if (!l->isHidden()) return without_step(l->text());
         return QString();
     };
     const auto press = [](QWidget* w, QPointF at) {
@@ -400,11 +403,21 @@ static void plan_test(Ui& ui, bool first = true, bool second = true) {
     if (second) {
     if (ui.button("Engine")->isChecked()) ui.button("Engine")->click();  // its arrows would change the pictures
     // A rook up, but White threatens Rf1+. (This one was told wrong before there were recaps.)
+    // In a window as big as a common screen.
+    const QSize small = ui.window.size();
+    ui.window.resize(1536, 800);
     ui.load("r2r4/1bq1bkpQ/p3p3/1p1nP3/3N4/2P1B1N1/PP4PP/4R1K1 b - - 0 19"); ui.button("Find the plan")->click(); CHECK(planned());
     print("A rook up"); shown_whole("A rook up"); ui.picture("plan_rook_up");
     CHECK(headline() == "Stop the threat first: 19... Nxe3"); CHECK(stands("You're up a rook for two pawns, and you're completely winning."));
     CHECK(says("What White wants", "20. Rf1+")); CHECK(says("The best move now", "20. Rf1+")); CHECK(says("The best move now", "From there the knight covers f1")); CHECK(says("The best move now", "20... Nxf1"));
-    CHECK(says("What's on the board, and what to do about it", "Up a rook for two pawns \u2192 trade pieces")); CHECK(says("What's on the board, and what to do about it", "19... Nxe3 does exactly that."));
+    CHECK(says("What's on the board", "Up a rook for two pawns \u2192 trade pieces")); CHECK(says("The best move now", "19... Nxe3 does exactly that"));
+    // The order to think in: the board, what they want, and then the move.
+    {
+        QStringList steps;
+        for (QLabel* l : ui.window.findChild<PlanPanel*>()->findChildren<QLabel*>()) if (!l->isHidden() && l->text().startsWith("Step ")) steps << l->text();
+        CHECK(steps == QStringList({ QString::fromUtf8("Step 1 \u00B7 What's on the board"), QString::fromUtf8("Step 2 \u00B7 What White wants"), QString::fromUtf8("Step 3 \u00B7 Stop the threat first: 19... Nxe3") }));
+    }
+    ui.window.resize(small); run_for(80); shown_whole("a rook up, in a smaller window");
     // A quiet one: the longer plan is told as well. And the signs on the board.
     ui.load("r1bq1rk1/5ppp/p1np1b2/1p1Np3/4P3/N1P5/PP3PPP/R2QKB1R w KQ - 1 12"); ui.button("Find the plan")->click(); CHECK(planned());
     print("Sveshnikov"); shown_whole("Sveshnikov"); ui.picture("plan_sveshnikov");
@@ -423,6 +436,33 @@ static void plan_test(Ui& ui, bool first = true, bool second = true) {
     ui.load("r3k2r/p3bp2/2p4p/1p3bp1/Q3p1n1/2NqP1P1/PP1B1PBP/2RR2K1 w kq b6 0 18"); ui.button("Find the plan")->click(); CHECK(planned());
     print("Much to say"); shown_whole("much to say"); ui.picture("plan_much");
     ui.button("Engine")->click(); run_for(1500); shown_whole("with the engine on"); ui.button("Engine")->click();
+    // The engine on the board likes another move: then the plan is made for that
+    // one. Going back to the first move needs no new thinking.
+    {
+        ui.load("r2r2k1/1bq1bppp/p3p2B/1p1nP3/3N4/2PQ2N1/PP4PP/4RRK1 b - - 1 18");
+        Board b;
+        b.set_fen(ui.fen());
+        const auto hear = [&](const char* move, std::uint64_t nodes) {
+            std::string error;
+            Analysis a;
+            a.lines = { { 30, -47, false, { parse_san(b, move, error) } } };
+            a.nodes = nodes;
+            planner->hear(b, a);
+        };
+        const auto noted = [&] { for (QLabel* l : ui.window.findChildren<QLabel*>("planNote")) if (!l->isHidden()) return l->text(); return QString(); };
+        const auto is_for = [&](const char* move) { return headline().endsWith(move); };
+        hear("b4", 900000000);
+        ui.button("Find the plan")->click(); CHECK(wait_until([&] { return is_for("18... b4"); }, 60000));
+        hear("Bf8", 1000); run_for(2500); CHECK(is_for("18... b4"));  // it has hardly looked yet
+        hear("Bf8", 900000000); CHECK(is_for("18... b4"));
+        CHECK(wait_until([&] { return !noted().isEmpty(); }, 10000)); CHECK(noted().contains("18... Bf8")); ui.picture("plan_better");
+        CHECK(wait_until([&] { return is_for("18... Bf8"); }, 60000)); CHECK(planned());
+        CHECK(noted().isEmpty()); print("The engine's move"); shown_whole("the engine's move"); ui.picture("plan_followed");
+        for (const BoardTag& t : ui.board->board_tags()) if (square_to_string(t.square) == "h6") CHECK(QString(t.word) != "Hanging");
+        CHECK(std::any_of(ui.board->board_tags().begin(), ui.board->board_tags().end(), [](const BoardTag& t) { return square_to_string(t.square) == "h6" && QString(t.word) == "Poisoned" && t.drawn; }));
+        QElapsedTimer again; again.start();
+        hear("b4", 900000000); CHECK(wait_until([&] { return is_for("18... b4"); }, 10000)); CHECK(again.elapsed() < 4000);
+    }
     // Nothing to plan when the game is over.
     ui.load("R5k1/5ppp/8/8/8/8/8/6K1 b - - 0 1"); ui.button("Find the plan")->click(); CHECK(planned()); CHECK(ui.shows("there's nothing to plan"));
     // Without an engine it says so, and the next one works.
@@ -594,22 +634,26 @@ static void cards_test(Ui& ui) {
         const auto some = [&](Recap::Part::Kind kind, const char* heading, int most, const char* text) {
             for (int n = int(random() % (most + 1)); n > 0; --n) recap.parts.push_back({kind, heading, random() % 2 ? text : "**6. d4** & that's it.", square_bb(Square(27)), recap.line});
         };
-        some(Recap::Part::STAND, "Where you stand", 1, "You're up the exchange (a rook for a knight), but don't get carried away: Black's knights are better, and your king isn't safe: no pawn covers it on the f-file and the g-file.");
-        if (random() % 2) some(Recap::Part::WISH, "What Black wants", 1, "Nothing you have to stop right now. With a free move, Black would play **6... O-O**, which brings the king to safety.");
-        else some(Recap::Part::THREAT, "What Black wants", 1, "If you did nothing, Black would play **6... Nxe4**, which wins the pawn on e4. And just like that, Black is clearly better.");
+        some(Recap::Part::STAND, Recap::BOARD, 1, "You're up the exchange (a rook for a knight), but don't get carried away: Black's knights are better, and your king isn't safe: no pawn covers it on the f-file and the g-file.");
         for (int n = int(random() % 5); n > 0; --n) {
-            recap.parts.push_back({Recap::Part::LINK, "What's on the board, and what to do about it", "open the position up: two bishops love long diagonals. So **6. d4** opens lines for the bishops.", square_bb(Square(27)), recap.line});
+            recap.parts.push_back({random() % 2 ? Recap::Part::LINK : Recap::Part::NOTICE, Recap::BOARD, random() % 5 ? "open the position up: two bishops love long diagonals." : "", square_bb(Square(27)), recap.line});
             recap.parts.back().name = random() % 2 ? "Your two bishops (Black has only one)" : "Up a rook & <two> pawns"; recap.parts.back().good = random() % 2;
         }
-        some(Recap::Part::PLAN, "The longer plan", 1, "Nothing is on fire, so think longer term. Put pressure on the half-open d-file. Your knight on b1 goes to d5 by way of c3, where no pawn can chase it away any more.");
+        if (random() % 2) some(Recap::Part::WISH, "What Black wants", 1, "Nothing you have to stop right now. With a free move, Black would play **6... O-O**, which brings the king to safety.");
+        else some(Recap::Part::THREAT, "What Black wants", 1, "If you did nothing, Black would play **6... Nxe4**, which wins the pawn on e4. And just like that, Black is clearly better.");
         recap.parts.push_back({Recap::Part::MOVE, "The best move now", "**6. d4** challenges the pawn on e5. Now look at **6... Nxe4** again: this time you have **7. Re1**, which attacks the knight.", 0, recap.line});
+        for (int n = int(random() % 3); n > 0; --n) {
+            recap.parts.push_back({Recap::Part::USE, Recap::BEST, "**6. d4** opens lines for the bishops.", square_bb(Square(27)), recap.line});
+            recap.parts.back().name = "Your two bishops";
+        }
+        some(Recap::Part::PLAN, "The longer plan", 1, "Nothing is on fire, so think longer term. Put pressure on the half-open d-file. Your knight on b1 goes to d5 by way of c3, where no pawn can chase it away any more.");
         some(Recap::Part::NEXT, Recap::GOES_ON, 1, "Black's best answer is **6... exd4**, and then you play **7. e5**, which attacks the knight on f6. Black answers **7... Ne4**, and you go on with **8. Nxd4**.");
         some(Recap::Part::ALTERNATIVE, "Looks good, but fails", 2, "Taking the knight on c6 with **6. Bxc6** looks natural. But then Black has **6... dxc6**, which takes back. And your advantage is gone: it would be about equal.");
         some(Recap::Part::LESSON, "Remember", 1, "Before you grab something, ask what the other side would play next.");
         for (int n = int(random() % 3); n > 0; --n) { panel->show_progress(0.5); for (int k = int(random() % 3); k > 0; --k) QCoreApplication::processEvents(); }
         if (random() % 4 == 0) { ui.window.resize(1000 + int(random() % 900), 700 + int(random() % 300)); QCoreApplication::processEvents(); }
         const int needed = int(std::count_if(recap.parts.begin(), recap.parts.end(), [](const Recap::Part& p) { return p.kind == Recap::Part::THREAT || p.kind == Recap::Part::PLAN || p.kind == Recap::Part::MOVE; }));
-        panel->show_recap(recap, random() % 3 == 0);
+        panel->show_recap(recap, random() % 3 == 0, random() % 4 ? "" : "The engine likes 6. Re1 better now. Thinking it through again...");
         panel->show_planning(0.5);
         for (int k = int(random() % 3); k > 0; --k) QCoreApplication::processEvents();
         QCoreApplication::processEvents();  // at once: a user would see it otherwise

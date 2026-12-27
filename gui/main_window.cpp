@@ -142,7 +142,7 @@ protected:
 
 private:
     static constexpr QMargins MARGINS{ 12, 8, 14, 12 };
-    static constexpr int GAP = 16, PANEL_MIN = 444, PANEL_MAX = 540;
+    static constexpr int GAP = 16, PANEL_MIN = 444, PANEL_MAX = 700;
     QWidget *area, *panel;
 };
 
@@ -443,7 +443,7 @@ MainWindow::MainWindow(const QString& engineProgram) {
     connect(planPanel, &PlanPanel::marks_wanted, boardWidget, &BoardWidget::set_marks);
     connect(planPanel, &PlanPanel::labels_wanted, this, &MainWindow::set_labels_shown);
     connect(planPanel, &PlanPanel::line_clicked, this, [this](const std::vector<Move>& moves, int count) { play_moves(current, moves, count); });
-    connect(planner, &Planner::progress, planPanel, &PlanPanel::show_progress);
+    connect(planner, &Planner::progress, this, [this](double done) { if (!planner->recap(board)) planPanel->show_progress(done); });
     connect(planner, &Planner::planning, planPanel, &PlanPanel::show_planning);
     connect(planner, &Planner::ready, this, &MainWindow::show_plan);
     connect(planner, &Planner::failed, this, [this](const QString& reason) { planPanel->show_message("No plan. " + reason); });
@@ -1049,7 +1049,12 @@ void MainWindow::show_plan() {
     const Recap* recap = planner->recap(board);
     const GamePlan* plan = planner->find(board);
     // The longer plan may be ready first: then the recap is still on its way.
-    if (recap) planPanel->show_recap(tell_recap(*recap, planner->balance(board), plan, planner->study(board)), recap->quiet && !plan && planner->running());
+    if (recap) {
+        // Made for a move that the engine doesn't like best any more?
+        const Move better = planner->better();
+        const QString note = better.is_null() ? "" : "The engine likes " + QString::fromStdString(line_to_san(board, { better })) + " better now. Thinking it through again...";
+        planPanel->show_recap(tell_recap(*recap, planner->balance(board), plan, planner->study(board)), recap->quiet && !plan && planner->running(), note);
+    }
     else if (!planner->running()) planPanel->show_hint();
     show_labels();
 }
@@ -1067,11 +1072,26 @@ void MainWindow::show_labels() {
                 const bool threatens = std::any_of(recap->parts.begin(), recap->parts.end(), [&](const Recap::Part& p) { return p.kind == Recap::Part::THREAT && std::any_of(p.moves.begin(), p.moves.end(), [&](Move m) { return m.from() == l.square; }); });
                 return threatens || recap->line[0].to() == l.square;
             });
+        // The recap looked for longer whether taking a piece is a trap. Step 1 asks
+        // about it, so its sign is always drawn.
+        std::vector<BoardLabel> traps;
+        if (const Recap* recap = planner->recap(board))
+            for (const Recap::Part& p : recap->parts) {
+                if (!p.answers) continue;
+                const Square trap = p.moves[0].to();
+                std::erase_if(labels, [&](const BoardLabel& l) { return l.square == trap && (l.kind == BoardLabel::HANGING || l.kind == BoardLabel::POISONED || l.kind == BoardLabel::BADLY_GUARDED); });
+                traps.push_back({ BoardLabel::POISONED, trap, opposite(board.side_to_move()), 90, count_text(board, trap) + " But taking it is bad.",
+                                                QString::fromStdString(p.text).remove("**").toStdString(), square_bb(trap), p.moves, true });
+                labels.insert(labels.begin(), traps.back());
+            }
         BoardStudy kept = *study;
         kept.labels = labels;
         GamePlan told = *plan;
         if (const Recap* recap = planner->recap(board); recap && !recap->line.empty()) told.line = recap->line;
-        boardWidget->set_tags(board_tags(study->start, labels, tell_plan(told, nullptr, &kept).labels, plan->side, board, &told));
+        std::vector<BoardLabel> drawn = tell_plan(told, nullptr, &kept).labels;
+        for (const BoardLabel& t : traps)
+            if (std::none_of(drawn.begin(), drawn.end(), [&](const BoardLabel& l) { return l.square == t.square; })) drawn.push_back(t);
+        boardWidget->set_tags(board_tags(study->start, labels, drawn, plan->side, board, &told));
         return;
     }
     const std::vector<BoardLabel> labels = board_labels(board);
@@ -1848,6 +1868,8 @@ void MainWindow::show_analysis(const Analysis& a) {
             show_verdict();
         }
     }
+
+    planner->hear(board, a);  // a plan has to be about the same move
 
     waitingLines = a;
     waitingLinesAt = current;

@@ -154,7 +154,7 @@ void Engine::handle_line(const QString& text) {
         // everything after "pv" is moves.
         AnalysisLine line;
         int rank = 1;  // engines may leave "multipv" out if there is only one line
-        std::uint64_t speed = analysis.nodesPerSecond;
+        std::uint64_t speed = analysis.nodesPerSecond, seen = analysis.nodes;
         bool scored = false;
         QStringList moves;
         for (int i = 1; i < words.size(); ++i) {
@@ -163,6 +163,7 @@ void Engine::handle_line(const QString& text) {
             if (words[i] == "lowerbound" || words[i] == "upperbound") return;  // not the real score yet
             if (words[i] == "depth") line.depth = int(number(++i));
             else if (words[i] == "multipv") rank = int(number(++i));
+            else if (words[i] == "nodes") seen = std::uint64_t(number(++i));
             else if (words[i] == "nps") speed = std::uint64_t(number(++i));
             else if (words[i] == "score") {
                 line.mate = words.value(++i) == "mate";
@@ -184,6 +185,7 @@ void Engine::handle_line(const QString& text) {
         unread.resize(analysis.lines.size());
         unread[rank - 1] = std::move(moves);
         analysis.nodesPerSecond = speed;
+        analysis.nodes = seen;
         changed = true;
     }
 }
