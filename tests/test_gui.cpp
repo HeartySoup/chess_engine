@@ -277,14 +277,29 @@ static void plan_test(Ui& ui, bool first = true, bool second = true) {
     auto* tabs = ui.window.findChild<QTabWidget*>();
     const auto parts = [&] {
         std::vector<QLabel*> found;
-        for (QLabel* l : ui.window.findChildren<QLabel*>("planPart")) if (!l->isHidden()) found.push_back(l);
+        for (QLabel* l : ui.window.findChildren<QLabel*>()) if (!l->isHidden() && (l->objectName() == "planPart" || l->objectName() == "planLink")) found.push_back(l);
         return found;
     };
-    const auto part = [&](const char* heading) -> QLabel* {
-        for (QLabel* l : parts()) if (l->text().contains(heading)) return l;
-        return nullptr;
+    // What is under a heading: the labels come in the order they are shown.
+    const auto under = [&](const QString& heading) {
+        std::vector<QLabel*> found;
+        bool in = false;
+        for (QLabel* l : ui.window.findChild<PlanPanel*>()->findChildren<QLabel*>()) {
+            if (l->isHidden()) continue;
+            if (l->objectName() == "heading") in = l->text() == heading;
+            else if (in && (l->objectName() == "planPart" || l->objectName() == "planLink")) found.push_back(l);
+        }
+        return found;
     };
-    const auto says = [&](const char* heading, const char* text) { QLabel* l = part(heading); return l && plain_text(l->text()).contains(text); };
+    const auto part = [&](const char* heading) -> QLabel* { const auto all = under(heading); return all.empty() ? nullptr : all[0]; };
+    const auto says = [&](const char* heading, const char* text) {
+        const auto all = under(heading);
+        return std::any_of(all.begin(), all.end(), [&](QLabel* l) { return plain_text(l->text()).contains(text); });
+    };
+    const auto stands = [&](const char* text) {
+        for (QLabel* l : ui.window.findChildren<QLabel*>("planKind")) if (!l->isHidden()) return l->text().contains(text);
+        return false;
+    };
     const auto w_text = [&](const char* name) {
         for (QLabel* l : tabs->currentWidget()->findChildren<QLabel*>(name)) if (l->isVisible()) return l->text();
         return QString();
@@ -336,11 +351,11 @@ static void plan_test(Ui& ui, bool first = true, bool second = true) {
     CHECK(planned());
     std::printf("... and all of it in %.1f s\n", timer.elapsed() / 1000.0);
     print("the fork");
-    CHECK(headline().startsWith("1. Nd5+ wins ")); CHECK(says("Where you stand", "You're down a queen")); CHECK(says("The move: 1. Nd5+", "forks the king and the queen"));
+    CHECK(headline().startsWith("1. Nd5+ wins ")); CHECK(stands("You're down a queen")); CHECK(says("The best move now", "forks the king and the queen"));
     CHECK(parts().size() >= 3); shown_whole("the fork");
     // Pointing at a part shows it on the board, and a click keeps it there.
     const QImage before = ui.board->grab().toImage();
-    QLabel* move = part("The move:");
+    QLabel* move = part("The best move now");
     if (move) {
         point(move, true); CHECK(ui.board->grab().toImage() != before); point(move, false); CHECK(ui.board->grab().toImage() == before);
         press(move, QPointF(5, 5)); CHECK(ui.board->grab().toImage() != before); CHECK(move->property("chosen").toBool()); ui.picture("plan_tactic");
@@ -356,16 +371,16 @@ static void plan_test(Ui& ui, bool first = true, bool second = true) {
     // Always for the side to move: Black's plan, and a move later White's.
     CHECK(ui.window.open_text("1. e4 e5 2. Nf3 Nc6 3. Bb5 a6 4. Ba4 Nf6 5. O-O Be7")); ui.action("To the end")->trigger();
     ui.back(); CHECK(ui.label_text("planSide") == "Plan for Black");
-    ui.button("Find the plan")->click(); CHECK(planned()); CHECK(!headline().isEmpty()); CHECK(says("The move: 5... ", "5... ")); ui.picture("plan_black");
+    ui.button("Find the plan")->click(); CHECK(planned()); CHECK(!headline().isEmpty()); CHECK(says("The best move now", "5... ")); ui.picture("plan_black");
     ui.action("To the end")->trigger(); CHECK(w_text("planSide") == "Plan for White"); CHECK(headline().isEmpty());
     ui.button("Find the plan")->click(); CHECK(planned()); ui.picture("plan_white");
-    print("Ruy Lopez, White"); shown_whole("Ruy Lopez"); CHECK(says("Where you stand", "Material is even"));
+    print("Ruy Lopez, White"); shown_whole("Ruy Lopez"); CHECK(stands("Material is even"));
     // In a smaller window less is told, and it comes back in a bigger one.
     const QSize size = ui.window.size();
     const int all = int(parts().size());
     for (int width : {1000, 1200, 1300, 1375, 1500, 1920}) {
         ui.window.resize(width, 1000); run_for(80); shown_whole(("at a width of " + std::to_string(width)).c_str());
-        CHECK(part("The move:"));
+        CHECK(part("The best move now"));
     }
     ui.window.resize(size); run_for(80); CHECK(int(parts().size()) == all);
     // The line can be played: its first move.
@@ -387,12 +402,13 @@ static void plan_test(Ui& ui, bool first = true, bool second = true) {
     // A rook up, but White threatens Rf1+. (This one was told wrong before there were recaps.)
     ui.load("r2r4/1bq1bkpQ/p3p3/1p1nP3/3N4/2P1B1N1/PP4PP/4R1K1 b - - 0 19"); ui.button("Find the plan")->click(); CHECK(planned());
     print("A rook up"); shown_whole("A rook up"); ui.picture("plan_rook_up");
-    CHECK(headline() == "Stop the threat first: 19... Nxe3"); CHECK(says("Where you stand", "You're up a rook for two pawns, and you're completely winning."));
-    CHECK(says("What White wants", "20. Rf1+")); CHECK(says("The move: 19... Nxe3", "20. Rf1+")); CHECK(says("The move: 19... Nxe3", "20... Nxf1"));
+    CHECK(headline() == "Stop the threat first: 19... Nxe3"); CHECK(stands("You're up a rook for two pawns, and you're completely winning."));
+    CHECK(says("What White wants", "20. Rf1+")); CHECK(says("The best move now", "20. Rf1+")); CHECK(says("The best move now", "From there the knight covers f1")); CHECK(says("The best move now", "20... Nxf1"));
+    CHECK(says("What's on the board, and what to do about it", "Up a rook for two pawns \u2192 trade pieces")); CHECK(says("What's on the board, and what to do about it", "19... Nxe3 does exactly that."));
     // A quiet one: the longer plan is told as well. And the signs on the board.
     ui.load("r1bq1rk1/5ppp/p1np1b2/1p1Np3/4P3/N1P5/PP3PPP/R2QKB1R w KQ - 1 12"); ui.button("Find the plan")->click(); CHECK(planned());
     print("Sveshnikov"); shown_whole("Sveshnikov"); ui.picture("plan_sveshnikov");
-    CHECK(says("Where you stand", "Material is even"));
+    CHECK(stands("Material is even"));
     const QImage calm = ui.board->grab().toImage();
     bool any = false;
     for (const BoardTag& t : ui.board->board_tags()) { const QString tip = ui.board->tip_at(ui.center(square_to_string(t.square).c_str())); CHECK(tip.contains(t.word)); any = true; }
@@ -580,14 +596,18 @@ static void cards_test(Ui& ui) {
         };
         some(Recap::Part::STAND, "Where you stand", 1, "You're up the exchange (a rook for a knight), but don't get carried away: Black's knights are better, and your king isn't safe: no pawn covers it on the f-file and the g-file.");
         some(Recap::Part::THREAT, "What Black wants", 1, "If you did nothing, Black would play **6... Nxe4**, which wins the pawn on e4. And just like that, Black is clearly better.");
-        some(Recap::Part::PLAN, "The plan", 1, "Nothing is on fire, so think longer term. Put pressure on the half-open d-file. Your knight on b1 goes to d5 by way of c3, where no pawn can chase it away any more.");
-        recap.parts.push_back({Recap::Part::MOVE, "The move: 6. d4", "**6. d4** challenges the pawn on e5. Now look at **6... Nxe4** again: this time you have **7. Re1**, which attacks the knight.", 0, recap.line});
-        some(Recap::Part::NEXT, "What happens next", 1, "Black's best answer is **6... exd4**, and then you play **7. e5**, which attacks the knight on f6. Black answers **7... Ne4**, and you go on with **8. Nxd4**.");
-        some(Recap::Part::ALTERNATIVE, "What about 6. Bxc6?", 2, "Taking the knight on c6 looks natural. But then Black has **6... dxc6**, which takes back. And your advantage is gone: it would be about equal.");
+        for (int n = int(random() % 5); n > 0; --n) {
+            recap.parts.push_back({Recap::Part::LINK, "What's on the board, and what to do about it", "open the position up: two bishops love long diagonals. So **6. d4** opens lines for the bishops.", square_bb(Square(27)), recap.line});
+            recap.parts.back().name = random() % 2 ? "Your two bishops (Black has only one)" : "Up a rook & <two> pawns"; recap.parts.back().good = random() % 2;
+        }
+        some(Recap::Part::PLAN, "The longer plan", 1, "Nothing is on fire, so think longer term. Put pressure on the half-open d-file. Your knight on b1 goes to d5 by way of c3, where no pawn can chase it away any more.");
+        recap.parts.push_back({Recap::Part::MOVE, "The best move now", "**6. d4** challenges the pawn on e5. Now look at **6... Nxe4** again: this time you have **7. Re1**, which attacks the knight.", 0, recap.line});
+        some(Recap::Part::NEXT, Recap::GOES_ON, 1, "Black's best answer is **6... exd4**, and then you play **7. e5**, which attacks the knight on f6. Black answers **7... Ne4**, and you go on with **8. Nxd4**.");
+        some(Recap::Part::ALTERNATIVE, "Looks good, but fails", 2, "Taking the knight on c6 with **6. Bxc6** looks natural. But then Black has **6... dxc6**, which takes back. And your advantage is gone: it would be about equal.");
         some(Recap::Part::LESSON, "Remember", 1, "Before you grab something, ask what the other side would play next.");
         for (int n = int(random() % 3); n > 0; --n) { panel->show_progress(0.5); for (int k = int(random() % 3); k > 0; --k) QCoreApplication::processEvents(); }
         if (random() % 4 == 0) { ui.window.resize(1000 + int(random() % 900), 700 + int(random() % 300)); QCoreApplication::processEvents(); }
-        const int needed = int(std::count_if(recap.parts.begin(), recap.parts.end(), [](const Recap::Part& p) { return p.kind == Recap::Part::STAND || p.kind == Recap::Part::THREAT || p.kind == Recap::Part::PLAN || p.kind == Recap::Part::MOVE; }));
+        const int needed = int(std::count_if(recap.parts.begin(), recap.parts.end(), [](const Recap::Part& p) { return p.kind == Recap::Part::THREAT || p.kind == Recap::Part::PLAN || p.kind == Recap::Part::MOVE; }));
         panel->show_recap(recap, random() % 3 == 0);
         panel->show_planning(0.5);
         for (int k = int(random() % 3); k > 0; --k) QCoreApplication::processEvents();
@@ -731,7 +751,7 @@ int main(int argc, char* argv[]) {
             wait_until([&] { return !planner->running(); }, 120000); run_for(150);
             ui.picture(("show_" + std::to_string(n)).c_str());
             for (QScrollArea* area : ui.window.findChild<QTabWidget*>()->currentWidget()->findChildren<QScrollArea*>()) std::printf("%d: too long by %d\n", n, area->verticalScrollBar()->maximum());
-            for (QLabel* l : ui.window.findChildren<QLabel*>()) if (l->isVisible() && (l->objectName() == "planPart" || l->objectName() == "planHeadline")) std::printf("   %s\n", plain_text(l->text()).toStdString().c_str());
+            for (QLabel* l : ui.window.findChildren<QLabel*>()) if (l->isVisible() && (l->objectName() == "planPart" || l->objectName() == "planLink" || l->objectName() == "planKind" || l->objectName() == "planHeadline")) std::printf("   %s\n", plain_text(l->text()).toStdString().c_str());
         }
         return 0;
     }

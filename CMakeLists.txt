@@ -203,6 +203,7 @@ add_fast_program(link_check tools/link_check.cpp)
 add_fast_program(imbalance_fit tools/imbalance_fit.cpp)
 add_fast_program(balance_check tools/balance_check.cpp)
 add_fast_program(recap_check tools/recap_check.cpp)
+add_fast_program(trade_check tools/trade_check.cpp)
 # ... and which patterns on the board (src/causes.h) go with which ideas.
 add_fast_program(cause_study tools/cause_study.cpp)
 add_fast_program(cause_model tools/cause_model.cpp)

@@ -14,19 +14,20 @@
 
 namespace {
 
-// A paragraph: a small heading, and the text under it.
+// A paragraph, or a row: what is on the board, an arrow, and what to do about it.
 class RecapPart : public PartLabel {
 public:
     std::function<void(bool)> pointed;
 
     RecapPart(const Recap::Part& part, double points) : PartLabel("") {
+        const bool row = part.kind == Recap::Part::LINK;
+        if (row) setObjectName("planLink"), setProperty("good", part.good);
         setTextFormat(Qt::RichText);
-        const QString heading = QString::fromStdString(part.heading).toHtmlEscaped();
         QFont big = font();
         big.setPointSizeF(points);
         setFont(big);
         setStyleSheet(QString("font-size: %1pt;").arg(points));  // (a style sheet goes before the font)
-        setText(QString("<span style=\"color:%1; font-weight:700\">%2</span><br>%3").arg(colors().accent.name(), heading, moves_in_bold(part.text)));
+        setText((row ? "<b>" + QString::fromStdString(part.name).toHtmlEscaped().replace(" (", "</b> (") + (part.name.find(" (") == std::string::npos ? "</b>" : "") + QString::fromUtf8(" \u2192 ") : QString()) + moves_in_bold(part.text));
     }
 
     // "**19... Nxe3** trades": what stands between two stars becomes bold, and
@@ -207,14 +208,28 @@ void PlanPanel::showEvent(QShowEvent* event) {
 
 void PlanPanel::fill(const Recap& recap) {
     clear();
+    // How it stands, what to play, and then why: each heading once.
+    const auto& all = recap.parts;
+    const bool stand = !all.empty() && all[0].kind == Recap::Part::STAND;
+    if (stand) add_text(QString::fromStdString(all[0].text), "planKind");
     add_text(QString::fromStdString(recap.title), "planHeadline");
-    for (const Recap::Part& part : recap.parts) add_part(part);
+    const QString line = QString::fromStdString(Recap::GOES_ON);
+    QString above;
+    const auto head = [&](const QString& heading) { if (heading != above) add_text(above = heading, "heading"); };
+    // The next moves come last, together with the line to click through.
+    const Recap::Part* next = nullptr;
+    for (std::size_t i = stand; i < all.size(); ++i) {
+        if (all[i].kind == Recap::Part::NEXT) { next = &all[i]; continue; }
+        head(QString::fromStdString(all[i].heading));
+        add_part(all[i]);
+    }
     if (waiting) {
         add_text("", "planBalance");
         planningLabel = qobject_cast<QLabel*>(rows->itemAt(rows->count() - 1)->widget());
         show_planning(0);
     }
-    // The line, to click through.
+    if (next || !recap.line.empty()) head(line);
+    if (next) add_part(*next);
     if (!recap.line.empty()) {
         auto* moves = new LineLabel(2);
         moves->setObjectName("line");

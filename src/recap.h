@@ -6,20 +6,27 @@
 
 #include "balance_story.h"
 #include "board.h"
+#include "board_study.h"
 #include "plan.h"
 
 // ---------------------------------------------------------------------------
 // A position, told the way a commentator would tell it in a recap of the game:
 // to "you", in the order in which a player should think.
 //
-//   Where you stand      Who has more pieces, counted on the board as it is
+//   (on top)             Who has more pieces, counted on the board as it is
 //                        now, and does the engine agree?
-//   What they want       What would the other side play if you did nothing?
-//   The move             What does the best move do, and above all: what
-//                        becomes of that threat now?
-//   The plan             In quiet positions: where the pieces go (plan_story.h).
-//   What happens next    The next few moves, and what is left after them.
-//   What about ...?      A move that looks good, and what is wrong with it.
+//   What they want       What would the other side play if you did nothing, why
+//                        does it work, and what comes after it?
+//   The best move now    What does it do, and above all: how does it deal with
+//                        that threat? It takes the piece, blocks, covers the
+//                        square, or it hits back with a bigger threat. And what
+//                        does it do besides defending?
+//   What's on the board  Rows (LINK): what there is -> the plan that comes from
+//                        it -> what the best line does for that. "Up a rook ->
+//                        trade pieces. 19... Nxe3 does exactly that."
+//   The longer plan      In quiet positions: where the pieces go (plan_story.h).
+//   Looks good, but ...  A move that looks good, and what is wrong with it.
+//   How it could go      The next few moves, and what is left after them.
 //   Remember             What to take along to other games.
 //
 // Each of these is one question to the engine, asked by changing one thing and
@@ -37,6 +44,13 @@
 // answer, too: 16 of 16 on the last 140 positions. "The plan" (260 other
 // positions): Stockfish's own play goes for the target in 42 of 45.
 //
+// How the threat is answered came later, checked on 170 other positions (from
+// games that earlier work had used): 95% of 452 claims are right. What comes
+// after the threat was right in 11 of 11, the move stops it in 27 of 27, and
+// what the move threatens itself is real in 27 of 27. The plans in the rows are
+// general advice, the way a trainer would give it; only what the line does for
+// them is seen on the board.
+//
 // Tried and dropped, because it was wrong too often: "it helps against X"
 // (11 of 16), "it gets X ready" (6 of 8), and "these ideas keep coming up" for
 // positions without a plan (about half).
@@ -46,12 +60,17 @@
 // ---------------------------------------------------------------------------
 struct Recap {
     struct Part {
-        enum Kind { STAND, THREAT, MOVE, NEXT, ALTERNATIVE, PLAN, LESSON } kind;
+        enum Kind { STAND, THREAT, MOVE, NEXT, ALTERNATIVE, PLAN, LESSON, LINK } kind;
         std::string heading;       // "What White wants"
         std::string text;          // moves stand between two stars: "**19... Nxe3**"
         Bitboard squares = 0;      // to show on the board
         std::vector<Move> moves;
+        // LINK: what is on the board ("Your two bishops"), whether that's good
+        // for "you", and in `text` the plan that comes from it.
+        std::string name = {};
+        bool good = true;
     };
+    static constexpr const char* GOES_ON = "How it could go";  // the heading of NEXT
     Board start;
     std::string title;             // "Stop the threat first: 19... Nxe3"
     std::vector<Part> parts;
@@ -62,6 +81,7 @@ struct Recap {
     // How the game stands, for tell_recap: material first, then the score.
     std::string material, verdict;
     double materialValue = 0;      // in pawns, for the side to move
+    Move trade;                    // for whoever is well ahead: a trade that is about as good as the best move
     std::vector<Idea> planIdeas;   // what "The plan" is about if it has no target: for recap_check
 };
 
@@ -75,6 +95,9 @@ struct RecapClaim {
         WORSE,    // this other move is clearly worse
         ENDS,     // ... and the score has this name after it
         WINS,     // the best move wins material
+        FOLLOWS,  // the threat goes on like this, and it still costs as much
+        MENACE,   // the best move threatens the last of these moves itself
+        TRADE,    // this trade is about as good as the best move
         COUNT
     } kind;
     std::vector<Move> moves;  // from the start (a null move is a pass)
@@ -110,6 +133,8 @@ public:
 
     static constexpr int WIDE = 12000000, LOOK = 3000000, AGAIN = 6000000, GLANCE = 3000;  // nodes
     // In points (0 to 1): 0.1 is about 0.9 pawns in an even game.
+    // Ahead by this many pawns, trades help. (See tools/trade_check.cpp.)
+    static constexpr double LEAD = 2;
     static constexpr double THREAT = 0.1, WORSE = 0.08, ALONE = 0.1, SAME = 0.02;
 
 private:
@@ -121,6 +146,8 @@ private:
     void tell_stand();
     void tell_threat();
     void tell_move();
+    std::string answer_text(const Board& after, const std::string& does, bool& counter, std::vector<Move>& show);
+    std::string own_threat(const Board& after, const std::string& does, std::vector<Move>& show);
     void tell_next();
     void tell_others();
     void tell_lesson();
@@ -147,7 +174,7 @@ private:
 
 // The recap as it's shown: with why the score is what it is, once that is known
 // (balance_story.h), and with the longer plan if the position is a quiet one.
-Recap tell_recap(const Recap& recap, const BalanceStory* balance, const GamePlan* plan);
+Recap tell_recap(const Recap& recap, const BalanceStory* balance, const GamePlan* plan, const BoardStudy* study = nullptr);
 
 // Leaves out what matters least of all that is there: for when there's no room.
 // False if everything left is needed.

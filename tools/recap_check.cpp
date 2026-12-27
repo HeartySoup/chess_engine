@@ -14,6 +14,9 @@
 //   worse       is the move that is warned about clearly worse?
 //   ends        ... and does the score after it have the name it gets, or the one next to it?
 //   wins        does the best move win material in Stockfish's line, too?
+//   follows     does it still cost a lot after the moves that show the point of the threat?
+//   trade       is that trade about as good as the best move?
+//   menace      is what the best move threatens good, if they do nothing about it?
 
 #include <algorithm>
 #include <atomic>
@@ -86,7 +89,7 @@ int main(int argc, char** argv) {
 
     std::atomic<std::size_t> next{skip};
     std::mutex print;
-    constexpr const char* NAMES[] = {"stands", "threat", "stopped", "only", "worse", "ends", "wins"};
+    constexpr const char* NAMES[] = {"stands", "threat", "stopped", "only", "worse", "ends", "wins", "follows", "menace", "trade"};
     Count good, all, kinds[RecapClaim::COUNT];
     int positions = 0, perfect = 0;
     Count target, idea;
@@ -196,10 +199,13 @@ int main(int argc, char** argv) {
                     ok = !tell(b, to_quiet_end(b, l), 0).empty();
                     seen = line_to_san(b, l);
                 } else {
+                    // Far ahead, a rook more hardly shows in points. So here it's
+                    // about two thirds of a pawn, or a mate that is closer.
+                    const auto gains = [](LineScore was, LineScore now) { return now.mateIn > 0 ? was.mateIn <= 0 || now.mateIn < was.mateIn : now.mateIn == 0 && was.mateIn == 0 && now.cp >= was.cp + 33; };
                     const PlanLine p = ours(after(c.moves), SF_NODES);
                     note(p.score);
                     const double lost = best - points(p.score);
-                    ok = c.kind == RecapClaim::THREAT ? lost >= 0.06 : c.kind == RecapClaim::STOPPED ? lost <= 0.04 : c.kind == RecapClaim::WORSE ? lost >= 0.04 : close(c.state, state_of(p.score));
+                    ok = c.kind == RecapClaim::THREAT || c.kind == RecapClaim::FOLLOWS ? lost >= 0.06 : c.kind == RecapClaim::MENACE ? gains(theirs[0].score, p.score) : c.kind == RecapClaim::STOPPED || c.kind == RecapClaim::TRADE ? lost <= 0.04 : c.kind == RecapClaim::WORSE ? lost >= 0.04 : close(c.state, state_of(p.score));
                 }
                 results.push_back({c.kind, ok});
                 judged += "\n    " + std::string(ok ? "ok   " : "WRONG ") + NAMES[c.kind] + " (" + seen + ")";
@@ -207,7 +213,7 @@ int main(int argc, char** argv) {
             std::string text;
             double count = 0;
             for (const Recap::Part& p : recap.parts) {
-                text += "\n  [" + p.heading + "] " + p.text;
+                text += "\n  [" + (p.kind == Recap::Part::LINK ? p.name + "] -> " : p.heading + "] ") + p.text;
                 count += double(std::count(p.text.begin(), p.text.end(), ' ') + 1);
             }
             const std::lock_guard lock(print);

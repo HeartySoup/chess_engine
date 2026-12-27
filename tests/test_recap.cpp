@@ -8,6 +8,7 @@
 #include <cstdio>
 #include <random>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "bitboard.h"
@@ -56,6 +57,8 @@ static void check_words(const Recap& r) {
     CHECK(!r.title.empty()); CHECK(!has(r.title, "**"));
     for (const Recap::Part& p : r.parts) {
         const std::string& t = p.text;
+        // A row has a name, and only a row.
+        CHECK((p.kind == Recap::Part::LINK) == !p.name.empty()); CHECK(!has(p.name, "**"));
         const char end = t.empty() ? ' ' : t.back();
         std::size_t stars = 0;
         for (std::size_t at = 0; (at = t.find("**", at)) != std::string::npos; at += 2) ++stars;
@@ -96,26 +99,46 @@ int main() {
     CHECK(state_of({0, 3}) == 5 && state_of({0, -3}) == -5 && state_of({10, 0}) == 0 && state_of({-80, 0}) == -2 && state_of({160, 0}) == 3 && state_of({400, 0}) == 4);
     SAME(state_text(3), "winning"); SAME(state_text(-3), "losing");
 
+    // The parts don't depend on each other, so they run side by side.
+    std::vector<std::thread> jobs;
+
     // ---- A rook up, with a threat to stop: the one that was told wrong before ----
-    {
+    jobs.emplace_back([] {
         const Board b = position("r2r4/1bq1bkpQ/p3p3/1p1nP3/3N4/2P1B1N1/PP4PP/4R1K1 b - - 0 19");
         const Recap r = recap(b, 4);
         check_words(r);
         SAME(r.title, "Stop the threat first: 19... Nxe3");
         CHECK(text(r, Recap::Part::STAND).rfind("You're up a rook for two pawns, and you're ", 0) == 0 && has(text(r, Recap::Part::STAND), "winning"));
         CHECK(has(text(r, Recap::Part::THREAT), "White would play **20. Rf1+**, a check right down the f-file."));
-        CHECK(has(text(r, Recap::Part::MOVE), "trades the knight for the bishop on e3")); CHECK(has(text(r, Recap::Part::MOVE), "**20... Nxf1**, which wins the rook on f1"));
+        CHECK(has(text(r, Recap::Part::MOVE), "trades the knight for the bishop on e3")); CHECK(has(text(r, Recap::Part::MOVE), "From there the knight covers f1. So if White still plays **20. Rf1+**")); CHECK(has(text(r, Recap::Part::MOVE), "**20... Nxf1**, which wins the rook on f1"));
         CHECK(!r.quiet);
         // Told again with why, and shorter: what's needed stays.
         Recap told = tell_recap(r, nullptr, nullptr);
-        CHECK(told.parts.size() == r.parts.size());
+        // What follows from having more, and that the move does it. It comes after the threat.
+        CHECK(!has(text(told, Recap::Part::LESSON), "trade pieces"));  // (the row says it already)
+        const Recap::Part* row = part(told, Recap::Part::LINK);
+        CHECK(row && row > part(told, Recap::Part::MOVE) && row->good);
+        if (row) { SAME(row->name, "Up a rook for two pawns"); CHECK(has(row->text, "trade pieces: ") && has(row->text, "**19... Nxe3** does exactly that.")); }
         int steps = 0;
         while (shorten(told) && steps < 20) ++steps;
         CHECK(steps < 20); CHECK(part(told, Recap::Part::STAND) && part(told, Recap::Part::THREAT) && part(told, Recap::Part::MOVE)); CHECK(told.parts.size() == 3);
-    }
+    });
+
+    // ---- A threat that isn't stopped, but answered with a bigger one ----
+    jobs.emplace_back([] {
+        const Recap r = recap(position("r2q1rk1/pp2bppp/4p3/1Q4B1/1PP3n1/P2B4/2K2PPP/6NR w - - 5 22"), 1);
+        check_words(r);
+        SAME(r.title, "Hit back with 22. Bxe7");
+        CHECK(has(text(r, Recap::Part::THREAT), "Black would play **22... Nxf2**")); CHECK(has(text(r, Recap::Part::THREAT), "Nothing protects the pawn on f2."));
+        CHECK(has(text(r, Recap::Part::MOVE), "That doesn't stop **22... Nxf2**, it's simply faster: if Black goes ahead, you have **23. Bxd8**, which wins the queen on d8 for the bishop."));
+        // Down the exchange, and still a trade: that is said, not hidden.
+        const Recap told = tell_recap(r, nullptr, nullptr);
+        check_words(told);
+        CHECK(has(text(told, Recap::Part::LINK), "normally you'd avoid trades now")); CHECK(part(told, Recap::Part::LINK) && !part(told, Recap::Part::LINK)->good);
+    });
 
     // ---- Tactics, mates, and nothing to choose ----
-    {
+    jobs.emplace_back([] {
         Recap r = recap(position("8/2q1k1pp/8/8/8/2N5/PP3PPP/6K1 w - - 0 1"));
         check_words(r);
         CHECK(r.title.rfind("1. Nd5+ wins ", 0) == 0); CHECK(has(text(r, Recap::Part::MOVE), "forks the king and the queen")); CHECK(has(text(r, Recap::Part::STAND), "You're down a queen"));
@@ -128,29 +151,29 @@ int main() {
         check_words(r); CHECK(has(r.title, "is the only legal move"));
         r = recap(position("4k3/8/8/8/8/4r3/3P4/4K3 w - - 0 1"));
         check_words(r); CHECK(has(text(r, Recap::Part::THREAT), "You're in check"));
-    }
+    });
 
     // ---- Only told as won if it's won against their second-best answer, too ----
-    {
+    jobs.emplace_back([] {
         // (This needs the longer looks of the app.)
         const Recap r = recap(position("r2q2rk/p1p2p2/2p5/3np2b/3NQb2/5P2/PPP1K3/RN1R4 w - - 1 21"), 1);
         check_words(r);
         CHECK(!has(text(r, Recap::Part::MOVE), "wins the queen"));
         CHECK(!has(text(r, Recap::Part::MOVE), "attacks the bishop on h5 and pins the bishop on h5"));
-    }
+    });
 
     // ---- Taking back: the material is counted after it ----
-    {
+    jobs.emplace_back([] {
         Board b;
         std::string error;
         for (const char* m : {"e4", "e5", "Nf3", "Nc6", "Bb5", "a6", "Bxc6"}) b.make_move(parse_san(b, m, error));
         const Recap r = recap(b);
         check_words(r);
         CHECK(has(r.title, "Take back: 4... ")); CHECK(has(text(r, Recap::Part::STAND), "White has just taken something, so you take back. After that material is even"));
-    }
+    });
 
     // ---- The longer plan, and why the score is what it is ----
-    {
+    jobs.emplace_back([] {
         const Board b = position("r1bq1rk1/pp2bppp/2n1pn2/3p4/2PP4/2N2N2/PP2BPPP/R1BQ1RK1 w - - 0 9");
         Recap r = recap(b);
         r.quiet = true;
@@ -172,7 +195,13 @@ int main() {
         // A piece that goes somewhere else in the line isn't told about, and without any there's no plan.
         plan.themes[0].roles[0].moves = {Move(r.line[0].from(), Square(r.line[0].to() ^ 7))};
         CHECK(!part(tell_recap(r, &why, &plan), Recap::Part::PLAN));
-        CHECK(has(told.parts[0].text, "you have both bishops, and Black doesn't")); CHECK(has(told.parts[0].text, "your king isn't safe: no pawn covers it on the g-file"));
+        {
+            const auto first = std::find_if(told.parts.begin(), told.parts.end(), [](const Recap::Part& p) { return p.kind == Recap::Part::LINK; });
+            CHECK(told.parts.end() - first > 2);
+            SAME(first[0].name, "Your two bishops (Black has none)"); CHECK(first[0].good); SAME(first[0].text, "open the position up: two bishops love long diagonals.");
+            // Only one row without anything the line does for it.
+            CHECK(first[1].kind != Recap::Part::LINK);
+        }
         r.quiet = false;
         CHECK(!part(tell_recap(r, nullptr, &plan), Recap::Part::PLAN));
 
@@ -181,20 +210,46 @@ int main() {
         const auto linked = [&](Imbalance::Kind kind, Color good, const std::string& use, const std::string& because) {
             BalanceStory one;
             BalanceStory::Reason reason;
-            reason.what = {kind, good, 20, "", "", 0, 0, false};
+            reason.what = {kind, good, 20, kind == Imbalance::BISHOP_PAIR ? (good == WHITE ? "White's two bishops" : "Black's two bishops") : "Black's unsafe king", "", 0, 0, false};
             reason.use = use; reason.because = because; reason.when = use.empty() ? -1 : 0; reason.moves = {r.line[0]};
             one.reasons = {reason};
-            const std::string after = text(tell_recap(r, &one, nullptr), Recap::Part::MOVE);
-            return after.substr(std::min(before.size(), after.size()));
+            const Recap after = tell_recap(r, &one, nullptr);
+            const std::string move = text(after, Recap::Part::MOVE);
+            return text(after, Recap::Part::LINK) + "|" + move.substr(std::min(before.size(), move.size()));
         };
         if (!part(r, Recap::Part::THREAT) && before.size() < 200) {
-            SAME(linked(Imbalance::BISHOP_PAIR, WHITE, name + " opens lines for the bishops", ""), " That's how you make the most of your two bishops: it opens lines for the bishops.");
-            SAME(linked(Imbalance::BISHOP_PAIR, BLACK, name + " trades one of them off", ""), " It also does something about Black's two bishops: it trades one of them off.");
-            SAME(linked(Imbalance::BISHOP_PAIR, WHITE, "", "with a knight instead of the bishop, " + name + " wouldn't be good"), " And it only works because of your two bishops: with a knight instead of the bishop, it wouldn't be good.");
-            SAME(linked(Imbalance::KING, WHITE, "", "without the queens, " + name + " wouldn't be good"), " It only works with the queens on the board, though: without them, it wouldn't be good.");
-            SAME(linked(Imbalance::DEVELOPMENT, WHITE, name + " brings out one more piece", ""), "");
-            SAME(linked(Imbalance::KING, WHITE, "", ""), "");
+            const std::string open = "open the position up: two bishops love long diagonals.", king = "bring pieces over there, and keep the queens on.", bold = "**" + name + "**";
+            SAME(linked(Imbalance::BISHOP_PAIR, WHITE, name + " opens lines for the bishops", ""), open + " So " + bold + " opens lines for the bishops.|");
+            SAME(linked(Imbalance::BISHOP_PAIR, WHITE, "then " + name + " opens lines for the bishops", ""), open + " Then " + bold + " opens lines for the bishops.|");
+            SAME(linked(Imbalance::BISHOP_PAIR, BLACK, name + " trades one of them off", ""), "trade one of them off, or keep the position closed. So " + bold + " trades one of them off.|");
+            SAME(linked(Imbalance::BISHOP_PAIR, WHITE, "", "with a knight instead of the bishop, " + name + " wouldn't be good"), open + "| And it only works because of your two bishops: with a knight instead of the bishop, it wouldn't be good.");
+            SAME(linked(Imbalance::KING, WHITE, "", "without the queens, " + name + " wouldn't be good"), king + "| It only works with the queens on the board, though: without them, it wouldn't be good.");
+            SAME(linked(Imbalance::PAWNS, BLACK, "", ""), "protect it, or get rid of it by trading pawns.|");
         } else { std::printf("FAIL: the example has changed: %s\n", before.c_str()); ++failures; }
+    });
+
+    // ---- The signs on the board, as rows: only if the line does something about them ----
+    {
+        Recap r;
+        std::string error;
+        r.start = position("r1bqk2r/1pppbppp/p1n2n2/4p3/B3P3/5N2/PPPP1PPP/RNBQ1RK1 w kq - 0 6");
+        r.line = {parse_san(r.start, "d4", error)};
+        r.title = "Play 6. d4";
+        r.parts = {{Recap::Part::MOVE, "The best move now", "**6. d4** attacks the pawn on e5."}};
+        GamePlan plan;
+        plan.start = r.start; plan.side = WHITE; plan.line = r.line;
+        BoardStudy study;
+        study.start = r.start;
+        const auto label = [&](BoardLabel::Kind kind, const char* square) {
+            BoardLabel l{};
+            l.kind = kind; l.square = square_from_string(square); l.good = WHITE; l.weight = 90; l.moves = r.line;
+            study.labels.push_back(l);
+        };
+        label(BoardLabel::TARGET, "e5"); label(BoardLabel::PAWN_BREAK, "d2"); label(BoardLabel::TARGET, "b7");
+        const Recap told = tell_recap(r, nullptr, &plan, &study);
+        check_words(told);
+        CHECK(told.parts.size() == 2);
+        SAME(told.parts[0].name, "Target pawn on e5"); CHECK(told.parts[0].good); CHECK(has(told.parts[0].text, "**6. d4** attacks it")); CHECK(told.parts[0].squares & square_bb(square_from_string("e5")));
     }
 
     // ---- Any position: whole sentences, and always something to say ----
@@ -219,6 +274,7 @@ int main() {
         Board at = b;
         for (Move m : whole.line) { CHECK(is_legal(at, m)); if (!is_legal(at, m)) break; at.make_move(m); }
     }
+    for (std::thread& job : jobs) job.join();
     std::printf("%d positions told\n", told);
 
     if (failures == 0) { std::printf("all checks passed\n"); return 0; }

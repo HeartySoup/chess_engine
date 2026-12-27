@@ -15,6 +15,8 @@
 
 namespace {
 
+constexpr const char* LINKS = "What's on the board, and what to do about it";
+
 std::string bold(const std::string& move) { return "**" + move + "**"; }
 std::string bold(const Board& b, Move m) { return bold(move_text(b, m)); }
 
@@ -73,10 +75,39 @@ std::string is_now(int state, const std::string& they) {
     return they + " is " + state_text(-state);
 }
 
+// Pieces of `c` that stand between their king and an attacker.
+Bitboard pinned_of(const Board& b, Color c) {
+    const Square k = b.king_square(c);
+    Bitboard found = 0;
+    for (const PieceType t : {BISHOP, ROOK, QUEEN})
+        for (Bitboard p = b.pieces(opposite(c), t); p;) {
+            const Square s = pop_lsb(p);
+            if (!(piece_attacks(b.piece_on(s), s, 0) & square_bb(k))) continue;
+            const Bitboard way = between_bb(s, k) & b.occupied();
+            if (count_of(way) == 1) found |= way & b.pieces(c);
+        }
+    return found;
+}
+
 Bitboard squares_of(const std::vector<Move>& moves) {
     Bitboard s = 0;
     for (Move m : moves) s |= square_bb(m.to());
     return s;
+}
+
+// Is a piece traded in the first moves of the line? Which own move does it, and
+// is it one of these pieces?
+struct Trade { int when = -1; Move move; bool queens = false; };
+Trade trade_in(const Board& start, const std::vector<Move>& line, std::size_t most) {
+    Board at = start;
+    for (std::size_t i = 0; i < line.size() && i < most; ++i) {
+        const Move m = line[i];
+        const PieceType gives = type_of(at.piece_on(m.from())), takes = m.is_capture() && m.flag() != EP_CAPTURE ? type_of(at.piece_on(m.to())) : PAWN;
+        if (takes != PAWN && gives != PAWN && gives != KING && std::abs(value_of(gives) - value_of(takes)) < 100 && i + 1 < line.size() && line[i + 1].is_capture() && line[i + 1].to() == m.to())
+            return {int(i), m, takes == QUEEN};
+        at.make_move(m);
+    }
+    return {};
 }
 
 // What a move does, as the end of a sentence: "attacks the queen". Only what a
@@ -239,6 +270,16 @@ void Recapper::explain() {
     tell_next();
     tell_others();
     tell_lesson();
+    if (found.materialValue >= LEAD && trade_in(start, found.line, 5).when < 0)
+        for (std::size_t i = 1; i < wide.size() && found.trade.is_null(); ++i)
+            if (points(wide[i].score) >= bestPoints - SAME && trade_in(start, wide[i].moves, 1).when == 0) {
+                // (A longer look at it has to agree.)
+                const Move m = wide[i].moves[0];
+                const Board after = played(start, {m});
+                if (is_over(after) || points(flipped(ask(after, 1, LOOK)[0].score)) < bestPoints - SAME) continue;
+                found.trade = m;
+                claimed.push_back({RecapClaim::TRADE, {m}});
+            }
 }
 
 // How the game goes on. Of moves that are equally good, a person plays the one
@@ -330,26 +371,77 @@ void Recapper::tell_threat() {
     threat = wish;
     const int then = state_of(flipped(pass.score)), now = state_of(found.score);
     Bitboard squares = square_bb(wish.to());
+    std::vector<Move> shown{wish};
     const std::string name = bold(free, wish);
     std::string text = "If you did nothing, " + they + " would play " + name;
     // A check on a file where the king has no pawn in front of it.
     const Square k = start.king_square(us);
     const PieceType mover = type_of(start.piece_on(wish.from()));
     const bool down = (mover == ROOK || mover == QUEEN) && !wish.is_capture() && file_of(wish.to()) == file_of(k) && played(free, {wish}).in_check() && !(file_bb(file_of(k)) & start.pieces(us, PAWN));
-    if (pass.score.mateIn > 0) text += pass.score.mateIn == 1 ? ", and that's checkmate" : ", and it's checkmate in " + std::to_string(pass.score.mateIn);
-    else if (down) text += ", a check right down the " + file_text(file_of(k)) + ". You have no pawn there to hide behind", squares |= square_bb(k);
+    // (Nobody sees a mate in 9. That the queen is gone, everybody does.)
+    if (pass.score.mateIn == 1) text += ", and that's checkmate";
+    else if (pass.score.mateIn > 1) {
+        const bool takes = pass.score.mateIn > 3 && wish.is_capture() && wish.flag() != EP_CAPTURE && type_of(start.piece_on(wish.to())) != PAWN;
+        text += takes ? " and take your " + std::string(word_of(type_of(start.piece_on(wish.to())))) + ", and there's no defense left after that" : ", and it's checkmate in " + std::to_string(pass.score.mateIn);
+    } else if (down) text += ", a check right down the " + file_text(file_of(k)) + ". You have no pawn there to hide behind", squares |= square_bb(k);
     else if (!story.empty()) {
         const std::string what = !facts.empty() && facts[0].kind == MoveFact::WINS ? short_clause(facts[0].text) : story.what();
         text += ", which " + what;
     } else if (const std::string does = does_text(free, pass.moves, Move(), 1, &squares); !does.empty()) text += ", which " + short_clause(does);
     text += ".";
+    // Why it works now: what can be counted on the board.
+    if (wish.is_capture() && wish.flag() != EP_CAPTURE && !pass.score.mateIn) {
+        const Color them = opposite(us);
+        const int taking = count_attackers(free, wish.to(), them), guarding = count_attackers(free, wish.to(), us);
+        const PieceType victim = type_of(start.piece_on(wish.to()));
+        constexpr const char* TIMES[] = {"", "once", "twice", "three times"};
+        if (!guarding) text += std::string(" Nothing protects ") + (text.find(" on " + square_to_string(wish.to())) == std::string::npos ? "the " + piece_on_text(start, wish.to()) : victim == QUEEN ? "her" : "it") + ".";
+        else if (value_of(mover) >= value_of(victim) && taking > guarding && taking <= 3) text += std::string(" It's attacked ") + TIMES[taking] + ", and protected only " + TIMES[guarding] + ".";
+    }
+    // What is the point of it? The moves after it, if it isn't over at once.
+    if (pass.score.mateIn > 1 && pass.score.mateIn <= 3 && pass.moves.size() >= std::size_t(2 * pass.score.mateIn - 1)) {
+        text += " For example: " + bold(free, wish);
+        Board at = played(free, {wish});
+        for (int i = 1; i < 2 * pass.score.mateIn - 1; ++i) text += (i % 2 ? ", " : ", then ") + bold(at, pass.moves[i]), at.make_move(pass.moves[i]);
+        text += ".";
+    } else if (!pass.score.mateIn && pass.moves.size() >= 3 && (facts.empty() || facts[0].kind != MoveFact::WINS)) {
+        const Board first = played(free, {wish}), second = played(first, {pass.moves[1]});
+        const Move next = pass.moves[2];
+        std::string point = is_over(second) ? "" : purpose_text(second, first_of(from(pass.moves, 2), 5), 24);
+        const bool back = pass.moves[1].is_capture() && pass.moves[1].to() == wish.to();
+        // (A pawn isn't the point if the whole game turns around.)
+        if (point.find("pawn") != std::string::npos && point.find(" and ") == std::string::npos && now - then >= 3) point.clear();
+        const bool hurts = starts(point, "wins") || starts(point, "takes the") || starts(point, "forks") || starts(point, "attacks") || starts(point, "pins") || starts(point, "mates");
+        if (hurts && !back && !starts(point, "takes back")) {
+            text += " The point: your best answer is " + bold(first, pass.moves[1]) + ", and then comes " + bold(second, next) + ", which " + point + ".";
+            claimed.push_back({RecapClaim::FOLLOWS, {Move(), wish, pass.moves[1], next}});
+            shown.push_back(next);
+        } else {
+            // One check after the other says something as well.
+            Board at = first;
+            std::vector<std::string> checks;
+            std::vector<Move> theirs;
+            for (std::size_t i = 1; i < pass.moves.size() && i < 7; ++i) {
+                const Board before = at;
+                at.make_move(pass.moves[i]);
+                if (i % 2) continue;
+                if (!at.in_check()) break;
+                checks.push_back(bold(before, pass.moves[i])), theirs.push_back(pass.moves[i]);
+            }
+            if (first.in_check() && !checks.empty()) {
+                text += " And the checks go on after that: " + listed(checks) + ".";
+                claimed.push_back({RecapClaim::FOLLOWS, {Move(), wish, pass.moves[1], next}});
+                shown.push_back(next);
+            }
+        }
+    }
     if (!pass.score.mateIn) {
         if (now > 0 && then < 0) text += " And just like that, " + is_now(then, they) + ".";
         else if (now > 0 && then == 0) text += " Then your advantage is gone.";
         else if (now >= 0 && then < 0) text += " Then " + is_now(then, they) + ".";
         else if (then < now) text += " Then " + (then < 0 ? is_now(then, they) : std::string("you're only ") + state_text(then)) + ".";
     }
-    add(Recap::Part::THREAT, "What " + they + " wants", text, squares, {wish});
+    add(Recap::Part::THREAT, "What " + they + " wants", text, squares, shown);
     claimed.push_back({RecapClaim::THREAT, {Move(), wish}});
 }
 
@@ -368,7 +460,7 @@ void Recapper::tell_move() {
 
     if (legal.size() == 1) {
         found.title = name + " is the only legal move";
-        add(Recap::Part::MOVE, "The move: " + name, "It's the only legal move, so there's nothing to think about.", squares, show);
+        add(Recap::Part::MOVE, "The best move now", bold(name) + " is the only legal move, so there's nothing to think about.", squares, show);
         return;
     }
     if (found.score.mateIn > 0) {
@@ -381,7 +473,7 @@ void Recapper::tell_move() {
             text = bold(name) + " and " + they + " can't get away any more: it's mate in " + std::to_string(n) + ", whatever " + they + " tries.";
             for (const std::string& how : story.how) if (starts(how, name.c_str())) { text += " It" + with_dot(how.substr(name.size())); break; }
         }
-        add(Recap::Part::MOVE, "The move: " + name, with_dot(text), squares, show);
+        add(Recap::Part::MOVE, "The best move now", with_dot(text), squares, show);
         return;
     }
 
@@ -436,65 +528,12 @@ void Recapper::tell_move() {
         text = bold(name) + " " + does + ".";
     }
 
-    // What becomes of the threat?
-    if (!threat.is_null()) {
-        const std::string wish = bold(pass_from(start), threat);
-        const Move again = still(after, threat);
-        if (best.is_capture() && best.to() == threat.from()) {
-            text += " And that was the piece " + they + " wanted to play " + wish + " with, so the threat is gone.";
-            stopped = true;
-        } else if (best.from() == threat.to()) {
-            text += " So " + they + " can't take it with " + wish + " any more.";
-            stopped = true;
-        } else if (again.is_null()) {
-            text += " And now " + wish + " isn't even possible any more.";
-            stopped = true;
-        } else {
-            const Board there = played(after, {again});
-            if (is_over(there)) return;
-            const PlanLine& refute = ask(there, 1, LOOK)[0];
-            // Nothing they do is better than the best answer, so it's enough that it isn't one.
-            if (line.size() < 2 || line[1] != again) {
-                stopped = true;
-                Bitboard shown = 0;
-                std::string what = refute.score.mateIn > 0 ? std::string("mates") : purpose_text(there, refute.moves, 30, &shown);
-                const Move reply = refute.moves[0];
-                const bool even = again.is_capture() && again.flag() != EP_CAPTURE && value_of(type_of(after.piece_on(again.from()))) <= value_of(type_of(after.piece_on(again.to())));
-                if (starts(what, "takes back") || (even && reply.to() == again.to())) what = "takes back";
-                text += " Now look at " + wish + " again: this time you have " + bold(there, refute.moves[0]) + (what.empty() ? ", and nothing bad happens." : ", which " + what + ".");
-                claimed.push_back({RecapClaim::STOPPED, {best, again}});
-            } else if (!refute.score.mateIn) {
-                Bitboard shown = 0;
-                const std::string what = purpose_text(there, refute.moves, 30, &shown);
-                const Move reply = refute.moves[0];
-                if (again.is_capture() && reply.to() == again.to()) {
-                    // They can still take it, but now it's a trade.
-                    text += " " + they + " can still play " + wish + ", but then you simply take back with " + bold(there, reply) + ".";
-                    stopped = true;
-                } else if (starts(what, "wins") || starts(what, "attacks") || starts(what, "takes") || starts(what, "pins") || starts(what, "forks") || starts(what, "threatens")) {
-                    counter = true;
-                    text += " You can't stop " + wish + " in a good way, so hit back: after it you have " + bold(there, reply) + ", which " + what + ".";
-                } else text += " You can't really stop " + wish + ", but you're ready for it: then you play " + bold(there, reply) + (what.empty() ? "." : ", which " + what + ".");
-            }
-        }
-    } else if (!wins && !after.in_check() && !is_over(pass_from(after))) {
-        // Does it threaten something itself?
-        const Board free = pass_from(after);
-        const PlanLine& twice = ask(free, 1, LOOK)[0];
-        if (points(twice.score) - bestPoints >= THREAT || twice.score.mateIn > 0) {
-            const LineStory next = tell(free, to_quiet_end(free, twice.moves), 0);
-            const Move then = twice.moves[0];
-            if (!next.empty() && !next.mateIn && then.from() == best.to() && then.is_capture() && does.find("attack") != std::string::npos && type_of(after.piece_on(then.to())) != PAWN) {
-                // "Attacks the queen, and threatens to take the queen" is the same twice.
-                text += " " + they + " has to do something about that first.";
-                show.push_back(then);
-                found.quiet = false;
-            } else if (!next.empty()) {
-                text += (text.empty() ? bold(name) + " comes with a threat: " : " It comes with a threat, too: ") + bold(free, twice.moves[0]) + " next, which " + purpose_text(free, twice.moves, 24) + ".";
-                show.push_back(twice.moves[0]);
-                found.quiet = false;
-            }
-        }
+    // What becomes of the threat? Else, does it make one itself?
+    if (!threat.is_null()) text += answer_text(after, does, counter, show);
+    else if (!wins) {
+        const std::string own = own_threat(after, does, show);
+        text += own.empty() || !text.empty() ? own : bold(name) + " comes with a threat:" + own.substr(own.find(':') + 1);
+        if (!own.empty()) found.quiet = false;
     }
     if (secondPoints <= bestPoints - ALONE) {
         const int now = state_of(found.score), other = state_of(wide.size() > 1 ? wide[1].score : LineScore{});
@@ -502,7 +541,12 @@ void Recapper::tell_move() {
         claimed.push_back({RecapClaim::ONLY, {best}});
         found.quiet = false;
     }
-    if (does.empty() && !wins && (text.empty() || starts(text, " "))) text = bold(name) + " " + quiet_text(start, line, last, state_of(found.score), &squares) + "." + text;
+    if (does.empty() && !wins && (text.empty() || starts(text, " "))) {
+        std::string quiet = quiet_text(start, line, last, state_of(found.score), &squares);
+        // (Not "nothing to win right now", and then a threat.)
+        if (!threat.is_null() && !text.empty() && starts(quiet, "is a quiet move")) quiet = "looks quiet, but there's a point to it";
+        text = bold(name) + " " + quiet + "." + text;
+    }
     if (wins) found.quiet = false;
     else if (!lasts) {
         // A chance is something to win. Else it's only that waiting is bad.
@@ -517,7 +561,110 @@ void Recapper::tell_move() {
                 : !threat.is_null() && stopped ? "Stop the threat first: " + name
                 : "Play " + name;
     if (found.title.find(", which") != std::string::npos) found.title = found.title.substr(0, found.title.find(", which"));
-    add(Recap::Part::MOVE, "The move: " + name, text, squares, show);
+    add(Recap::Part::MOVE, "The best move now", text, squares, show);
+}
+
+// What the best move threatens, if it threatens something: one sentence that
+// goes on after others, or nothing.
+std::string Recapper::own_threat(const Board& after, const std::string& does, std::vector<Move>& show) {
+    const Move best = found.line[0];
+    // (If they just take back, there's nothing left that could threaten.)
+    if (after.in_check() || is_over(after) || (found.line.size() > 1 && found.line[1].to() == best.to())) return "";
+    const Board free = pass_from(after);
+    if (is_over(free)) return "";
+    const std::string they = name_of(opposite(start.side_to_move()));
+    const PlanLine& twice = ask(free, 1, LOOK)[0];
+    if (points(twice.score) - bestPoints < THREAT && twice.score.mateIn <= 0) return "";
+    const LineStory next = tell(free, to_quiet_end(free, twice.moves), 0);
+    if (next.empty()) return "";
+    const Move then = twice.moves[0];
+    show.push_back(then);
+    claimed.push_back({RecapClaim::MENACE, {best, Move(), then}});
+    // "Attacks the queen, and threatens to take the queen" is the same twice.
+    if (!next.mateIn && then.from() == best.to() && then.is_capture() && does.find("attack") != std::string::npos && type_of(after.piece_on(then.to())) != PAWN)
+        return threat.is_null() ? " " + they + " has to do something about that first." : " And now it's " + they + " who has to react.";
+    // (Nobody sees a mate in 10.)
+    const std::string what = twice.score.mateIn > 4 ? "starts an attack that leads to mate" : purpose_text(free, twice.moves, 24);
+    return (threat.is_null() ? " It comes with a threat, too: " : " And it makes a threat of its own: ") + bold(free, then) + " next, which " + what + ".";
+}
+
+// How the best move deals with the threat. Either it takes the point out of it,
+// and what changed on the board says how; or it lets it happen, and hits harder.
+std::string Recapper::answer_text(const Board& after, const std::string& does, bool& counter, std::vector<Move>& show) {
+    const Color us = start.side_to_move();
+    const std::string they = name_of(opposite(us));
+    const std::vector<Move>& line = found.line;
+    const Move best = line[0];
+    const Board free = pass_from(start);
+    const std::string wish = bold(free, threat);
+    const Move again = still(after, threat);
+    std::string text;
+    if (best.is_capture() && best.to() == threat.from()) {
+        text = " And that was the piece " + they + " wanted to play " + wish + " with, so the threat is gone.";
+        stopped = true;
+    } else if (best.from() == threat.to()) {
+        text = " So " + they + " can't take the " + std::string(word_of(type_of(start.piece_on(threat.to())))) + " with " + wish + " any more.";
+        stopped = true;
+    } else if (again.is_null()) {
+        stopped = true;
+        const std::string attacker = piece_on_text(start, threat.from());
+        if (after.in_check()) text = " And it's check: " + they + " has to deal with that first, so there's no time for " + wish + ".", counter = !wins;
+        else if (between_bb(threat.from(), threat.to()) & square_bb(best.to())) text = " There it stands in the way of the " + attacker + ", so " + wish + " isn't possible any more.";
+        else if (best.to() == threat.to()) text = " That takes the square away: " + wish + " isn't possible any more.";
+        else if (after.piece_on(threat.from()) == start.piece_on(threat.from()) && (pinned_of(after, opposite(us)) & square_bb(threat.from()))) text = " That pins the " + attacker + ", so " + wish + " isn't possible any more.";
+        else text = " And now " + wish + " isn't even possible any more.";
+    } else {
+        const Board there = played(after, {again});
+        if (is_over(there)) return "";
+        const PlanLine& refute = ask(there, 1, LOOK)[0];
+        const Move reply = refute.moves[0];
+        const std::string answer = bold(there, reply);
+        std::string what = refute.score.mateIn > 0 ? std::string("mates") : purpose_text(there, refute.moves, 30);
+        const bool hits = starts(what, "wins") || starts(what, "attacks") || starts(what, "takes") || starts(what, "pins") || starts(what, "forks") || starts(what, "threatens") || starts(what, "mates");
+        // Nothing they do is better than the best answer, so it's enough that it isn't one.
+        if (line.size() < 2 || line[1] != again) {
+            stopped = true;
+            claimed.push_back({RecapClaim::STOPPED, {best, again}});
+            const bool even = again.is_capture() && again.flag() != EP_CAPTURE && value_of(type_of(after.piece_on(again.from()))) <= value_of(type_of(after.piece_on(again.to())));
+            if (starts(what, "takes back") || (even && reply.to() == again.to())) what = "takes back";
+            const std::string which = what.empty() ? "" : ", which " + what;
+            // Could that piece take there before? If not, that's what the move is for.
+            const bool there_ = reply.is_capture() && reply.to() == again.to();
+            const Bitboard square = square_bb(again.to());
+            const bool before = there_ && reply.from() != best.to() && (piece_attacks(start.piece_on(reply.from()), reply.from(), start.occupied() & ~square_bb(threat.from())) & square);
+            if (there_ && reply.from() == best.to() && !(piece_attacks(start.piece_on(best.from()), best.from(), start.occupied() & ~square_bb(threat.from())) & square))
+                text = " From there the " + std::string(word_of(type_of(after.piece_on(best.to())))) + " covers " + square_to_string(again.to()) + ". So if " + they + " still plays " + wish + ", you have " + answer + which + ".";
+            else if (there_ && !before && reply.from() != best.to() && start.piece_on(reply.from()) == after.piece_on(reply.from()))
+                text = " It opens the way for your " + piece_on_text(after, reply.from()) + ", which covers " + square_to_string(again.to()) + " now. So if " + they + " still plays " + wish + ", you have " + answer + (what == "takes back" ? "" : which) + ".";
+            else if (what == "takes back") text = " If " + they + " still plays " + wish + ", you simply take back with " + answer + ".";
+            else if (!there_ && (starts(what, "wins") || starts(what, "mates"))) {
+                text = " That doesn't stop " + wish + ", it's simply faster: if " + they + " goes ahead, you have " + answer + which + ".";
+                counter = !wins;
+                show.push_back(reply);
+            } else text = " Now look at " + wish + " again: this time you have " + answer + (what.empty() ? ", and nothing bad happens." : which + ".");
+        } else if (!refute.score.mateIn && !wins) {
+            if (again.is_capture() && reply.to() == again.to()) {
+                // They can still take it, but now it's a trade.
+                text = " " + they + " can still play " + wish + ", but then you simply take back with " + answer + ".";
+                stopped = true;
+            } else if (hits) {
+                counter = true;
+                text = " You can't stop " + wish + " in a good way, so hit back: after it you have " + answer + ", which " + what + ".";
+            } else text = " You can't really stop " + wish + ", but you're ready for it: then you play " + answer + (what.empty() ? "." : ", which " + what + ".");
+        }
+    }
+    if (!stopped || wins || start.in_check()) return text;
+    // The best answers don't only defend.
+    const std::string own = counter ? "" : own_threat(after, does, show);
+    if (!own.empty()) return text + own;
+    Bitboard shown = 0;
+    const std::string both = does_text(start, line, Move(), 2, &shown);
+    if (both.size() > does.size() + 5 && starts(both, does.c_str()) && !does.empty()) {
+        std::string more = both.substr(does.size());
+        for (const char* joint : {", and it ", " and "}) if (starts(more, joint)) { more = more.substr(std::string(joint).size()); break; }
+        text += " And it doesn't only defend: it also " + more + ".";
+    }
+    return text;
 }
 
 // The next moves, as a story. What is left at the end is counted on the board.
@@ -565,7 +712,7 @@ void Recapper::tell_next() {
         else if (starts(left.text, "Material")) text += " And material is even again.";
         else text += " Count the pieces then: you" + left.text.substr(3) + ".";
     }
-    add(Recap::Part::NEXT, "What happens next", text, squares, moves);
+    add(Recap::Part::NEXT, Recap::GOES_ON, text, squares, moves);
 }
 
 // The moves that look good, and aren't.
@@ -614,13 +761,24 @@ void Recapper::tell_others() {
         std::string text;
         const int takes = m.flag() == EP_CAPTURE ? 100 : m.is_capture() ? value_of(type_of(start.piece_on(m.to()))) : 0;
         const bool grabs = takes && takes - std::max(0, exchange(at, m.to(), opposite(us))) >= 100;
-        if (grabs && m.flag() != EP_CAPTURE) text = "It grabs the " + piece_on_text(start, m.to()) + ", so it's tempting. ", greedy = true;
-        else if (at.in_check()) text = "It's a check, so it's tempting. ";
-        else if (takes && m.flag() != EP_CAPTURE) text = "Taking the " + piece_on_text(start, m.to()) + " looks natural. ";
+        if (grabs && m.flag() != EP_CAPTURE) text = bold(name) + " grabs the " + piece_on_text(start, m.to()) + ", so it's tempting. ", greedy = true;
+        else if (at.in_check()) text = bold(name) + " is a check, so it's tempting. ";
+        else if (takes && m.flag() != EP_CAPTURE) text = "Taking the " + piece_on_text(start, m.to()) + " with " + bold(name) + " looks natural. ";
         else if (plainTold) continue;
         else {
-            constexpr const char* NORMAL[] = {"It looks like a perfectly normal move. ", "Nothing looks wrong with it at first sight. ", "It looks sensible enough. "};
+            constexpr const char* NORMAL[] = {"% looks like a perfectly normal move. ", "Nothing looks wrong with % at first sight. ", "% looks sensible enough. "};
             text = NORMAL[(int(m.from()) + int(m.to())) % 3], plainTold = true;
+            replace_all(text, "%", bold(name));
+        }
+        // Does it at least stop the threat? Then that's what there is to say about it.
+        if (!threat.is_null() && !grabs && !at.in_check() && still(at, threat) != answer) {
+            const Move again = still(at, threat);
+            const Board there = again.is_null() ? at : played(at, {again});
+            const bool over = !again.is_null() && is_over(there);
+            if (again.is_null() || (!over && points(ask(there, 1, LOOK)[0].score) >= bestPoints - 0.03)) {
+                text = bold(name) + " stops " + bold(pass_from(start), threat) + " as well. ";
+                if (!again.is_null()) claimed.push_back({RecapClaim::STOPPED, {m, again}});
+            }
         }
         if (s.mateIn < 0) text += "But " + bold(at, answer) + (s.mateIn == -1 ? " is checkmate." : " starts a checkmate in " + std::to_string(-s.mateIn) + ".");
         else {
@@ -641,7 +799,7 @@ void Recapper::tell_others() {
             else text += capital(would_be(then, they)) + ".";
         }
         answers_told.push_back(answer);
-        add(Recap::Part::ALTERNATIVE, "What about " + name + "?", text, squares, {m, answer});
+        add(Recap::Part::ALTERNATIVE, "Looks good, but fails", text, squares, {m, answer});
         claimed.push_back({RecapClaim::WORSE, {m}});
         claimed.push_back({RecapClaim::ENDS, {m}, then});
         ++told;
@@ -663,7 +821,7 @@ void Recapper::tell_lesson() {
     if (found.score.mateIn > 0) text = check ? "Always look at the checks first. If one of them leads to mate, nothing else matters." : "Not every mate starts with a check. Taking away the last squares of the king can be stronger.";
     else if (!threat.is_null() && trades && found.materialValue >= 2) text = "When you're ahead and under fire, trade pieces. Every attacker that leaves the board makes the attack weaker, and your extra material stays.";
     else if (!threat.is_null() && greedy) text = "Before you grab something, ask what the other side would play next. Safety first, then the pawns.";
-    else if ((trades || (offers && !wins && threat.is_null())) && found.materialValue >= 2) text = "When you're ahead, trade pieces, not pawns. The fewer pieces are left, the more your extra material counts.";
+    else if ((trades || (offers && !wins && threat.is_null())) && found.materialValue >= 2) text = "When you're ahead, trade pieces. The fewer are left, the less can go wrong.";
     else if (!threat.is_null() && best.from() == threat.to() && attacks) text = "If a piece is attacked, don't just move it away. Look for a square where it attacks something itself.";
     else if (!threat.is_null() && (best.flag() == KING_CASTLE || best.flag() == QUEEN_CASTLE)) text = "Castle in time. Many tricks only work while the king is still in the middle.";
     else if (!threat.is_null() && attacks) text = "The best defense is often a threat of your own.";
@@ -682,125 +840,183 @@ std::string sentences(std::string s) {
     return s;
 }
 
-// An imbalance as somebody would say it: "White's king isn't safe".
-std::string said(const Imbalance& i, Color us) {
-    const bool own = i.good == us;
-    const std::string they = name_of(opposite(us)), your = own ? "your " : they + "'s ", theirs = own ? they + "'s " : "your ";
-    const auto have = [&](const std::string& what) { return (own ? "you have " : they + " has ") + what; };
-    const std::string detail = to_you(i.detail, us);
-    const std::string after = i.name.find(" on ") == std::string::npos ? "" : i.name.substr(i.name.find(" on "));
+// An imbalance, called what somebody would call it: "Your two bishops".
+std::string name_of(const Imbalance& i, Color us) {
+    std::string s = to_you(i.name, us);
+    if (starts(s, "your ")) s[0] = 'Y';
+    return s;
+}
+
+// The plan that comes from having it (`own`), or from the other side having it.
+std::string plan_from(const Board& b, const Imbalance& i, bool own, const std::string& they) {
+    const bool queens = b.pieces(WHITE, QUEEN) && b.pieces(BLACK, QUEEN);
+    const std::string shade = i.name.find("light") != std::string::npos ? "light" : "dark";
     switch (i.kind) {
-        case Imbalance::BISHOP_PAIR: return have("both bishops, and " + std::string(own ? they + " doesn't" : "you don't"));
-        case Imbalance::LONE_BISHOP: {
-            const std::string shade = i.name.find("light") != std::string::npos ? "light" : "dark";
-            return own ? they + " has no " + shade + "-squared bishop to challenge yours" : "you have no " + shade + "-squared bishop to challenge " + they + "'s";
+        case Imbalance::BISHOP_PAIR: return own ? "open the position up: two bishops love long diagonals" : "trade one of them off, or keep the position closed";
+        case Imbalance::LONE_BISHOP: return own ? "play on the " + shade + " squares, where nobody can challenge that bishop" : "watch the " + shade + " squares, and trade that bishop if you can";
+        case Imbalance::BAD_BISHOP: return own ? "keep its pawns blocked, and don't trade it off" : "trade it, or move the pawns out of its way";
+        case Imbalance::BETTER_ROOKS: return own ? std::string("get ") + (i.many ? "one of them" : "it") + " in among " + they + "'s pieces" : "challenge " + std::string(i.many ? "them" : "it") + " on the file, or trade rooks";
+        case Imbalance::BETTER_MINORS: return i.many ? (own ? "keep your good pieces, and don't trade them for bad ones" : "trade the good ones off, or chase them away") : own ? "keep it, and don't trade it for a worse piece" : "trade it off, or chase it away";
+        case Imbalance::BETTER_QUEEN: return own ? "keep the queens on" : "offer to trade queens";
+        case Imbalance::PASSED_PAWN: return own ? "support it, and push when the way is free" : "put a piece in front of it";
+        case Imbalance::PAWNS: return own ? "attack what can't be protected by a pawn, so that " + they + "'s pieces are tied down" : "protect " + std::string(i.many ? "them, or get rid of them" : "it, or get rid of it") + " by trading pawns";
+        case Imbalance::SPACE: return own ? "keep the pieces on: in a cramped position they get in each other's way" : "trade pieces, so that the others have room to breathe";
+        case Imbalance::DEVELOPMENT: return own ? "open the game now, before " + they + " catches up" : "get your last pieces out before the game opens up";
+        case Imbalance::KING: return own ? std::string("bring pieces over there") + (queens ? ", and keep the queens on" : "") : std::string("get your king safe") + (queens ? ", or trade the queens" : "");
+        case Imbalance::ACTIVE_KING: return own ? "use the king: it can attack pawns now" : "bring your own king out, too";
+        default: return "";
+    }
+}
+
+// "18. Rd7 brings the rook in": the move in bold.
+std::string bold_moves(const std::string& s) {
+    std::string out;
+    for (std::size_t i = 0; i < s.size();) {
+        std::size_t e = i;
+        while (e < s.size() && s[e] >= '0' && s[e] <= '9') ++e;
+        const bool word = i == 0 || s[i - 1] == ' ' || s[i - 1] == '(';
+        std::size_t dots = e;
+        while (dots < s.size() && s[dots] == '.') ++dots;
+        if (word && e > i && (dots == e + 1 || dots == e + 3) && dots + 1 < s.size() && s[dots] == ' ') {
+            std::size_t end = dots + 1;
+            while (end < s.size() && s[end] != ' ' && s[end] != ',' && s[end] != ':') ++end;
+            if (s[end - 1] == '.') --end;
+            out += bold(s.substr(i, end - i));
+            i = end;
+        } else out += s[i++];
+    }
+    return out;
+}
+
+// Who has more, and the plan that comes from it. The rule is one for people: in
+// their games whoever was two or three pawns ahead scored 64% without trades in
+// the next moves, and 71% with some. With one pawn it made no difference, and
+// for an engine it never does (tools/trade_check.cpp). So it's told from two
+// pawns on, and with what the engine says about it here.
+std::optional<Recap::Part> material_link(const Recap& r, const std::string& they) {
+    const double v = r.materialValue;
+    const int state = state_of(r.score);
+    if (std::abs(v) < Recapper::LEAD || std::abs(state) == 5) return {};
+    const bool ahead = v > 0;
+    const std::size_t big = r.material.find(ahead ? "You're up " : "You're down "), small = r.material.find(ahead ? "you're up " : "you're down ");
+    const std::size_t at = std::min(big, small);
+    if (at == std::string::npos) return {};
+    Recap::Part p{Recap::Part::LINK, LINKS, "", 0, {}};
+    p.name = capital(r.material.substr(at + 7));
+    p.good = ahead;
+    const Trade trade = trade_in(r.start, r.line, 5);
+    const bool own = trade.when >= 0 && trade.when % 2 == 0;
+    std::string move;
+    if (own) move = bold(played(r.start, first_of(r.line, trade.when)), trade.move), p.moves = {trade.move};
+    if (ahead) {
+        p.text = state <= 0 ? "trade pieces: " + they + " makes up for it with active ones, and every one that goes helps you. " : "trade pieces: the fewer " + they + " has left, the harder it is to fight back. ";
+        if (own) p.text += trade.when == 0 ? move + " does exactly that." : "Then " + move + " does that.";
+        else if (trade.when > 0) p.text += "In the line below it happens soon.";
+        else if (!r.trade.is_null()) p.text += bold(r.start, r.trade) + " would do that at once, and it's about as good as the best move.", p.moves = {r.trade};
+        else p.text += "But there's no hurry: the best line keeps them on for now.";
+        return p;
+    }
+    if (state >= 1) return {};  // something else is going on than who has more
+    if (own && trade.when == 0) p.text = "normally you'd avoid trades now, as they make it easier for " + they + ". But here " + move + " is still the best move.";
+    else if (trade.when >= 0) return {};
+    else p.text = "avoid trades, and keep your pieces active: with every piece that goes, it gets easier for " + they + ".";
+    return p;
+}
+
+// One row for each reason why the score is what it is: what is there, what plan
+// comes from it, and what the best line does for that.
+std::vector<Recap::Part> links_of(const Recap& r, const BalanceStory* balance, const GamePlan* plan, const BoardStudy* study) {
+    const Color us = r.start.side_to_move();
+    const std::string they = name_of(opposite(us));
+    std::vector<Recap::Part> all;
+    if (r.score.mateIn) return all;
+    if (const auto m = material_link(r, they)) all.push_back(*m);
+    const Trade trade = trade_in(r.start, r.line, 4);
+    int idle = 0;
+    if (balance)
+        for (const BalanceStory::Reason& reason : balance->reasons) {
+            // Counted after an exchange: then it may not be there yet.
+            if (reason.what.kind == Imbalance::MATERIAL || (!balance->counted.empty() && (reason.use.empty() || reason.use.find("starts the exchange") != std::string::npos))) continue;
+            const Imbalance& i = reason.what;
+            const bool own = i.good == us;
+            const std::string todo = plan_from(r.start, i, own, they);
+            if (todo.empty() || all.size() >= 3) continue;
+            Recap::Part p{Recap::Part::LINK, LINKS, "", i.squares, reason.moves};
+            p.name = name_of(i, us);
+            // ("King in the middle (it's still in the middle)" says nothing twice.)
+            std::string detail = to_you(i.detail, us);
+            for (const std::string twice : {"it's still in the middle and ", "it's still in the middle, "}) if (starts(detail, twice.c_str())) detail.erase(0, twice.size());
+            if (!detail.empty() && detail != "it's still in the middle") {
+                if (starts(detail, "You ") || starts(detail, "Your ")) detail[0] = 'y';
+                if (own) replace_all(detail, "its center", "your center"), replace_all(detail, "of its knights", "of your knights"), replace_all(detail, "its own", "your own");
+                p.name += " (" + detail + ")";
+            }
+            p.good = own;
+            // Does the line do the opposite? Then that plan isn't the one here.
+            const bool against = trade.when >= 0 && ((own && (i.kind == Imbalance::SPACE || (trade.queens && (i.kind == Imbalance::KING || i.kind == Imbalance::BETTER_QUEEN)))) || (own && (i.squares & (square_bb(trade.move.from()) | square_bb(trade.move.to())))));
+            if (reason.use.empty()) {
+                if (against || ++idle > 1) continue;
+                p.text = todo + ".";
+            } else {
+                std::string use = to_you(reason.use, us);
+                replace_all(use, "the own ", "your ");
+                const bool then = starts(use, "then ");
+                const std::string told = bold_moves(then ? use.substr(5) : use);
+                p.text = (against ? "" : todo + ". ") + (then ? "Then " : against ? "" : "So ") + told + ".";
+            }
+            all.push_back(p);
         }
-        case Imbalance::BAD_BISHOP: return theirs + "bishop" + after + " is stuck behind its own pawns";
-        case Imbalance::BETTER_ROOKS: return starts(i.detail, "the rook") ? your + i.detail.substr(4) : your + (i.many ? "rooks are" : "rook is") + " more active";
-        case Imbalance::BETTER_MINORS:
-            if (starts(i.detail, "no pawn can chase the ")) { std::string piece = i.detail.substr(22); return "no pawn can chase " + your + piece; }
-            if (starts(i.detail, "they have") || starts(i.detail, "it has")) return your + (i.many ? "knights and bishops have" : "minor piece has") + " more room to work with";
-            return detail;
-        case Imbalance::BETTER_QUEEN: return your + "queen is more active";
-        case Imbalance::PASSED_PAWN: return have((i.many ? "passed pawns" : "a passed pawn") + after) + (i.detail.find("close to") != std::string::npos ? (i.many ? ", close to becoming queens" : ", close to becoming a queen") : "");
-        case Imbalance::PAWNS:
-            if (i.name.find("weak pawn") != std::string::npos) return theirs + (i.many ? "pawns" : "pawn") + after + (i.many ? " are weak: no other pawn can protect them" : " is weak: no other pawn can protect it");
-            if (i.name.find("isolated") != std::string::npos) return theirs + (i.many ? "pawns" : "pawn") + after + (i.many ? " are" : " is") + " isolated";
-            if (i.name.find("doubled") != std::string::npos) return (own ? they + " has" : "you have") + std::string(" doubled pawns");
-            return theirs + "pawns are scattered";
-        case Imbalance::SPACE: return have("more space");
-        case Imbalance::DEVELOPMENT: return (own ? "you're" : they + " is") + std::string(" ahead in development");
-        case Imbalance::KING: return theirs + "king isn't safe: " + i.detail;
-        case Imbalance::ACTIVE_KING: return your + "king is more active";
-        default: return "";
+    // Signs on the pieces, if the line does something about them. (A pawn break is
+    // the move itself: that would say it twice.)
+    if (plan && study && !plan->line.empty()) {
+        GamePlan same = *plan;
+        same.line = r.line;
+        const PlanStory story = tell_plan(same, nullptr, study);
+        Bitboard used = 0;
+        for (const Recap::Part& p : all) used |= p.squares;
+        for (const Recap::Part& p : r.parts) if (p.kind == Recap::Part::THREAT) used |= p.squares;
+        for (std::size_t i = 0; i < story.labels.size() && all.size() < 4; ++i) {
+            const BoardLabel& l = story.labels[i];
+            const LabelLink& link = story.links[i];
+            if (link.moves.empty() || link.kind == LabelLink::NONE || link.kind == LabelLink::WAITS || link.when > 1 || l.kind == BoardLabel::PAWN_BREAK || (used & square_bb(l.square))) continue;
+            std::string text = link.text;
+            if (starts(text, "The plan is about this. ")) text = text.substr(24);
+            Recap::Part p{Recap::Part::LINK, LINKS, with_dot(bold_moves(to_you(text, us))), l.squares | square_bb(l.square), link.moves};
+            // "Target knight on f6", "Weak pawn on d6", "Fork square d5", "Free d-file".
+            const std::string piece = label_piece(r.start, l);
+            p.name = l.kind == BoardLabel::FREE_FILE && l.squares ? "Free " + file_text(file_of(lsb(l.squares))) : std::string(label_name(l.kind)) + (piece.size() == 2 && r.start.piece_on(l.square) != NO_PIECE ? " on " : " ") + piece;
+            p.good = l.good == us;
+            used |= square_bb(l.square);
+            all.push_back(p);
+        }
     }
+    return all;
 }
 
-// The same as the thing itself: "your two bishops", "White's unsafe king".
-std::string thing(const Imbalance& i, Color us) {
-    const bool own = i.good == us;
-    const std::string they = name_of(opposite(us)), your = own ? "your " : they + "'s ", theirs = own ? they + "'s " : "your ";
-    switch (i.kind) {
-        case Imbalance::MATERIAL: return your + "extra material";
-        case Imbalance::BISHOP_PAIR: return your + "two bishops";
-        case Imbalance::LONE_BISHOP: return your + (i.name.find("light") != std::string::npos ? "light" : "dark") + "-squared bishop";
-        case Imbalance::BAD_BISHOP: return theirs + "bad bishop";
-        case Imbalance::BETTER_ROOKS: return your + (i.many ? "active rooks" : "active rook");
-        case Imbalance::BETTER_MINORS: return your + "well-placed pieces";
-        case Imbalance::BETTER_QUEEN: return your + "active queen";
-        case Imbalance::PASSED_PAWN: return your + (i.many ? "passed pawns" : "passed pawn");
-        case Imbalance::PAWNS: return theirs + "weak pawns";
-        case Imbalance::SPACE: return your + "extra space";
-        case Imbalance::DEVELOPMENT: return your + "lead in development";
-        case Imbalance::KING: return theirs + "unsafe king";
-        case Imbalance::ACTIVE_KING: return your + "active king";
-        default: return "";
-    }
-}
-
-std::string start_of(const std::string& s) {  // its first three words
-    std::size_t at = 0;
-    for (int i = 0; i < 3 && at != std::string::npos; ++i) at = s.find_first_of(" :", at + (i > 0));
-    return s.substr(0, at);
-}
-// What the best move has to do with why the score is what it is. One sentence,
-// or nothing: proven (it's a bad move without it) goes before what can be seen.
-std::string link(const BalanceStory& balance, const Move best, const std::string& told, Color us) {
-    for (const BalanceStory::Reason& r : balance.reasons)
-        if (!r.because.empty() && r.what.good == us && (r.what.kind == Imbalance::KING || r.what.kind == Imbalance::BETTER_QUEEN)) return " It only works with the queens on the board, though: without them, it wouldn't be good.";
-        else if (!r.because.empty() && r.what.good == us) return " And it only works because of " + thing(r.what, us) + ": " + r.because.substr(0, r.because.find(',')) + ", it wouldn't be good.";
+// Is the best move only good because of something? One sentence, or nothing.
+std::string proven(const BalanceStory& balance, Color us) {
     for (const BalanceStory::Reason& r : balance.reasons) {
-        if (r.when != 0 || r.moves.empty() || r.moves[0] != best || r.use.find("gives check") != std::string::npos || r.use.find("starts the exchange") != std::string::npos) continue;
-        // "18. Rd7 brings the rook in"
-        const std::size_t name = r.use.find(' ', r.use.find(' ') + 1);
-        if (name == std::string::npos) continue;
-        const std::string does = to_you(r.use.substr(name + 1), us);
-        const bool own = r.what.good == us, twice = does.empty() || told.find(start_of(does)) != std::string::npos;
-        // "It" has to be clear, and something that is worth saying.
-        const bool vague = (r.what.many || r.what.kind == Imbalance::BETTER_MINORS || r.what.kind == Imbalance::DEVELOPMENT) && (does.find(" it") != std::string::npos || does.find("one of them") != std::string::npos || does.find("one more piece") != std::string::npos);
-        if (vague || (does.find("more piece") != std::string::npos) || does.find("by one") != std::string::npos) return "";
-        if (twice && !own) return " That does something about " + thing(r.what, us) + ", too.";
-        return (own ? " That's how you make the most of " : " It also does something about ") + thing(r.what, us) + (twice ? "." : ": it " + does + ".");
+        if (r.because.empty() || r.what.good != us) continue;
+        if (r.what.kind == Imbalance::KING || r.what.kind == Imbalance::BETTER_QUEEN) return " It only works with the queens on the board, though: without them, it wouldn't be good.";
+        std::string name = name_of(r.what, us);
+        if (starts(name, "Your ")) name[0] = 'y';
+        return " And it only works because of " + name + ": " + r.because.substr(0, r.because.find(',')) + ", it wouldn't be good.";
     }
     return "";
 }
 
 }  // namespace
 
-Recap tell_recap(const Recap& recap, const BalanceStory* balance, const GamePlan* plan) {
+Recap tell_recap(const Recap& recap, const BalanceStory* balance, const GamePlan* plan, const BoardStudy* study) {
     Recap told = recap;
     if (told.over || told.parts.empty()) return told;
     const Color us = told.start.side_to_move();
     const std::string they = name_of(opposite(us));
-    // Why the score is what it is, apart from the pieces that were counted.
-    if (balance && !told.score.mateIn) {
-        std::vector<std::string> good, bad;
-        Bitboard squares = 0;
-        for (const BalanceStory::Reason& r : balance->reasons) {
-            // Counted after an exchange: then it may not be there yet.
-            if (r.what.kind == Imbalance::MATERIAL || (!balance->counted.empty() && r.use.empty())) continue;
-            const std::string s = said(r.what, us);
-            if (s.empty()) continue;
-            auto& side = r.what.good == us ? good : bad;
-            if (side.size() < 2) side.push_back(s), squares |= r.what.squares;
-        }
-        std::string why;
-        // If a move wins something, that's the reason, and not how the rooks stand.
-        const bool won = std::any_of(told.parts.begin(), told.parts.end(), [](const Recap::Part& p) { return p.kind == Recap::Part::MOVE && p.text.find("** wins ") != std::string::npos; });
-        if (!balance->counted.empty() || (won && !balance->explained)) good.clear(), bad.clear();
-        const int state = state_of(told.score);
-        const auto join = [](std::vector<std::string> all) {
-            for (std::string& s : all) if (starts(s, "Your ") || starts(s, "You ")) s[0] = 'y';
-            return all.size() == 2 ? all[0] + ", and " + all[1] : all[0];
-        };
-        if (!good.empty()) why += (state < 0 ? " On the bright side, " : good.size() == 1 ? " One thing going for you: " : " You've got two things going for you: ") + join(good) + ".";
-        if (!bad.empty()) why += (state < 0 ? good.empty() ? " Here's the trouble: " : " But " : " What to watch out for: ") + join(bad) + ".";
-        if (!why.empty()) told.parts[0].text += why, told.parts[0].squares |= squares;
-        // With a threat or something to win there's enough to say about the move.
-        const bool threat = std::any_of(told.parts.begin(), told.parts.end(), [](const Recap::Part& p) { return p.kind == Recap::Part::THREAT; });
-        if (!won && !threat && balance->counted.empty() && !told.line.empty())
-            for (Recap::Part& p : told.parts) if (p.kind == Recap::Part::MOVE && std::count(p.text.begin(), p.text.end(), ' ') < 45) p.text += link(*balance, told.line[0], p.text, us);
-    }
+    const auto move = [&] { return std::find_if(told.parts.begin(), told.parts.end(), [](const Recap::Part& p) { return p.kind == Recap::Part::MOVE; }); };
+    const bool threat = std::any_of(told.parts.begin(), told.parts.end(), [](const Recap::Part& p) { return p.kind == Recap::Part::THREAT; });
+    const std::vector<Recap::Part> links = links_of(told, balance, plan, study);
+    const bool won = move() != told.parts.end() && move()->text.find("** wins ") != std::string::npos;
+    if (balance && !told.score.mateIn && !won && !threat && balance->counted.empty() && move() != told.parts.end()) move()->text += proven(*balance, us);
     // Nothing to win and nothing to stop: then it's about where the pieces go.
     if (plan && told.quiet && !plan->line.empty()) {
         const PlanStory story = tell_plan(*plan, nullptr);
@@ -850,12 +1066,23 @@ Recap tell_recap(const Recap& recap, const BalanceStory* balance, const GamePlan
                 }
             }
             if (moves.size() > 3) moves.resize(3);
-            const auto after = std::find_if(told.parts.begin(), told.parts.end(), [](const Recap::Part& p) { return p.kind == Recap::Part::MOVE; });
-            if (kept || !left) told.parts.insert(after, {Recap::Part::PLAN, "The plan", sentences(to_you("Nothing is on fire, so think longer term. One good plan: " + text, us)), squares, moves});
+            // The best move belongs to it: it's one of its moves, or moves the piece it is about.
+            const bool begins = std::any_of(moves.begin(), moves.end(), [&](Move m) { return m.from() == told.line[0].from() && m.to() == told.line[0].to(); }) || text.find(" on " + square_to_string(told.line[0].from())) != std::string::npos;
+            if ((kept || !left) && begins) {
+                std::string& now = move()->text;
+                if (const std::size_t at = now.find(" There's nothing to win right now, so"); at != std::string::npos) now.erase(at);
+                now += " It's the first step of the longer plan.";
+            }
+            if (kept || !left) told.parts.insert(move() + 1, {Recap::Part::PLAN, "The longer plan", sentences(to_you("Nothing is on fire, so think longer term. One good plan: " + text, us)), squares, moves});
         }
         // (What the engine's own games from here had most in common, if there's no
         // single plan, isn't told: it was right half the time.)
     }
+    // What is on the board leads to the move. But a threat has to be dealt with
+    // first, and then there's time for it.
+    if (move() != told.parts.end()) told.parts.insert(threat ? move() + 1 : move(), links.begin(), links.end());
+    // One of the rows says it already.
+    if (!links.empty() && !told.parts.empty() && told.parts.back().kind == Recap::Part::LESSON && told.parts.back().text.find("trade pieces") != std::string::npos && links[0].text.find("trade pieces") != std::string::npos) told.parts.pop_back();
     return told;
 }
 
@@ -867,8 +1094,15 @@ bool shorten(Recap& recap) {
     const auto drop = [&](int at) { if (at < 0) return false; recap.parts.erase(recap.parts.begin() + at); return true; };
     const int other = last(Recap::Part::ALTERNATIVE);
     const bool two = std::count_if(recap.parts.begin(), recap.parts.end(), [](const Recap::Part& p) { return p.kind == Recap::Part::ALTERNATIVE; }) > 1;
+    const auto many = [&](Recap::Part::Kind kind) { return std::count_if(recap.parts.begin(), recap.parts.end(), [&](const Recap::Part& p) { return p.kind == kind; }); };
     if (two) return drop(other);
-    // The moves are told already.
-    if (!recap.line.empty() && last(Recap::Part::NEXT) >= 0) { recap.line.clear(); return true; }
-    return drop(last(Recap::Part::LESSON)) || drop(last(Recap::Part::NEXT)) || drop(last(Recap::Part::ALTERNATIVE));
+    if (many(Recap::Part::LINK) > 3) return drop(last(Recap::Part::LINK));
+    if (drop(last(Recap::Part::LESSON))) return true;
+    if (many(Recap::Part::LINK) > 2) return drop(last(Recap::Part::LINK));
+    // The line says it, too, only with less words.
+    if (drop(last(Recap::Part::NEXT))) return true;
+    if (many(Recap::Part::LINK) > 1) return drop(last(Recap::Part::LINK));
+    if (drop(last(Recap::Part::ALTERNATIVE))) return true;
+    if (!recap.line.empty()) { recap.line.clear(); return true; }
+    return drop(last(Recap::Part::LINK));
 }

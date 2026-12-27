@@ -1049,7 +1049,7 @@ void MainWindow::show_plan() {
     const Recap* recap = planner->recap(board);
     const GamePlan* plan = planner->find(board);
     // The longer plan may be ready first: then the recap is still on its way.
-    if (recap) planPanel->show_recap(tell_recap(*recap, planner->balance(board), plan), recap->quiet && !plan && planner->running());
+    if (recap) planPanel->show_recap(tell_recap(*recap, planner->balance(board), plan, planner->study(board)), recap->quiet && !plan && planner->running());
     else if (!planner->running()) planPanel->show_hint();
     show_labels();
 }
@@ -1061,10 +1061,17 @@ void MainWindow::show_labels() {
         // What the best move takes off is worth that much: "misplaced" would say the opposite.
         std::vector<BoardLabel> labels = study->labels;
         if (const Recap* recap = planner->recap(board); recap && !recap->line.empty())
-            std::erase_if(labels, [&](const BoardLabel& l) { return l.kind == BoardLabel::MISPLACED && recap->line[0].to() == l.square; });
+            std::erase_if(labels, [&](const BoardLabel& l) {
+                if (l.kind != BoardLabel::MISPLACED) return false;
+                // The same if it's part of what the other side threatens.
+                const bool threatens = std::any_of(recap->parts.begin(), recap->parts.end(), [&](const Recap::Part& p) { return p.kind == Recap::Part::THREAT && std::any_of(p.moves.begin(), p.moves.end(), [&](Move m) { return m.from() == l.square; }); });
+                return threatens || recap->line[0].to() == l.square;
+            });
         BoardStudy kept = *study;
         kept.labels = labels;
-        boardWidget->set_tags(board_tags(study->start, labels, tell_plan(*plan, nullptr, &kept).labels, plan->side, board, plan));
+        GamePlan told = *plan;
+        if (const Recap* recap = planner->recap(board); recap && !recap->line.empty()) told.line = recap->line;
+        boardWidget->set_tags(board_tags(study->start, labels, tell_plan(told, nullptr, &kept).labels, plan->side, board, &told));
         return;
     }
     const std::vector<BoardLabel> labels = board_labels(board);
