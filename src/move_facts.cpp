@@ -4,6 +4,7 @@
 #include <bit>
 
 #include "movegen.h"
+#include "search.h"
 #include "squares.h"
 #include "words.h"
 
@@ -228,7 +229,7 @@ std::vector<MoveFact> move_facts(const Board& before, Move m, const std::vector<
             Square pawn = NO_SQUARE;
             if (after.piece_on(one) == make_piece(them, PAWN)) pawn = one;
             else if (after.piece_on(one) == NO_PIECE && relative_rank(them, two) == 1 && after.piece_on(two) == make_piece(them, PAWN)) pawn = two;
-            if (pawn != NO_SQUARE && relative_rank(us, s) == 4 && !m.is_capture())
+            if (pawn != NO_SQUARE && relative_rank(us, s) == 4 && !m.is_capture() && see_at_least(before, m, 0))
                 add(MoveFact::HOLDS_BACK, 30, "makes it harder for " + name_of(them) + " to push the pawn on " + square_to_string(pawn) + " to " + square_to_string(s), square_bb(s) | square_bb(pawn));
         }
         if (kept) {
@@ -292,6 +293,7 @@ std::vector<MoveFact> move_facts(const Board& before, Move m, const std::vector<
     bool sameOn = !m.is_capture() && !before.in_check() && !(ourLoose & square_bb(from));
     Square at = to;
     std::vector<Square> route;
+    Board arrived;  // when it gets there
     for (std::size_t i = 0; i < next.size() && i < 6; ++i) {
         const Move n = next[i];
         if (i % 2 == 0) {  // theirs
@@ -305,7 +307,7 @@ std::vector<MoveFact> move_facts(const Board& before, Move m, const std::vector<
         const bool castles = n.flag() == KING_CASTLE || n.flag() == QUEEN_CASTLE;
         if (n.from() == at && t == mover) {
             // The same piece goes on.
-            if (sameOn && (mover == KNIGHT || mover == BISHOP || mover == KING) && !n.is_capture()) route.push_back(n.to());
+            if (sameOn && (mover == KNIGHT || mover == BISHOP || mover == KING) && !n.is_capture()) route.push_back(n.to()), arrived = b, arrived.make_move(n);
             else sameOn = false;
             at = n.to();
         } else if (i <= 3 && before.piece_on(n.from()) == b.piece_on(n.from())) {
@@ -325,10 +327,33 @@ std::vector<MoveFact> move_facts(const Board& before, Move m, const std::vector<
     if (!route.empty() && route.back() != to && (mover == KING || relative_rank(us, route.back()) >= relative_rank(us, to)) && far(from, route.back()) >= 2 && (mover == KNIGHT || route.size() == 1)) {
         std::string text = "is on the way to " + square_to_string(route.back());
         if (route.size() > 1) text += " (by way of " + square_to_string(route[0]) + ")";
+        if (const std::string there = arrival_text(before, arrived, route.back()); !there.empty()) text += ", " + there;
         add(MoveFact::ON_ITS_WAY, 43, text, square_bb(route.back()));
     }
     std::stable_sort(facts.begin(), facts.end(), [](const auto& a, const auto& b) { return a.weight > b.weight; });
     return facts;
+}
+
+std::string arrival_text(const Board& now, const Board& there, Square s) {
+    const Piece piece = there.piece_on(s);
+    if (piece == NO_PIECE) return "";
+    const Color us = color_of(piece), them = opposite(us);
+    const PieceType mover = type_of(piece);
+    if ((mover == KNIGHT || mover == BISHOP) && is_outpost(there, us, s)) return "where no pawn can chase it away";
+    const auto guards = [&](Square t) { return std::popcount(there.attackers_to(t) & there.pieces(them)); };
+    Square best = NO_SQUARE;
+    int most = 0;
+    for (Bitboard p = attacks_from(there, s) & there.pieces(them) & ~there.pieces(them, KING); p;) {
+        const Square t = pop_lsb(p);
+        const int prey = VALUE[int(type_of(there.piece_on(t)))];
+        if (prey <= VALUE[int(mover)] && guards(t)) continue;  // protected well enough
+        if (now.piece_on(t) != there.piece_on(t)) continue;    // it isn't there yet: nobody could follow that
+        if (prey > most) most = prey, best = t;
+    }
+    if (best != NO_SQUARE) return "where it attacks the " + piece_on_text(there, best);
+    const Bitboard near_ = attacks_from(there, s) & king_attacks(there.king_square(them));
+    if (mover != KING && mover != PAWN && std::popcount(near_) >= 2 && now.king_square(them) == there.king_square(them)) return "where it aims at " + squares_text(near_) + ", next to " + name_of(them) + "'s king";
+    return "";
 }
 
 std::vector<SmallFact> small_facts(const Board& before, Move m) {
@@ -355,7 +380,7 @@ std::vector<SmallFact> small_facts(const Board& before, Move m) {
     const Square king = after.king_square(them);
     const Bitboard ring = king_attacks(king) | square_bb(king);
     if (mover != KING && mover != PAWN && std::popcount(is & ring) >= std::max(2, std::popcount(was & ring) + 2))
-        add(SmallFact::AT_KING, "aims the " + me + " at the squares around " + they + "'s king", is & ring);
+        add(SmallFact::AT_KING, "aims the " + me + " at " + squares_text(is & king_attacks(king) & ~after.pieces(us)) + ", next to " + they + "'s king", is & ring);
     for (Bitboard p = is & ~was & after.pieces(them) & ~after.pieces(them, KING); p;) {
         const Square s = pop_lsb(p);
         if (times(after, s, us) < times(after, s, them)) continue;
@@ -376,18 +401,21 @@ std::vector<SmallFact> small_facts(const Board& before, Move m) {
     }
     if (mover != PAWN && mover != KING) {
         const int had = room(before, from), has = room(after, to);
-        if (has >= had + 4) add(SmallFact::ROOM, "gives the " + me + " more room: " + std::to_string(has) + " squares to go to instead of " + std::to_string(had), is & ~after.pieces(us));
+        if (has >= had + 4) add(SmallFact::ROOM, "gives the " + me + " more to do: " + std::to_string(has) + " squares to go to instead of " + std::to_string(had), is & ~after.pieces(us));
     }
     if (mover == KNIGHT || mover == BISHOP || mover == PAWN) {
         const Bitboard center = (RANK_1_BB << 24 | RANK_1_BB << 32) & (file_bb(3) | file_bb(4));
         const Bitboard now = is & center;
         if (std::popcount(now) == 2 && std::popcount(was & center) == 0) add(SmallFact::CENTER, "takes control of " + squares_text(now) + " in the center", now);
     }
+    if (const Bitboard center = (RANK_1_BB << 24 | RANK_1_BB << 32) & (file_bb(3) | file_bb(4)); mover == PAWN && (center & square_bb(to)))
+        add(SmallFact::STAKES, "puts a pawn in the center, where it covers " + squares_text(is), is | square_bb(to));
     // Another piece sees more.
     for (Bitboard p = after.pieces(us) & ~square_bb(to); p;) {
         const Square s = pop_lsb(p);
         if (!is_slider(type_of(after.piece_on(s))) || !(attacks_from(before, s) & square_bb(from)) || room(after, s) < room(before, s) + 3) continue;
-        add(SmallFact::FREES, "gives the " + piece_on_text(after, s) + " more room", attacks_from(after, s) & ~after.pieces(us));
+        const bool rank = rank_of(s) == rank_of(from), file = file_of(s) == file_of(from);
+        add(SmallFact::FREES, std::string(rank ? relative_rank(us, s) == 0 ? "clears the back rank" : "clears the rank" : file ? "opens the file" : "opens the diagonal") + " for the " + piece_on_text(after, s), attacks_from(after, s) & ~after.pieces(us));
         break;
     }
     std::stable_sort(all.begin(), all.end(), [](const auto& a, const auto& b) { return a.kind < b.kind; });

@@ -40,7 +40,7 @@ int main(int argc, char** argv) {
     std::ifstream in(file);
     for (std::string l; std::getline(in, l);) games.push_back(l);
 
-    constexpr const char* NAMES[] = {"center", "presses", "faces", "frees", "at king", "room", "guards"};
+    constexpr const char* NAMES[] = {"center", "stakes", "presses", "faces", "frees", "at king", "room", "guards"};
     constexpr int KINDS = SmallFact::COUNT;
     // [fact]: positions in which some move has it but not all; the best move
     // has it; and how often that would happen by chance.

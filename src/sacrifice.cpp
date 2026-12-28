@@ -1,4 +1,6 @@
 #include "sacrifice.h"
+#include "board_labels.h"
+#include "king_view.h"
 
 #include <algorithm>
 #include <bit>
@@ -223,11 +225,22 @@ Sacrifice sacrifice_of(const Board& b, const std::vector<Move>& line, LineScore 
             else if (open) {
                 s.reason += std::popcount(gone) == 1 ? " the pawn on " + squares_text(gone) + " is gone from in front of it" : " the pawns on " + squares_text(gone) + " are gone from in front of it";
                 s.reason += left ? ", and only the one on " + squares_text(left) + " is left" : ", and there's none left";
+                // A pawn that is pinned is hardly cover either.
+                if (std::popcount(left) == 1)
+                    for (const Pin& p : pins_on(then, taker)) {
+                        const Bitboard loses = pawn_attacks(taker, p.piece) & (file_bb(file_of(is)) | neighbour_files(is)) & ~line_bb(p.by, p.behind);
+                        if (square_bb(p.piece) != left || !loses) continue;
+                        s.reason += ". That one is pinned by the " + piece_on_text(then, p.by) + ", so it doesn't guard " + squares_text(loses);
+                        s.squares |= square_bb(p.by) | loses;
+                        break;
+                    }
             } else s.reason += " it can't castle any more, and it's stuck in the middle";
-            s.reason += ". " + gives + "'s " + all_on(then, near) + " are close by";
+            s.reason += ". " + gives + "'s " + all_on(then, near) + " aim at it";
             if (!help) s.reason += ", and none of " + takes + "'s pieces is close enough to help";
             else if (std::popcount(help) < std::popcount(near)) s.reason += ", and only " + takes + "'s " + all_on(then, help) + (std::popcount(help) > 1 ? " are" : " is") + " there to help";
             s.reason += ".";
+            // Where exactly does it hurt then?
+            if (const KingView v = king_view(then, taker); v.spot != NO_SQUARE) s.reason += " The spot to hit is " + square_to_string(v.spot) + ": " + spot_text(then, v) + ".", s.squares |= v.squares;
             s.lesson = "That's material for king safety: extra pieces only help once there's time to use them, and a king without cover has to be saved first.";
             s.squares |= had | square_bb(is) | near;
             return s;

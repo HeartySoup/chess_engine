@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstdlib>
 
+#include "king_view.h"
 #include "squares.h"
 #include "words.h"
 
@@ -282,8 +283,10 @@ struct Finder {
         }
         for (Bitboard r = own; r && detail.empty();) {
             const Square s = pop_lsb(r);
-            if (!(file_bb(file_of(s)) & b.pieces(c, PAWN))) detail = std::string("no ") + (c == WHITE ? "white" : "black") + " pawn stands on the " + file_text(file_of(s)) + ", in the way of the rook";
+            if (!(file_bb(file_of(s)) & b.pieces(c, PAWN))) detail = "the rook on " + square_to_string(s) + " has the half-open " + file_text(file_of(s)) + ", where no " + (c == WHITE ? "white" : "black") + " pawn is in its way";
         }
+        // (A few squares more are nothing that a player would notice.)
+        if (detail.empty() && foe && mine < theirs + 4) return;
         if (detail.empty() && foe) detail = count_of(own) == 1 && count_of(foe) == 1 ? "it has " + std::to_string(mine) + " squares to go to, the other one " + std::to_string(theirs)
                                                                                     : count_of(own) == 1 ? "it has " + std::to_string(mine) + " squares to go to, both of " + name_of(them) + "'s together " + std::to_string(theirs)
                                                                                     : "together they have " + std::to_string(mine) + " squares to go to, " + name_of(them) + "'s " + std::to_string(theirs);
@@ -300,7 +303,7 @@ struct Finder {
         std::string text, detail;
         for (Bitboard p = own; p && detail.empty();) {
             const Square s = pop_lsb(p);
-            if (is_outpost(b, c, s)) detail = "no pawn can chase the " + piece_on_text(b, s) + " away";
+            if (is_outpost(b, c, s)) detail = "the " + piece_on_text(b, s) + " stands on an outpost: no pawn can ever chase it away";
         }
         const bool one = count_of(own) == 1;
         const std::string mine = one ? word_of(type_of(b.piece_on(lsb(own)))) : !(own & b.pieces(BISHOP)) ? "knights" : !(own & b.pieces(KNIGHT)) ? "bishops" : "knights and bishops";
@@ -313,6 +316,7 @@ struct Finder {
             if (worst == NO_SQUARE || room_of(b, s) < room_of(b, worst)) worst = s;
         }
         if (detail.empty() && room_of(b, worst) <= 2) detail = name_of(them) + "'s " + piece_on_text(b, worst) + (room_of(b, worst) == 0 ? " has nowhere to go" : " can hardly move");
+        if (detail.empty() && room(c, kind) < room(them, kind) + 4) return;
         if (detail.empty()) detail = std::string(one ? "it has " : "they have ") + std::to_string(room(c, kind)) + " squares to go to, " + name_of(them) + "'s " + std::to_string(room(them, kind));
         add(Imbalance::BETTER_MINORS, w, text, own, !one).detail = detail;
     }
@@ -355,7 +359,7 @@ struct Finder {
             text = name_of(c) + (count_of(weak) > 1 ? "'s weak pawns on " : "'s weak pawn on ") + squares_text(weak);
             detail = std::string("no other pawn can protect ") + (count_of(weak) > 1 ? "them" : "it");
         } else if (doubled && lead(DOUBLED, c) > 0) {
-            text = name_of(c) + "'s doubled pawns", detail = "on the " + file_text(file_of(lsb(doubled))), shown = doubled;
+            text = name_of(c) + "'s doubled pawns", detail = "on " + files_text(doubled), shown = doubled;
         } else if (lonely && lead(ISOLATED, c) > 0) {
             text = name_of(c) + (count_of(lonely) > 1 ? "'s isolated pawns on " : "'s isolated pawn on ") + squares_text(lonely), detail = std::string("there is no pawn next to ") + (count_of(lonely) > 1 ? "them" : "it"), shown = lonely;
         } else if (lead(ISLANDS, c) > 0) {
@@ -364,30 +368,48 @@ struct Finder {
         if (!text.empty()) add(Imbalance::PAWNS, shape, text, shown, count_of(shown) > 1).detail = detail;
     }
 
+    // "the c-file and the f-file"
+    static std::string files_text(Bitboard squares) {
+        std::vector<std::string> all;
+        for (int f = 0; f < 8; ++f) if (squares & file_bb(f)) all.push_back("the " + file_text(f));
+        return listed(all);
+    }
+
+    // Which pawns take the space, and which squares the others can't use because of them.
+    std::string space_text(Color c) const {
+        Bitboard taking = 0, taken = 0;
+        for (Bitboard p = b.pieces(c, PAWN) & (file_bb(2) | file_bb(3) | file_bb(4) | file_bb(5)); p;) {
+            const Square s = pop_lsb(p);
+            const Bitboard hits = pawn_attacks(c, s) & ~b.pieces(c);
+            if (relative_rank(c, s) < 3 || (taking && relative_rank(c, s) < relative_rank(c, lsb(taking)))) continue;
+            if (taking && relative_rank(c, s) > relative_rank(c, lsb(taking))) taking = taken = 0;
+            taking |= square_bb(s), taken |= hits;
+        }
+        if (!taking || !taken) return "its center pawns are further up";
+        return std::string(count_of(taking) > 1 ? "the pawns on " : "the pawn on ") + squares_text(taking) + (count_of(taking) > 1 ? " take " : " takes ") + squares_text(taken) + " away from " + name_of(opposite(c)) + "'s pieces";
+    }
+
     void rest() {
         const double space = worth({terms::SPACE}), out = worth({DEVELOPED, CASTLED}), active = worth({KING_ACTIVE});
         const bool endgame = b.game_phase() <= 10;  // in the middlegame a king in the middle is in danger, later it's strong
         const double king = worth({KING_MIDDLE, KING_BARE, KING_AIMED}) + (endgame ? 0 : active);
         found.sum += space + out + king + (endgame ? active : 0) + worth({TO_MOVE});
-        add(Imbalance::SPACE, space, name_of(space >= 0 ? WHITE : BLACK) + "'s extra space").detail = "its center pawns are further up, and nothing disputes the squares behind them";
+        add(Imbalance::SPACE, space, name_of(space >= 0 ? WHITE : BLACK) + "'s extra space").detail = space_text(space >= 0 ? WHITE : BLACK);
         const Color ahead = out >= 0 ? WHITE : BLACK;
         std::vector<std::string> how;
-        if (lead(DEVELOPED, ahead) > 0) how.push_back(std::to_string(int(of(ahead)[DEVELOPED])) + (of(ahead)[DEVELOPED] == 1 ? " of its knights and bishops is out, " : " of its knights and bishops are out, ") + (of(opposite(ahead))[DEVELOPED] == 0 ? std::string("none") : std::to_string(int(of(opposite(ahead))[DEVELOPED]))) + " of " + name_of(opposite(ahead)) + "'s");
-        if (lead(CASTLED, ahead) > 0) how.push_back("its king is in safety already");
+        const Color late = opposite(ahead);
+        const Bitboard home = b.pieces(late) & (b.pieces(KNIGHT) | b.pieces(BISHOP)) & (late == WHITE ? RANK_1_BB : RANK_8_BB);
+        if (lead(DEVELOPED, ahead) > 0 && home) {
+            std::vector<std::string> names;
+            for (Bitboard p = home; p;) names.push_back(piece_on_text(b, pop_lsb(p)));
+            how.push_back(name_of(late) + "'s " + listed(names) + (count_of(home) > 1 ? " are" : " is") + " still at home");
+        }
+        if (lead(CASTLED, ahead) > 0) how.push_back(name_of(ahead) + "'s king has castled already");
         add(Imbalance::DEVELOPMENT, out, name_of(ahead) + "'s lead in development").detail = how.size() == 2 ? how[0] + ", and " + how[1] : listed(how);
         const Color c = king >= 0 ? BLACK : WHITE;  // whose king is worse off
-        const Square k = b.king_square(c);
-        std::vector<std::string> why;
-        if (lead(KING_MIDDLE, c) > 0) why.push_back("it can't castle any more");
-        else if (!endgame && lead(KING_ACTIVE, c) >= 2) why.push_back("it's still in the middle");
-        if (lead(KING_BARE, c) > 0) {
-            std::vector<std::string> files;
-            for (int f = std::max(0, file_of(k) - 1); f <= std::min(7, file_of(k) + 1); ++f)
-                if (!(file_bb(f) & ahead_of(c, k) & b.pieces(c, PAWN))) files.push_back(files.empty() ? "the " + file_text(f) : file_text(f));
-            why.push_back("no pawn covers it on " + listed(files));
-        }
-        if (lead(KING_AIMED, c) > 0) why.push_back(std::to_string(int(of(c)[KING_AIMED]) + 1) + " pieces aim at it");
-        if (!why.empty()) add(Imbalance::KING, king, name_of(c) + (file_of(k) == 3 || file_of(k) == 4 ? "'s king in the middle" : "'s unsafe king"), square_bb(k)).detail = listed(why);
+        const KingView view = king_view(b, c);
+        if (!view.cover.empty()) add(Imbalance::KING, king, view.name(), view.squares).detail = view.cover;
+        else if (view.place == KingView::MIDDLE && !view.castling.empty() && view.castling != "it can still castle" && king_view(b, opposite(c)).place != KingView::MIDDLE) add(Imbalance::KING, king, view.name(), view.squares).detail = view.castling;
         if (endgame) add(Imbalance::ACTIVE_KING, active, name_of(active >= 0 ? WHITE : BLACK) + "'s more active king", square_bb(b.king_square(active >= 0 ? WHITE : BLACK)));
     }
 };

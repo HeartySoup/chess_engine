@@ -35,14 +35,21 @@ std::vector<MoveFact> move_facts(const Board& before, Move m, const std::vector<
 // it more often than the other quiet moves of the same position (1581
 // positions, tools/small_facts_check.cpp): CENTER 4.2 times as often, PRESSES
 // 2.1, FACES and FREES 1.9, AT_KING and ROOM 1.8, GUARDS 1.6. In that order.
+// STAKES (a pawn that covers squares in the center) came later: 2.4 times on 395
+// other positions.
 // Dropped, because that was chance: "moves before a pawn can chase it away"
 // (1.0 among moves of the same piece) and "gets off the line of a rook" (1.0).
 struct SmallFact {
-    enum Kind { CENTER, PRESSES, FACES, FREES, AT_KING, ROOM, GUARDS, COUNT } kind;
+    enum Kind { CENTER, STAKES, PRESSES, FACES, FREES, AT_KING, ROOM, GUARDS, COUNT } kind;
     std::string text;      // as in MoveFact
     Bitboard squares = 0;
 };
 std::vector<SmallFact> small_facts(const Board& before, Move m);
+
+// What a piece does on a square that it's going to: "where it attacks the pawn
+// on b2", "where no pawn can chase it away". Or nothing. (`now`:
+// what is on the board already. `there`: when it has arrived.)
+std::string arrival_text(const Board& now, const Board& there, Square s);
 
 // What the side `by` wins (in centipawns) by starting to take on `s`, if both
 // sides always take with their cheapest piece, and stop when it's bad for

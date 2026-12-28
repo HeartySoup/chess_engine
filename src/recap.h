@@ -96,6 +96,13 @@
 // move is good in 171, and what is said about taking the piece (ACCEPTS) in 32
 // of 32.
 //
+// Then every sentence was read the way a player would: is it true on this board,
+// does it follow from the one before, would a player say it like that? So a king
+// row names what is missing and the square to break in on (king_view.h), a mate
+// says why the king can't get away, a check what can be done about it, and rows
+// that only counted squares are gone. On 115 positions from games never used
+// before: 94% of 447 claims are right, and the move is good in 113.
+//
 // Tried and dropped: what the line leads to in the end ("a few moves later your
 // rooks are better", by comparing the imbalances). Less than half of that was
 // also there after Stockfish's moves.
@@ -233,6 +240,7 @@ private:
     std::string won_text(const Board& b, const std::vector<Move>& moves, double least);
     std::string cost_of(Move bad, const std::vector<Move>& line);
     std::string refused(const Board& after, Move again, std::vector<Move>& show);
+    std::string survives(const Board& there, const std::vector<Move>& line);
     std::string defused(const Board& after, Move again, Move reply);
     void tell_as_good();
     void tell_next();

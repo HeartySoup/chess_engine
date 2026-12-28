@@ -105,9 +105,15 @@ int main() {
 
     // ---- As many attackers as protectors ----
     {
-        const auto all = board_labels(position("4k3/8/3p4/4n3/8/5N2/8/4K3 w - - 0 1"));
+        const auto all = board_labels(position("4r1k1/8/8/4n3/8/5N2/8/6K1 w - - 0 1"));
         const BoardLabel* l = find(all, BoardLabel::TARGET, "e5");
-        CHECK(l); if (l) { CHECK(has(l->here, "attacked once and protected once")); CHECK(l->good == WHITE); }
+        CHECK(l); if (l) { CHECK(l->here == "It's attacked by the knight on f3 and protected only by the rook on e8. Without that rook, it's lost."); CHECK(l->good == WHITE); }
+        // A pawn protects it: that's a trade, and no target.
+        CHECK(!find(board_labels(position("4k3/8/3p4/4n3/8/5N2/8/4K3 w - - 0 1")), BoardLabel::TARGET, "e5"));
+        // It hasn't moved yet: a bishop that looks at it only offers a trade.
+        CHECK(!find(board_labels(position("r1bqk1nr/pp5p/3b2p1/5p2/2BnpP2/2N5/PPPP2PP/R1BQK1NR w KQkq - 4 10")), BoardLabel::TARGET, "g8"));
+        // The queen that attacks it can just be taken.
+        CHECK(!find(board_labels(position("r4rk1/4np1p/n1p1p1p1/1p2P3/4P3/pPP2P2/P3N1PP/R2q1RK1 w - - 0 18")), BoardLabel::TARGET, "a1"));
         // Two protectors: there's one to spare.
         CHECK(!find(board_labels(position("4k3/8/3p1p2/4n3/8/5N2/8/4K3 w - - 0 1")), BoardLabel::TARGET, "e5"));
     }
@@ -119,7 +125,13 @@ int main() {
         CHECK(!find(board_labels(position("1r2n1k1/8/8/8/1b6/8/8/1R4K1 w - - 0 1")), BoardLabel::OVERWORKED, "b8"));
     }
     // ---- No safe square ----
-    CHECK(find(board_labels(position("8/B1k5/1p6/8/8/8/8/4K3 w - - 0 1")), BoardLabel::TRAPPED, "a7"));
+    {
+        const auto all = board_labels(position("8/B1k5/1p6/8/8/8/8/4K3 w - - 0 1"));
+        const BoardLabel* l = find(all, BoardLabel::TRAPPED, "a7");
+        CHECK(l && l->here == "It has no safe square to go to, and the king on c7 can attack it from b7.");
+        // Nobody can get at it soon: then it's only short of squares.
+        CHECK(!find(board_labels(position("8/B7/1p6/8/8/6k1/8/4K3 w - - 0 1")), BoardLabel::TRAPPED, "a7"));
+    }
     CHECK(!find(board_labels(position("8/B1k5/8/1p6/8/8/8/4K3 w - - 0 1")), BoardLabel::TRAPPED, "a7"));
     // ---- Pawns, and a piece without a protector ----
     {

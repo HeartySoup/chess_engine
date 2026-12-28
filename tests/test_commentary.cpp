@@ -121,12 +121,12 @@ int main() {
             const std::string is = small(fen, san);
             if (is != wanted) { std::printf("FAIL small facts of %s: \"%s\" instead of \"%s\"\n", san, is.c_str(), wanted.c_str()); ++failures; }
         };
-        check("4k3/8/8/8/8/8/8/1N2K3 w - - 0 1", "Nc3", "takes control of e4 and d5 in the center; gives the knight more room: 8 squares to go to instead of 3; ");
+        check("4k3/8/8/8/8/8/8/1N2K3 w - - 0 1", "Nc3", "takes control of e4 and d5 in the center; gives the knight more to do: 8 squares to go to instead of 3; ");
         check("4k3/8/4p3/3p4/8/8/8/R5K1 w - - 0 1", "Rd1", "puts pressure on the pawn on d5; ");
         check("4k3/8/2p1p3/3p4/8/8/8/R5K1 w - - 0 1", "Rd1", "");  // two pawns hold it: no pressure
         check("4k3/8/5n2/8/4P3/8/8/R5K1 w - - 0 1", "Re1", "puts the rook on the same line as Black's king; protects the pawn on e4; ");
         check("4k3/8/8/8/4P3/8/8/R5K1 w - - 0 1", "Rc1", "");  // nothing needs it
-        check("4k3/8/8/8/8/8/4P3/4KB2 w - - 0 1", "e4", "gives the bishop on f1 more room; ");
+        check("4k3/8/8/8/8/8/4P3/4KB2 w - - 0 1", "e4", "puts a pawn in the center, where it covers d5 and f5; opens the diagonal for the bishop on f1; ");
         check("4k3/8/4p3/3p4/8/8/8/3R2K1 w - - 0 1", "Rxd5", "");  // a capture isn't a quiet move
     }
 

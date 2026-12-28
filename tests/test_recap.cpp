@@ -198,7 +198,7 @@ int main() {
         r = recap(position("k7/8/8/8/8/1p6/8/K6r w - - 0 1"));
         check_words(r); CHECK(has(r.title, "is the only legal move"));
         r = recap(position("4k3/8/8/8/8/4r3/3P4/4K3 w - - 0 1"));
-        check_words(r); CHECK(has(text(r, Recap::Part::THREAT), "You're in check"));
+        check_words(r); CHECK(has(text(r, Recap::Part::THREAT), "The rook on e3 gives check. You can take it or move the king to "));
     });
 
     // ---- With a mate on the board, nothing else is "good, too" ----
@@ -274,7 +274,7 @@ int main() {
             return text(after, Recap::Part::LINK) + text(after, Recap::Part::USE) + "|" + move.substr(std::min(before.size(), move.size()));
         };
         if (!part(r, Recap::Part::THREAT) && before.size() < 200) {
-            const std::string open = "open the position up: two bishops love long diagonals.", king = "bring pieces over there, and keep the queens on.", bold = "**" + name + "**";
+            const std::string open = "open the position up: two bishops love long diagonals.", king = "bring the queen and a rook to the open lines in front of it.", bold = "**" + name + "**";
             SAME(linked(Imbalance::BISHOP_PAIR, WHITE, name + " opens lines for the bishops", ""), open + bold + " opens lines for the bishops.|");
             SAME(linked(Imbalance::BISHOP_PAIR, WHITE, "then " + name + " opens lines for the bishops", ""), open + "then " + bold + " opens lines for the bishops.|");
             SAME(linked(Imbalance::BISHOP_PAIR, BLACK, name + " trades one of them off", ""), "trade one of them off, or keep the position closed." + bold + " trades one of them off.|");
@@ -283,6 +283,24 @@ int main() {
             SAME(linked(Imbalance::PAWNS, BLACK, "", ""), "protect it, or get rid of it by trading pawns.|");
         } else { std::printf("FAIL: the example has changed: %s\n", before.c_str()); ++failures; }
     });
+
+    // ---- What is said about a king has to be there to see ----
+    {
+        // Mate: who gives check, and why there's no way out.
+        const Recap mate = recap(position("r6k/p1p3p1/bp2Q1B1/4n2p/6n1/2P5/P1PK1PR1/R1B4q b - - 0 21"));
+        check_words(mate);
+        CHECK(has(text(mate, Recap::Part::MOVE), "The knight on f3 gives check. White's own pieces and pawns stand in the king's way on c1, c2 and c3, and your pieces cover all the other squares."));
+        const Recap later = recap(position("3q3r/2p1k3/r1np4/p2Bp3/P3P1n1/2PP1RB1/3Q2P1/R5K1 w - - 1 23"));
+        check_words(later);
+        CHECK(later.score.mateIn == 3); CHECK(has(text(later, Recap::Part::MOVE), "It ends like this: **23... "));
+        // A check: what they can do about it.
+        const Recap check = tell_recap(recap(position("7r/pp3pkp/2q1r1p1/3N2Q1/2p4R/7P/PP3PP1/5RK1 w - - 9 24")), nullptr, nullptr);
+        check_words(check);
+        if (check.line[0].to() == square_from_string("h6")) {
+            CHECK(has(text(check, Recap::Part::MOVE), "gives check, and there's only one answer: **24... Kg8**"));
+            CHECK(std::any_of(check.parts.begin(), check.parts.end(), [](const Recap::Part& p) { return p.kind == Recap::Part::USE && has(p.text, "breaks in on h6, with check."); }));
+        }
+    }
 
     // ---- The signs on the board, as rows: only if the line does something about them ----
     {
@@ -400,7 +418,7 @@ int main() {
         const auto why = std::find_if(r.parts.begin(), r.parts.end(), [](const Recap::Part& p) { return p.answers; });
         CHECK(why != r.parts.end() && has(why->text, "**18... gxh6** grabs the bishop on h6") && has(why->text, "**19. Rxf7**"));
         // A rook is given up: what for is told, too.
-        CHECK(why != r.parts.end() && (has(why->text, "What for? After **19... Kxf7 20. ") || has(why->text, "**19. Rxf7**, a sacrifice: a rook for ") || has(why->text, "but then comes") || has(why->text, "and then comes") || has(why->text, "checkmate")));
+        CHECK(why != r.parts.end() && (has(why->text, "What for? After **19... Kxf7 20. ") || has(why->text, "**19. Rxf7**, which gives up a rook for ") || has(why->text, "but then comes") || has(why->text, "and then comes") || has(why->text, "checkmate")));
         // The question and its answer are the last to go.
         Recap told = tell_recap(r, nullptr, nullptr);
         for (int i = 0; i < 20 && told.parts.size() > 5; ++i) if (!shorten(told)) break;

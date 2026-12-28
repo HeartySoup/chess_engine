@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <bit>
 
+#include "king_view.h"
 #include "move_facts.h"
 #include "movegen.h"
 #include "position_facts.h"
@@ -88,15 +89,24 @@ struct Finder {
                 bool falls = false;
                 for (Bitboard g = guards; g && !falls;) falls = exchange(b, s, them, square_bb(pop_lsb(g))) >= A_PAWN;
                 if (!falls) continue;
-                const bool cheap = (guards & b.pieces(c, PAWN)) != 0;
                 PieceType least = QUEEN;
-                for (PieceType t : {ROOK, BISHOP, KNIGHT}) if (attackers & b.pieces(them, t)) least = t;
+                for (PieceType t : {ROOK, BISHOP, KNIGHT, PAWN}) if (attackers & b.pieces(them, t)) least = t;
+                const bool cheap = (guards & b.pieces(c, PAWN)) != 0;
+                // Whoever takes something that a pawn protects gives up a piece: that's
+                // a target only for many. And a queen that faces a queen isn't one.
+                if (type_of(b.piece_on(s)) == QUEEN || (cheap && least != PAWN && a <= d)) continue;
+                // A piece that hasn't moved yet is no target for a bishop: that's just a trade.
+                if (a == 1 && relative_rank(c, s) == 0 && (type_of(b.piece_on(s)) == KNIGHT || type_of(b.piece_on(s)) == BISHOP) && least != PAWN && value_of(b, lsb(attackers)) >= value_of(b, s)) continue;
+                // The attacker can just be taken: nothing to fear then.
+                if (a == 1 && b.side_to_move() == c && exchange(b, lsb(attackers), c) >= A_PAWN) continue;
+                const std::string by = a == 1 ? "by the " + piece_on_text(b, lsb(attackers)) : times(a), held = d == 1 ? "only by the " + piece_on_text(b, lsb(guards)) : "only " + times(d);
                 add(BoardLabel::TARGET, s, them, 20 + value_of(b, s) / 50.0 + (pawn ? 0 : 6),
-                    "It's attacked " + times(a) + " and protected " + times(d) + (a > d && cheap && !(attackers & b.pieces(them, PAWN)) ? ". But a pawn protects it, so whoever takes it gives up a " + std::string(word_of(least)) + "." : ". One protector less, and it can be won."), "", attackers | guards);
+                    "It's attacked " + by + " and protected " + (a > d && cheap && least != PAWN ? held + ". But that's a pawn, so whoever takes first gives up a " + word_of(least) + "." : d == 1 && type_of(b.piece_on(lsb(guards))) == KING ? held + ", which is tied to it." : d == 1 ? held + ". Without that " + word_of(type_of(b.piece_on(lsb(guards)))) + ", it's lost." : held + ". One protector less, and it can be won."), "", attackers | guards);
             }
             for (Bitboard p = b.pieces(c); p;) {
                 const Square s = pop_lsb(p);
                 if (std::popcount(needed[s]) < 2) continue;
+                if (type_of(b.piece_on(s)) == QUEEN && !(needed[s] & ~b.pieces(PAWN))) continue;  // two pawns are no burden for a queen
                 add(BoardLabel::OVERWORKED, s, them, 38, "It has to protect " + the_pieces(b, needed[s]) + ". If it takes back on one square, the other is left alone.", "", needed[s]);
             }
         }
@@ -128,6 +138,29 @@ struct Finder {
                 }
                 if (safe) continue;
                 const bool attacked = b.is_attacked(s, them);
+                // Who could attack it with the next move? If nobody can, it's not in trouble yet.
+                std::string hunter;
+                if (!attacked) {
+                    Board at = b;
+                    if (at.side_to_move() != them && !at.in_check()) at.make_null_move();
+                    if (at.side_to_move() == them) {
+                        MoveList legal;
+                        generate_legal_moves(at, legal);
+                        int least = value_of(b, s);
+                        for (Move m : legal) {
+                            // (A king can hunt only what nothing protects.)
+                            const bool king = type_of(b.piece_on(m.from())) == KING;
+                            if (king && count_attackers(b, s, c)) continue;
+                            const int v = king ? value_of(b, s) - 1 : value_of(b, m.from());
+                            if (v >= least || m.is_capture() || !see_at_least(at, m, 0)) continue;
+                            Board then = at;
+                            then.make_move(m);
+                            if (attacks_from(then, m.to()) & square_bb(s)) least = v, hunter = "the " + piece_on_text(b, m.from()) + " can attack it from " + square_to_string(m.to());
+                        }
+                    }
+                    if (hunter.empty()) continue;
+                }
+                if (!hunter.empty()) { add(BoardLabel::TRAPPED, s, them, 34 + value_of(b, s) / 30.0, "It has no safe square to go to, and " + hunter + ".", "", square_bb(s) | (ways & ~b.occupied())); continue; }
                 add(BoardLabel::TRAPPED, s, them, 30 + value_of(b, s) / 30.0 + (attacked ? 15 : 0), ways ? "On every square that it can go to, it would be lost." : "All its ways are blocked by its own pieces.",
                     exchange(b, s, them) >= A_PAWN ? "" : "Nothing can win it yet, but one more attack on it would.", square_bb(s) | (ways & ~b.occupied()));
             }
@@ -170,10 +203,10 @@ struct Finder {
                 }
                 case PositionFact::KING: {
                     if (f.weight < 30) break;  // that it hasn't castled yet, or that pieces look its way, is nothing special
-                    const Square k = b.king_square(owner);
-                    std::string text = f.text;
-                    if (const std::size_t colon = text.find(": "); colon != std::string::npos) text = text.substr(colon + 2);
-                    add(BoardLabel::EXPOSED_KING, k, f.good, f.weight, capital(text) + ".", "", f.squares);
+                    const KingView v = king_view(b, owner);
+                    if (v.cover.empty()) break;
+                    const std::string spot = spot_text(b, v);
+                    add(BoardLabel::EXPOSED_KING, v.king, f.good, f.weight, capital(v.cover) + "." + (spot.empty() ? "" : " " + capital(spot) + "."), "", v.squares);
                     break;
                 }
                 default: break;
@@ -308,8 +341,8 @@ std::vector<Pin> pins_on(const Board& b, Color c) {
 }
 
 const char* label_name(BoardLabel::Kind k) {
-    constexpr const char* NAMES[] = {"Hanging", "Badly guarded", "Misplaced", "Target", "Pinned", "Overworked", "Trapped", "Loose", "Stuck", "Strong", "Weak pawn", "Passed pawn", "Exposed king", "Weak square",
-        "Tension", "Overextended", "Cramping", "Unstable", "Attacker", "King's guard", "Pawn break", "Future passer", "Waiting rook", "Fork square", "Lined up"};
+    constexpr const char* NAMES[] = {"Hanging", "Badly guarded", "Misplaced", "Target", "Pinned", "Overloaded", "Trapped", "Loose", "Stuck", "Strong", "Weak pawn", "Passed pawn", "Exposed king", "Weak square",
+        "Tension", "Overextended", "Cramping", "Unstable", "Attacker", "King's guard", "Pawn break", "Candidate passer", "Waiting rook", "Fork square", "Lined up"};
     static_assert(sizeof(NAMES) / sizeof(*NAMES) == std::size_t(BoardLabel::COUNT));
     return NAMES[int(k)];
 }

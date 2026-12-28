@@ -58,6 +58,7 @@ set(CORE_FILES
     src/commentary.cpp
     src/line_words.cpp
     src/sacrifice.cpp
+    src/king_view.cpp
     src/recap.cpp
     src/squares.cpp
     src/causes.cpp
@@ -159,6 +160,8 @@ add_fast_program(test_plan_story tests/test_plan_story.cpp)
 add_test(NAME plan_story COMMAND test_plan_story)
 add_fast_program(test_labels tests/test_labels.cpp)
 add_test(NAME labels COMMAND test_labels)
+add_fast_program(test_king_view tests/test_king_view.cpp)
+add_test(NAME king_view COMMAND test_king_view)
 add_fast_program(test_balance tests/test_balance.cpp)
 add_test(NAME balance COMMAND test_balance)
 add_fast_program(test_recap tests/test_recap.cpp)
@@ -205,6 +208,7 @@ add_fast_program(imbalance_fit tools/imbalance_fit.cpp)
 add_fast_program(balance_check tools/balance_check.cpp)
 add_fast_program(recap_check tools/recap_check.cpp)
 add_fast_program(sacrifice_check tools/sacrifice_check.cpp)
+add_fast_program(king_check tools/king_check.cpp)
 add_fast_program(trade_check tools/trade_check.cpp)
 add_fast_program(small_facts_check tools/small_facts_check.cpp)
 add_fast_program(best_move_check tools/best_move_check.cpp)

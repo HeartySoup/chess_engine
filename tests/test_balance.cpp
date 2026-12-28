@@ -123,22 +123,29 @@ int main() {
         CHECK(!weak.all.empty());
         const Balance king = balance_of(position("r2q1rk1/pp3p1p/8/8/8/8/PP3PPP/R2Q1RK1 w - - 0 20"));
         i = find(king, Imbalance::KING, WHITE);
-        CHECK(i && i->name == "Black's unsafe king" && has(i->detail, "no pawn covers it on the g-file"));
+        CHECK(i && i->name == "Black's exposed king on g8" && has(i->detail, "no pawn of its own is left on the g-file to hide behind"));
         const Balance lone = balance_of(position("r2qk1nr/p1p2p1p/1p1p2p1/8/8/8/PPP2PPP/R1BQK2R w - - 0 20"));
         i = find(lone, Imbalance::LONE_BISHOP, WHITE);
         CHECK(i && i->name == "White's dark-squared bishop" && (i->color & square_bb(square_from_string("f6"))) && !(i->color & square_bb(square_from_string("e6"))));
     }
 
+    {
+        // Every file with doubled pawns is named.
+        const Balance pawns = balance_of(position("r4rk1/ppp2p1p/5p2/2pNp3/2BnP3/8/PPP2PPP/R4RK1 w - - 2 13"));
+        const Imbalance* i = find(pawns, Imbalance::PAWNS, WHITE);
+        CHECK(i && i->detail == "on the c-file and the f-file");
+    }
+
     // ---- What the plan does with it ----
     {
         const std::string rooks = "r4rk1/ppp1pppp/8/8/8/8/PPP1PPPP/2KR3R w - - 0 15";
-        CHECK(use(rooks, {"Rd7"}, Imbalance::BETTER_ROOKS, WHITE) == "15. Rd7 brings the rook in");
-        CHECK(use(rooks, {"h3", "h6", "Rd7"}, Imbalance::BETTER_ROOKS, WHITE) == "then 16. Rd7 brings the rook in");
+        CHECK(use(rooks, {"Rd7"}, Imbalance::BETTER_ROOKS, WHITE) == "15. Rd7 brings the rook in on d7");
+        CHECK(use(rooks, {"h3", "h6", "Rd7"}, Imbalance::BETTER_ROOKS, WHITE) == "then 16. Rd7 brings the rook in on d7");
         CHECK(use(rooks, {"h3", "h6", "g3", "g6", "Rd7"}, Imbalance::BETTER_ROOKS, WHITE).empty());  // too far off
         CHECK(use(rooks, {"h3", "Rad8"}, Imbalance::BETTER_ROOKS, WHITE).empty());
         CHECK(use("r4rk1/ppp1pppp/8/8/8/8/PPP1PPPP/2KR3R b - - 0 15", {"Rad8"}, Imbalance::BETTER_ROOKS, WHITE) == "15... Rad8 puts a rook against it on the d-file");
         const std::string king = "r2q1rk1/pp3p1p/8/8/8/8/PP3PPP/R2Q1RK1 w - - 0 20";
-        CHECK(use(king, {"Qg4+"}, Imbalance::KING, WHITE) == "20. Qg4+ gives check");
+        CHECK(use(king, {"Qg4+"}, Imbalance::KING, WHITE) == "20. Qg4+ aims the queen at g7, right next to it");
         CHECK(use("r2q1rk1/pp3p1p/8/8/8/8/PP3PPP/R2Q1RK1 b - - 0 20", {"Qxd1", "Rfxd1"}, Imbalance::KING, WHITE) == "20... Qxd1 trades the queens, and the danger is gone");
         CHECK(use("4k3/pp3ppp/2n5/8/8/2N5/PPP2PPP/4K3 w - - 0 15", {"Nd5"}, Imbalance::MATERIAL, WHITE).empty());
         CHECK(use("4k3/1p3ppp/2n5/3N4/8/P7/1PP2PPP/4K3 w - - 0 15", {"Nb4", "Nxb4"}, Imbalance::MATERIAL, WHITE) .rfind("15. Nb4 offers to trade pieces", 0) == 0);

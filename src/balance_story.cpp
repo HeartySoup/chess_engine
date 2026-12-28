@@ -140,7 +140,7 @@ Does uses(const Step& t, const Imbalance& i) {
         }
         case Imbalance::BETTER_ROOKS:
             if (mover == ROOK && safe && !t.m.is_capture()) {
-                if (relative_rank(us, to) >= 5 && relative_rank(us, from) < 5) return {"brings the rook in"};
+                if (relative_rank(us, to) >= 5 && relative_rank(us, from) < 5) return {"brings the rook in on " + square_to_string(to)};
                 if (!(file_bb(file_of(to)) & pawns) && file_of(to) != file_of(from)) return {(file_bb(file_of(to)) & t.at.pieces(us, ROOK) & ~square_bb(from) ? "doubles the rooks on the open " : "takes the open ") + file_text(file_of(to))};
                 if (count_of(attacks_from(t.after, to) & ~t.after.pieces(us)) >= count_of(attacks_from(t.at, from) & ~t.at.pieces(us)) + 4) return {"gives the rook more to do"};
             }
@@ -150,7 +150,7 @@ Does uses(const Step& t, const Imbalance& i) {
             if ((mover == KNIGHT || mover == BISHOP) && safe && !t.m.is_capture()) {
                 if (is_outpost(t.at, us, to)) return {"puts the " + piece + " where no pawn can chase it away"};
                 if (count_of(attacks_from(t.after, to) & ~t.after.pieces(us)) >= count_of(attacks_from(t.at, from) & ~t.at.pieces(us)) + 3) return {"makes the " + piece + " stronger still"};
-                if ((t.at.attackers_to(from) & (t.at.pieces(them, KNIGHT) | t.at.pieces(them, BISHOP))) && (square_bb(from) & i.squares)) return {"doesn't let it be traded"};
+                if ((t.at.attackers_to(from) & (t.at.pieces(them, KNIGHT) | t.at.pieces(them, BISHOP))) && (square_bb(from) & i.squares)) return {"moves the " + piece + " out of reach of the " + piece_on_text(t.at, lsb(t.at.attackers_to(from) & (t.at.pieces(them, KNIGHT) | t.at.pieces(them, BISHOP)))) + ", so it can't be traded"};
             }
             return {};
         case Imbalance::BETTER_QUEEN:
@@ -186,8 +186,8 @@ Does uses(const Step& t, const Imbalance& i) {
             if ((mover == KNIGHT || mover == BISHOP) && relative_rank(us, from) == 0 && relative_rank(us, to) > 0) return {"brings out one more piece"};
             return {};
         case Imbalance::KING: {
-            if (t.after.in_check()) return {"gives check"};
-            if (mover != PAWN && mover != KING && count_of(attacks_from(t.after, to) & around(king)) >= count_of(attacks_from(t.at, from) & around(king)) + 1) return {"brings the " + piece + " closer to it"};
+            if (const Bitboard now = attacks_from(t.after, to) & king_attacks(king) & ~t.after.pieces(us), fresh = now & ~attacks_from(t.at, from); mover != PAWN && mover != KING && fresh && count_of(attacks_from(t.after, to) & around(king)) >= count_of(attacks_from(t.at, from) & around(king)) + 1)
+                return {count_of(fresh) == 1 && (fresh & t.after.pieces(them)) ? "attacks the " + piece_on_text(t.after, lsb(fresh)) + ", right next to it" : "aims the " + piece + " at " + squares_text(fresh) + ", right next to it"};
             if (mover == PAWN && std::abs(file_of(to) - file_of(king)) <= 1 && relative_rank(us, to) >= 3) return {"sends a pawn to open lines there"};
             return {};
         }
@@ -238,7 +238,7 @@ Does answers_to(const Step& t, const Imbalance& i) {
             if (takesPiece && (there & i.squares)) return {wins ? "takes " + std::string(count_of(i.squares) > 1 ? "one of them" : "it") : "trades " + std::string(count_of(i.squares) > 1 ? "one of them" : "it") + " off"};
             if (mover == PAWN && (pawn_attacks(us, to) & i.squares & ~pawn_attacks(us, from))) return {"chases the " + piece_on_text(t.at, lsb(pawn_attacks(us, to) & i.squares)) + " away"};
             if (offers(t) & i.squares) return {"offers to trade it"};
-            if ((mover == KNIGHT || mover == BISHOP) && !t.m.is_capture() && room_at(t.after, to) >= room_at(t.at, from) + 2) return {"gives the own " + std::string(word_of(mover)) + " more to do"};
+            if ((mover == KNIGHT || mover == BISHOP) && !t.m.is_capture() && room_at(t.after, to) >= room_at(t.at, from) + 2) return {"gives the own " + piece_on_text(t.at, from) + " more to do"};
             return {};
         case Imbalance::BETTER_QUEEN:
             if (takesPiece && (there & i.squares) && mover == QUEEN) return {"trades her off"};
