@@ -283,7 +283,7 @@ struct Finder {
         }
         for (Bitboard r = own; r && detail.empty();) {
             const Square s = pop_lsb(r);
-            if (!(file_bb(file_of(s)) & b.pieces(c, PAWN))) detail = "the rook on " + square_to_string(s) + " has the half-open " + file_text(file_of(s)) + ", where no " + (c == WHITE ? "white" : "black") + " pawn is in its way";
+            if (!(file_bb(file_of(s)) & b.pieces(c, PAWN))) detail = "the rook on " + square_to_string(s) + " has the half-open " + file_text(file_of(s)) + ", where no pawn of its own is in the way";
         }
         // (A few squares more are nothing that a player would notice.)
         if (detail.empty() && foe && mine < theirs + 4) return;

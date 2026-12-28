@@ -28,7 +28,7 @@ public:
         if (row) setObjectName("planLink"), setProperty("good", part.good);
         setTextFormat(Qt::RichText);
         setIndent(0);  // or Qt adds one, because of the border
-        setText((row ? "<b>" + QString::fromStdString(part.name).toHtmlEscaped().replace(" (", "</b> (") + (part.name.find(" (") == std::string::npos ? "</b>" : "") + (part.text.empty() ? QString() : QString::fromUtf8(" \u2192 ")) : QString()) + moves_in_bold(part.text));
+        setText((row ? "<b>" + QString::fromStdString(part.name).toHtmlEscaped().replace(" (", "</b> (") + (part.name.find(" (") == std::string::npos ? "</b>" : "") + (part.text.empty() ? QString() : part.leads ? QString::fromUtf8(" \u2192 ") : QString(": ")) : QString()) + moves_in_bold(part.text));
     }
 
     // Qt takes the room at the sides off twice, and then leaves an empty row.

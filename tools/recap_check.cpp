@@ -147,7 +147,7 @@ int main(int argc, char** argv) {
                 const GamePlan& plan = p.plan();
                 const Recap told = tell_recap(raw, &student.result(), &plan);
                 std::string text;
-                for (const Recap::Part& part : told.parts) if (part.kind == Recap::Part::PLAN) text = part.text;
+                for (const Recap::Part& part : told.parts) if (part.kind == Recap::Part::PLAN) text += (text.empty() ? "" : "\n    ") + (part.name.empty() ? "" : part.name + ": ") + part.text;
                 sf.forget();
                 std::vector<std::vector<Move>> played;
                 if (!text.empty()) played = {played_by(sf, b, Move()), played_by(sf, b, raw.line[0])};

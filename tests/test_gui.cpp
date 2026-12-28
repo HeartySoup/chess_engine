@@ -408,7 +408,7 @@ static void plan_test(Ui& ui, bool first = true, bool second = true) {
     print("A rook up"); shown_whole("A rook up"); ui.picture("plan_rook_up");
     CHECK(headline() == "Stop the threat first: 19... Nxe3"); CHECK(stands("You're up a rook for two pawns, and you're completely winning."));
     CHECK(says("What White wants", "20. Rf1+")); CHECK(says("The best move now", "20. Rf1+")); CHECK(says("The best move now", "From there the knight covers f1")); CHECK(says("The best move now", "20... Nxf1"));
-    CHECK(says("What's on the board", "Up a rook for two pawns \u2192 trade pieces")); CHECK(says("The best move now", "19... Nxe3 does exactly that"));
+    CHECK(!says("What's on the board", "trade pieces")); CHECK(says("The best move now", "Up a rook for two pawns \u2192 19... Nxe3 trades pieces, and that's what you want"));
     // The order to think in: the board, what they want, and then the move.
     {
         QStringList order;
@@ -622,7 +622,7 @@ static void cards_test(Ui& ui) {
     auto* tabs = ui.window.findChild<QTabWidget*>();
     tabs->setCurrentWidget(panel);
     std::mt19937 random(1);
-    int cut = 0, scrolled = 0, shown = 0;
+    int cut = 0, scrolled = 0, shown = 0, without = 0;
     const QSize size = ui.window.size();
     for (int round = 0; round < 100; ++round) {
         Recap recap;
@@ -636,6 +636,7 @@ static void cards_test(Ui& ui) {
         some(Recap::Part::STAND, Recap::BOARD, 1, "You're up the exchange (a rook for a knight), but don't get carried away: Black's knights are better, and your king isn't safe: no pawn covers it on the f-file and the g-file.");
         for (int n = int(random() % 5); n > 0; --n) {
             recap.parts.push_back({random() % 2 ? Recap::Part::LINK : Recap::Part::NOTICE, Recap::BOARD, random() % 5 ? "open the position up: two bishops love long diagonals." : "", square_bb(Square(27)), recap.line});
+            recap.parts.back().leads = random() % 2;
             recap.parts.back().name = random() % 2 ? "Your two bishops (Black has only one)" : "Up a rook & <two> pawns"; recap.parts.back().good = random() % 2;
         }
         if (random() % 2) some(Recap::Part::WISH, "What Black wants", 1, "Nothing you have to stop right now. With a free move, Black would play **6... O-O**, which brings the king to safety.");
@@ -645,13 +646,18 @@ static void cards_test(Ui& ui) {
             recap.parts.push_back({Recap::Part::USE, Recap::BEST, "**6. d4** opens lines for the bishops.", square_bb(Square(27)), recap.line});
             recap.parts.back().name = "Your two bishops";
         }
-        some(Recap::Part::PLAN, "The longer plan", 1, "Nothing is on fire, so think longer term. Put pressure on the half-open d-file. Your knight on b1 goes to d5 by way of c3, where no pawn can chase it away any more.");
+        if (random() % 2) {
+            const char* ROWS[][2] = {{"", "Push your pawn to d5, against White's pawn on c4. First **6. d4**, then **7. d5**."}, {"Why here", "The pawn on c4 is doubled, and no other pawn can protect it, so White's pieces have to. Right now only the queen on d3 protects it."},
+                {"What it changes", "White has to decide. If White takes with the c-pawn, the way is open for **14... Bxd3**, which wins the queen on d3. If White takes with the e-pawn, you take back with the e-pawn, and that pawn attacks c4 again. If the pawn stays, you take on c4 and win a pawn."}};
+            for (const auto& row : ROWS) recap.parts.push_back({Recap::Part::PLAN, "The longer plan", row[1], square_bb(Square(27)), {}}), recap.parts.back().name = row[0];
+        }
         some(Recap::Part::NEXT, Recap::GOES_ON, 1, "Black's best answer is **6... exd4**, and then you play **7. e5**, which attacks the knight on f6. Black answers **7... Ne4**, and you go on with **8. Nxd4**.");
         some(Recap::Part::ALTERNATIVE, "Looks good, but fails", 2, "Taking the knight on c6 with **6. Bxc6** looks natural. But then Black has **6... dxc6**, which takes back. And your advantage is gone: it would be about equal.");
         some(Recap::Part::LESSON, "Remember", 1, "Before you grab something, ask what the other side would play next.");
         for (int n = int(random() % 3); n > 0; --n) { panel->show_progress(0.5); for (int k = int(random() % 3); k > 0; --k) QCoreApplication::processEvents(); }
         if (random() % 4 == 0) { ui.window.resize(1000 + int(random() % 900), 700 + int(random() % 300)); QCoreApplication::processEvents(); }
-        const int needed = int(std::count_if(recap.parts.begin(), recap.parts.end(), [](const Recap::Part& p) { return p.kind == Recap::Part::THREAT || p.kind == Recap::Part::PLAN || p.kind == Recap::Part::MOVE; }));
+        const int needed = int(std::count_if(recap.parts.begin(), recap.parts.end(), [](const Recap::Part& p) { return p.kind == Recap::Part::THREAT || (p.kind == Recap::Part::PLAN && p.name.empty()) || p.kind == Recap::Part::MOVE; }));
+        const int reasons = int(std::count_if(recap.parts.begin(), recap.parts.end(), [](const Recap::Part& p) { return p.kind == Recap::Part::PLAN && !p.name.empty(); }));
         panel->show_recap(recap, random() % 3 == 0, random() % 4 ? "" : "The engine likes 6. Re1 better now. Thinking it through again...");
         panel->show_planning(0.5);
         for (int k = int(random() % 3); k > 0; --k) QCoreApplication::processEvents();
@@ -664,10 +670,13 @@ static void cards_test(Ui& ui) {
         const bool long_ = panel->findChild<QScrollArea*>()->verticalScrollBar()->maximum() > 0;
         scrolled += long_ && told > needed;
         CHECK(told >= needed);
+        // The plan's reasons only go once the wish and all that the best move uses are gone.
+        const auto on_show = [&](const char* what) { for (QLabel* l : panel->findChildren<QLabel*>()) if (l->isVisible() && (l->objectName() == "planPart" || l->objectName() == "planLink") && l->text().contains(what)) return true; return false; };
+        if (reasons && !on_show("What it changes")) { ++without; CHECK(!on_show("With a free move") && !on_show("Remember") && !on_show("opens lines for the bishops")); }
         ++shown;
     }
     ui.window.resize(size); run_for(50);
-    std::printf("%d of %d recaps were cut off, %d too long\n", cut, shown, scrolled);
+    std::printf("%d of %d recaps were cut off, %d too long, %d without the plan's reasons\n", cut, shown, scrolled, without);
     CHECK(cut == 0); CHECK(scrolled == 0);
 }
 

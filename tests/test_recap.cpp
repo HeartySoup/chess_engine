@@ -15,6 +15,7 @@
 #include "line_words.h"
 #include "movegen.h"
 #include "notation.h"
+#include "plan_why.h"
 #include "recap.h"
 #include "setup.h"
 #include "words.h"
@@ -62,16 +63,18 @@ static void check_words(const Recap& r) {
         if (now < stage) { std::printf("FAIL order: [%s] %s\n   in %s\n", p.heading.c_str(), p.text.c_str(), r.start.fen().c_str()); ++failures; }
         stage = now;
         // Nothing is answered that wasn't seen first.
-        if (p.kind == P::USE) CHECK(std::any_of(r.parts.begin(), r.parts.end(), [&](const P& q) { return (q.kind == P::LINK || q.kind == P::NOTICE) && q.name.rfind(p.name, 0) == 0; }));
-        // Whoever asks gets an answer.
-        if (has(p.text, "gift or trap?")) CHECK(std::any_of(r.parts.begin(), r.parts.end(), [&](const P& q) { return q.answers && q.moves[0] == p.moves[0]; }));
+        // (What you're up or down is said in the first sentence.)
+        if (p.kind == P::USE && p.name.rfind("Up ", 0) && p.name.rfind("Down ", 0)) CHECK(std::any_of(r.parts.begin(), r.parts.end(), [&](const P& q) { return (q.kind == P::LINK || q.kind == P::NOTICE) && q.name.rfind(p.name, 0) == 0; }));
+        // The board only has what is there: no move, and nothing to do about it.
+        if (p.kind == P::LINK) CHECK(p.text.empty());
+        if (p.kind == P::NOTICE && !p.leads && p.name.find("last move") == std::string::npos) { if (has(p.text, "**") || has(p.text, "look for") || has(p.text, "always ")) { std::printf("FAIL board: %s: %s\n", p.name.c_str(), p.text.c_str()); ++failures; } }
     }
     CHECK(!r.title.empty()); CHECK(!has(r.title, "**"));
     for (const Recap::Part& p : r.parts) {
         const std::string& t = p.text;
         // A row has a name, and only a row.
         const bool row = p.kind == Recap::Part::LINK || p.kind == Recap::Part::NOTICE || p.kind == Recap::Part::USE;
-        CHECK(row == !p.name.empty()); CHECK(!has(p.name, "**"));
+        CHECK(row == !p.name.empty() || p.kind == Recap::Part::PLAN); CHECK(!has(p.name, "**"));
         if (row && t.empty()) continue;  // only seen: what the move does about it comes later
         const char end = t.empty() ? ' ' : t.back();
         std::size_t stars = 0;
@@ -131,10 +134,10 @@ int main() {
         check_words(told);
         // What follows from having more, and that the move does it.
         CHECK(!has(text(told, Recap::Part::LESSON), "trade pieces"));  // (the row says it already)
-        const Recap::Part* row = part(told, Recap::Part::LINK);
-        CHECK(row && row->good);
-        if (row) { SAME(row->name, "Up a rook for two pawns"); CHECK(has(row->text, "trade pieces: ")); CHECK(!has(row->text, "Nxe3")); }
-        CHECK(has(text(told, Recap::Part::USE), "**19... Nxe3** does exactly that: it trades pieces."));
+        const Recap::Part* row = part(told, Recap::Part::USE);
+        CHECK(row && row->good); CHECK(!part(told, Recap::Part::LINK)); CHECK(has(text(told, Recap::Part::STAND), "You're up a rook for two pawns"));
+        if (row) { SAME(row->name, "Up a rook for two pawns"); CHECK(row->leads); }
+        CHECK(has(text(told, Recap::Part::USE), "**19... Nxe3** trades pieces, and that's what you want: the fewer White has left, the harder it is to fight back."));
         int steps = 0;
         while (shorten(told) && steps < 20) ++steps, check_words(told);
         CHECK(steps < 20); CHECK(part(told, Recap::Part::STAND) && part(told, Recap::Part::THREAT) && part(told, Recap::Part::MOVE)); CHECK(told.parts.size() == 3);
@@ -182,7 +185,7 @@ int main() {
         // Down the exchange, and still a trade: that is said, not hidden.
         const Recap told = tell_recap(r, nullptr, nullptr);
         check_words(told);
-        CHECK(has(text(told, Recap::Part::LINK), "avoid trades, and keep your pieces active")); CHECK(has(text(told, Recap::Part::USE), "normally you'd avoid trades, but here **22. Bxe7** is still the best move.")); CHECK(part(told, Recap::Part::LINK) && !part(told, Recap::Part::LINK)->good);
+        CHECK(has(text(told, Recap::Part::USE), "normally you'd avoid trades, but here **22. Bxe7** is still the best move.")); CHECK(part(told, Recap::Part::USE) && !part(told, Recap::Part::USE)->good);
     });
 
     // ---- Tactics, mates, and nothing to choose ----
@@ -247,16 +250,19 @@ int main() {
         }
         const Recap told = tell_recap(r, &why, &plan);
         check_words(told);
-        CHECK(has(text(told, Recap::Part::PLAN), "One good plan: use the weak square e5. No black pawn can guard e5 any more. Your knight on f3 goes to e5.")); SAME(told.title, r.title);
+        SAME(told.title, r.title);
         // A piece that goes somewhere else in the line isn't told about, and without any there's no plan.
         plan.themes[0].roles[0].moves = {Move(r.line[0].from(), Square(r.line[0].to() ^ 7))};
-        CHECK(!part(tell_recap(r, &why, &plan), Recap::Part::PLAN));
+        { const Recap other = tell_recap(r, &why, &plan); CHECK(part(other, Recap::Part::PLAN) && part(other, Recap::Part::PLAN)->heading == "The plan"); }
         {
             const auto first = std::find_if(told.parts.begin(), told.parts.end(), [](const Recap::Part& p) { return p.kind == Recap::Part::LINK; });
             CHECK(told.parts.end() - first > 2);
-            SAME(first[0].name, "Your two bishops (Black has none)"); CHECK(first[0].good); SAME(first[0].text, "open the position up: two bishops love long diagonals.");
-            // Only one row without anything the line does for it.
-            CHECK(first[1].kind != Recap::Part::LINK); CHECK(!part(told, Recap::Part::USE));
+            SAME(first[0].name, "Your two bishops (Black has none)"); CHECK(first[0].good); CHECK(!part(told, Recap::Part::USE));
+            // What to do with them comes later, and only if there's no better plan.
+            CHECK(!has(text(told, Recap::Part::PLAN), "two bishops love"));
+            const Recap without = tell_recap(r, &why, nullptr);
+            const Recap::Part* todo = part(without, Recap::Part::PLAN);
+            CHECK(todo && todo->leads); if (todo) { SAME(todo->name, "Your two bishops"); SAME(todo->text, "open the position up: two bishops love long diagonals."); SAME(todo->heading, "The plan"); }
         }
         r.quiet = false;
         CHECK(!part(tell_recap(r, nullptr, &plan), Recap::Part::PLAN));
@@ -271,17 +277,78 @@ int main() {
             one.reasons = {reason};
             const Recap after = tell_recap(r, &one, nullptr);
             const std::string move = text(after, Recap::Part::MOVE);
-            return text(after, Recap::Part::LINK) + text(after, Recap::Part::USE) + "|" + move.substr(std::min(before.size(), move.size()));
+            return text(after, Recap::Part::USE) + text(after, Recap::Part::PLAN) + "|" + move.substr(std::min(before.size(), move.size()));
         };
         if (!part(r, Recap::Part::THREAT) && before.size() < 200) {
             const std::string open = "open the position up: two bishops love long diagonals.", king = "bring the queen and a rook to the open lines in front of it.", bold = "**" + name + "**";
-            SAME(linked(Imbalance::BISHOP_PAIR, WHITE, name + " opens lines for the bishops", ""), open + bold + " opens lines for the bishops.|");
-            SAME(linked(Imbalance::BISHOP_PAIR, WHITE, "then " + name + " opens lines for the bishops", ""), open + "then " + bold + " opens lines for the bishops.|");
-            SAME(linked(Imbalance::BISHOP_PAIR, BLACK, name + " trades one of them off", ""), "trade one of them off, or keep the position closed." + bold + " trades one of them off.|");
+            SAME(linked(Imbalance::BISHOP_PAIR, WHITE, name + " opens lines for the bishops", ""), bold + " opens lines for the bishops.|");
+            SAME(linked(Imbalance::BISHOP_PAIR, WHITE, "then " + name + " opens lines for the bishops", ""), std::string("then ")  + bold + " opens lines for the bishops.|");
+            SAME(linked(Imbalance::BISHOP_PAIR, BLACK, name + " trades one of them off", ""), bold + " trades one of them off.|");
             SAME(linked(Imbalance::BISHOP_PAIR, WHITE, "", "with a knight instead of the bishop, " + name + " wouldn't be good"), open + "| And it only works because of your two bishops: with a knight instead of the bishop, it wouldn't be good.");
             SAME(linked(Imbalance::KING, WHITE, "", "without the queens, " + name + " wouldn't be good"), king + "| It only works with the queens on the board, though: without them, it wouldn't be good.");
             SAME(linked(Imbalance::PAWNS, BLACK, "", ""), "protect it, or get rid of it by trading pawns.|");
         } else { std::printf("FAIL: the example has changed: %s\n", before.c_str()); ++failures; }
+    });
+
+    // ---- The longer plan: what, why, and what it changes ----
+    jobs.emplace_back([] {
+        const auto why = [](const char* fen, IdeaKind kind, std::vector<const char*> line, std::size_t which, const char* title = "") {
+            GamePlan plan;
+            plan.start = position(fen), plan.side = plan.start.side_to_move(), plan.purpose = 0;
+            Board b = plan.start;
+            std::string error;
+            for (const char* san : line) { const Move m = parse_san(b, san, error); CHECK(!m.is_null()); plan.line.push_back(m); b.make_move(m); }
+            Idea idea;
+            idea.kind = kind; idea.moves = {plan.line[which]};
+            plan.ideas = {idea};
+            PlanStory story;
+            story.about = PlanStory::IDEA; story.title = title;
+            return why_plan(plan, story, plan.line);
+        };
+        // A pawn break: each way to take is another story, and so is leaving it.
+        const PlanWhy lever = why("r2q1rk1/pbpp1pp1/1p2pn1p/8/2PPP3/P1PQ1PN1/6PP/R1B2RK1 b - - 2 12", IdeaKind::PAWN_BREAK, {"Ba6", "Re1", "d5", "exd5", "exd5"}, 2);
+        SAME(lever.goal, "Push your pawn to d5, against White's pawn on c4.");
+        SAME(lever.why, "The pawn on c4 is doubled, and no other pawn can protect it, so White's pieces have to. Right now only the queen on d3 protects it.");
+        SAME(lever.gain, "White has to decide. If White takes with the c-pawn, the way is open for **14... Bxd3**, which wins the queen on d3. If White takes with the e-pawn, you take back with the e-pawn, and that pawn attacks c4 again. If the pawn stays, you take on c4 and win a pawn.");
+        CHECK(lever.wins.size() == 2);
+        // The same if the line doesn't get to it: the best move still comes first.
+        {
+            GamePlan plan;
+            plan.start = position("r2q1rk1/pbpp1pp1/1p2pn1p/8/2PPP3/P1PQ1PN1/6PP/R1B2RK1 b - - 2 12"), plan.side = BLACK, plan.purpose = 0;
+            std::string error;
+            plan.line = {parse_san(plan.start, "Ba6", error)};
+            Idea idea;
+            idea.kind = IdeaKind::PAWN_BREAK; idea.moves = {parse_san(plan.start, "d5", error)};
+            plan.ideas = {idea};
+            PlanStory story;
+            story.about = PlanStory::IDEA;
+            const PlanWhy w = why_plan(plan, story, plan.line);
+            CHECK(has(w.gain, "**14... Bxd3**, which wins the queen on d3"));
+        }
+        // Nothing is won if the pawn is taken back.
+        const PlanWhy trade = why("rnbqkbnr/pp3ppp/2p1p3/3p4/3PP3/2N5/PPP2PPP/R1BQKBNR b KQkq - 0 4", IdeaKind::PAWN_BREAK, {"c5"}, 0);
+        CHECK(!has(trade.gain, "wins")); CHECK(has(trade.gain, "White"));
+        // Castling: which pawns the king gets in front of it.
+        const PlanWhy castle = why("r1bqk2r/pppp1ppp/2n2n2/2b1p3/2B1P3/2N2N2/PPPP1PPP/R1BQK2R w KQkq - 6 5", IdeaKind::CASTLE, {"O-O"}, 0);
+        SAME(castle.goal, "Castle."); SAME(castle.how, "**5. O-O** does that."); CHECK(has(castle.gain, "On g1 the king stands behind the pawns on f2, g2 and h2, and with the same move your rook gets to f1."));
+        // A rook on a file: is it open, and who has it?
+        const PlanWhy file = why("r4rk1/ppp2ppp/8/8/8/8/PPP2PPP/R4RK1 w - - 0 15", IdeaKind::OPEN_FILE, {"Rad1"}, 0, "Take the open d-file");
+        SAME(file.goal, "Take the open d-file."); CHECK(has(file.why, "no pawns on it") && has(file.why, "Black has no rook on it yet")); CHECK(!file.gain.empty());
+        // The king stays at home as long as their queen is there. (It was mated in this one.)
+        for (const char* fen : {"3k4/8/2p1p2p/p3b3/8/6PP/2q2P2/6K1 w - - 0 30", "3k4/8/2p1p2p/p3b3/8/6PP/5P2/6K1 w - - 0 30"}) {
+            GamePlan plan;
+            plan.start = position(fen), plan.side = WHITE;
+            std::string error;
+            plan.line = {parse_san(plan.start, "Kg2", error)};
+            Theme walk{};
+            walk.kind = Theme::KING_WALK; walk.side = WHITE; walk.title = "Bring the king into the game";
+            plan.themes = {walk};
+            PlanStory story;
+            story.about = PlanStory::TARGET; story.title = walk.title;
+            CHECK(why_plan(plan, story, plan.line).goal.empty() == has(fen, "2q2P2"));
+        }
+        // Whatever the kind, there's a goal, and something changes.
+        for (const PlanWhy& w : {lever, trade, castle, file}) { CHECK(!w.goal.empty() && !w.why.empty() && !w.gain.empty() && !w.how.empty()); CHECK(w.gain.back() == '.' && w.why.back() == '.'); }
     });
 
     // ---- What is said about a king has to be there to see ----
@@ -437,7 +504,7 @@ int main() {
         if (!r.traps) for (const Recap::Part& p : r.parts) std::printf("  [%s] %s: %s\n", p.heading.c_str(), p.name.c_str(), p.text.c_str());
         // First what is seen: their last move, and the bishop. It's a trap, and the recap says why.
         CHECK(r.parts.size() > 3 && r.parts[1].name == "White's last move" && has(r.parts[1].text, "**18. Bh6** "));
-        CHECK(r.parts.size() > 3 && r.parts[2].name == "White's bishop on h6 can be taken" && has(r.parts[2].text, "gift or trap? What follows **18... gxh6**?"));
+        CHECK(r.parts.size() > 3 && r.parts[2].name == "White's bishop on h6 can be taken" && has(r.parts[2].text, "it looks free, as "));
         CHECK(r.traps == square_bb(square_from_string("h6")));
         const auto why = std::find_if(r.parts.begin(), r.parts.end(), [](const Recap::Part& p) { return p.answers; });
         CHECK(why != r.parts.end() && has(why->text, "**18... gxh6** grabs the bishop on h6") && has(why->text, "**19. Rxf7**"));

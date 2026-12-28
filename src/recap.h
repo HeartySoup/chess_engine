@@ -126,12 +126,16 @@ struct Recap {
         Bitboard squares = 0;      // to show on the board
         std::vector<Move> moves;
         // WISH: what they would like to do, if there is no threat (THREAT).
-        // LINK: what is on the board ("Your two bishops"), whether that's good
-        // for "you", and in `text` the plan that comes from it.
-        // NOTICE: the same for what else there is to see, and to ask yourself.
-        // USE: what the best line does about one of those two.
+        // LINK: what is on the board ("Your two bishops"), and whether that's
+        // good for "you". Only what is there: what to do about it comes later.
+        // NOTICE: the same for what else there is to see; `text` says what
+        // exactly is true about it.
+        // USE: what the best move does about one of those two.
+        // PLAN: with a name it's one part of the plan ("Why here"), or, if it
+        // `leads`, what to do later on about something that was seen.
         std::string name = {};
         bool good = true;
+        bool leads = false;        // the text follows from the name: an arrow goes between them
         bool answers = false;      // ALTERNATIVE: a question that a NOTICE asks
     };
     static constexpr const char* GOES_ON = "How it could go";  // the heading of NEXT
@@ -150,6 +154,7 @@ struct Recap {
     Move trade;                    // for whoever is well ahead: a trade that is about as good as the best move
     bool left = false;             // the best move uses what their last move left alone
     Bitboard traps = 0;            // pieces that look free, but taking them is bad
+    std::vector<std::vector<Move>> planWins;  // what the longer plan says will be won: see plan_why.h
     std::vector<Idea> planIdeas;   // what "The plan" is about if it has no target: for recap_check
 };
 
