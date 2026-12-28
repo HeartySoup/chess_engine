@@ -177,7 +177,7 @@ void BoardStudent::try_captures() {
         for (Bitboard p = start.pieces(owner) & ~start.pieces(KING); p;) {
             const Square s = pop_lsb(p);
             if (!start.is_attacked(s, c)) continue;
-            const int count = exchange(start, s, c);
+            const int count = exchange_on_paper(start, s, c);
             const bool looksWon = count >= A_PAWN;
             // The cheapest piece of each kind takes it.
             std::vector<Move> takes;
@@ -279,7 +279,7 @@ void BoardStudent::try_squares() {
             if (t == PAWN || t == KING || m.is_capture() || relative_rank(c, s) < 3 || (told & square_bb(s))) continue;
             Board after = at;
             after.make_move(m);
-            if (exchange(after, s, them) < A_PAWN) continue;
+            if (exchange_on_paper(after, s, them) < A_PAWN) continue;
             // Which of the pieces that guard it are pinned (still), and is it safe but for them?
             Bitboard bound = 0;
             Pin pin{};
@@ -288,7 +288,7 @@ void BoardStudent::try_squares() {
                 bound |= square_bb(p.piece);
                 pin = p;
             }
-            if (!bound || exchange(after, s, them, bound) >= A_PAWN) continue;
+            if (!bound || exchange_on_paper(after, s, them, bound) >= A_PAWN) continue;
             const auto gain = [&](int nodes) { return worth(after, c, nodes) - worth(waits, c, nodes); };
             if (gain(QUICK) < 0 || gain(SURE) < 0) continue;
             told |= square_bb(s);

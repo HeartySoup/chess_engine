@@ -43,7 +43,7 @@ struct Finder {
         Bitboard lost = 0;
         for (Bitboard t = attacks_from(b, guard) & b.pieces(own) & ~b.pieces(KING) & ~line; t;) {
             const Square s = pop_lsb(t);
-            if (exchange(b, s, opposite(own)) < A_PAWN && exchange(b, s, opposite(own), square_bb(guard)) >= A_PAWN) lost |= square_bb(s);
+            if (exchange_on_paper(b, s, opposite(own)) < A_PAWN && exchange_on_paper(b, s, opposite(own), square_bb(guard)) >= A_PAWN) lost |= square_bb(s);
         }
         return lost;
     }
@@ -78,16 +78,16 @@ struct Finder {
                         add(BoardLabel::LOOSE, s, them, 12 + value_of(b, s) / 100.0, "Nothing protects it, and nothing attacks it yet.");
                     continue;
                 }
-                if (exchange(b, s, them) >= A_PAWN) continue;  // whether it can really be won has to be tried out
+                if (exchange_on_paper(b, s, them) >= A_PAWN) continue;  // whether it can really be won has to be tried out
                 for (Bitboard g = guards; g;) {
                     const Square guard = pop_lsb(g);
-                    if (exchange(b, s, them, square_bb(guard)) >= A_PAWN) needed[guard] |= square_bb(s);
+                    if (exchange_on_paper(b, s, them, square_bb(guard)) >= A_PAWN) needed[guard] |= square_bb(s);
                 }
                 // One attacker more (a knight, say), or one protector less.
                 const int a = std::popcount(attackers), d = std::popcount(guards);
                 if (a < d || !d) continue;
                 bool falls = false;
-                for (Bitboard g = guards; g && !falls;) falls = exchange(b, s, them, square_bb(pop_lsb(g))) >= A_PAWN;
+                for (Bitboard g = guards; g && !falls;) falls = exchange_on_paper(b, s, them, square_bb(pop_lsb(g))) >= A_PAWN;
                 if (!falls) continue;
                 PieceType least = QUEEN;
                 for (PieceType t : {ROOK, BISHOP, KNIGHT, PAWN}) if (attackers & b.pieces(them, t)) least = t;
@@ -98,7 +98,7 @@ struct Finder {
                 // A piece that hasn't moved yet is no target for a bishop: that's just a trade.
                 if (a == 1 && relative_rank(c, s) == 0 && (type_of(b.piece_on(s)) == KNIGHT || type_of(b.piece_on(s)) == BISHOP) && least != PAWN && value_of(b, lsb(attackers)) >= value_of(b, s)) continue;
                 // The attacker can just be taken: nothing to fear then.
-                if (a == 1 && b.side_to_move() == c && exchange(b, lsb(attackers), c) >= A_PAWN) continue;
+                if (a == 1 && b.side_to_move() == c && exchange_on_paper(b, lsb(attackers), c) >= A_PAWN) continue;
                 const std::string by = a == 1 ? "by the " + piece_on_text(b, lsb(attackers)) : times(a), held = d == 1 ? "only by the " + piece_on_text(b, lsb(guards)) : "only " + times(d);
                 add(BoardLabel::TARGET, s, them, 20 + value_of(b, s) / 50.0 + (pawn ? 0 : 6),
                     "It's attacked " + by + " and protected " + (a > d && cheap && least != PAWN ? held + ". But that's a pawn, so whoever takes first gives up a " + word_of(least) + "." : d == 1 && type_of(b.piece_on(lsb(guards))) == KING ? held + ", which is tied to it." : d == 1 ? held + ". Without that " + word_of(type_of(b.piece_on(lsb(guards)))) + ", it's lost." : held + ". One protector less, and it can be won."), "", attackers | guards);
@@ -162,7 +162,7 @@ struct Finder {
                 }
                 if (!hunter.empty()) { add(BoardLabel::TRAPPED, s, them, 34 + value_of(b, s) / 30.0, "It has no safe square to go to, and " + hunter + ".", "", square_bb(s) | (ways & ~b.occupied())); continue; }
                 add(BoardLabel::TRAPPED, s, them, 30 + value_of(b, s) / 30.0 + (attacked ? 15 : 0), ways ? "On every square that it can go to, it would be lost." : "All its ways are blocked by its own pieces.",
-                    exchange(b, s, them) >= A_PAWN ? "" : "Nothing can win it yet, but one more attack on it would.", square_bb(s) | (ways & ~b.occupied()));
+                    exchange_on_paper(b, s, them) >= A_PAWN ? "" : "Nothing can win it yet, but one more attack on it would.", square_bb(s) | (ways & ~b.occupied()));
             }
         }
     }
@@ -224,7 +224,7 @@ struct Finder {
             for (Bitboard p = own; p;) {
                 const Square s = pop_lsb(p);
                 const bool passed = is_passed(b, c, s), held = (guarded & square_bb(s)) != 0;
-                if (const Bitboard foes = pawn_attacks(c, s) & b.pieces(them, PAWN); foes && exchange(b, s, them) < A_PAWN)
+                if (const Bitboard foes = pawn_attacks(c, s) & b.pieces(them, PAWN); foes && exchange_on_paper(b, s, them) < A_PAWN)
                     add(BoardLabel::TENSION, s, them, 20, "It and the " + piece_on_text(b, lsb(foes)) + " can take each other.", "", foes);
                 if (relative_rank(c, s) >= 4 && !passed) {
                     if (!held) add(BoardLabel::OVEREXTENDED, s, them, 25, "It's far ahead, and no pawn protects it.");
@@ -397,7 +397,7 @@ std::string paper_guard(const Board& b, Square s, Bitboard* squares) {
     const Bitboard guards = b.attackers_to(s) & b.pieces(owner);
     for (const Pin& p : pins_on(b, owner)) {
         if (!(guards & square_bb(p.piece)) || (line_bb(p.by, p.behind) & square_bb(s))) continue;
-        if (exchange(b, s, them) >= A_PAWN || exchange(b, s, them, square_bb(p.piece)) < A_PAWN) continue;
+        if (exchange_on_paper(b, s, them) >= A_PAWN || exchange_on_paper(b, s, them, square_bb(p.piece)) < A_PAWN) continue;
         if (squares) *squares |= square_bb(p.piece) | square_bb(p.by) | square_bb(p.behind);
         return "The " + piece_on_text(b, p.piece) + " seems to protect it, but it's pinned to the " + piece_on_text(b, p.behind) + " by the " + piece_on_text(b, p.by) + ".";
     }

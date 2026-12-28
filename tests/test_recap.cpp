@@ -380,6 +380,30 @@ int main() {
         for (const Recap::Part& p : trade.parts) CHECK(!has(p.text, "which wins the bishop on f5"));
     });
     jobs.emplace_back([] {
+        // A quiet answer: what it threatens is the reason, not where the pawn comes from.
+        const Recap r = recap(position("rn1qkb1r/1b1p1ppp/p3pn2/2pP4/1P2P3/2N5/BPP2PPP/R1BQK1NR b KQkq - 0 8"), 1);
+        check_words(r);
+        bool seen = false;
+        for (const Recap::Part& p : r.parts)
+            if (p.kind == Recap::Part::ALTERNATIVE && has(p.text, "**8... exd5**")) seen = has(p.text, "White has **9. e5**. The threat is **10. exf6**, which wins the knight on f6");
+        CHECK(seen);
+    });
+    jobs.emplace_back([] {
+        // The queen isn't offered: the pawn that seems to protect the knight is pinned.
+        const Recap r = recap(position("2kr1br1/p1p4p/1P2pp1p/7q/1P1P4/2PQNN2/5PPP/R4RK1 b - - 0 20"), 1);
+        check_words(r);
+        if (r.line[0].to() == square_from_string("f3")) CHECK(has(text(r, Recap::Part::MOVE), "The pawn on g2 can't take back: the rook on g8 pins it to the king.") && !has(text(r, Recap::Part::MOVE), "offers"));
+    });
+    jobs.emplace_back([] {
+        // What is lost comes with the moves that lose it.
+        const Recap r = recap(position("rnbq1rk1/pp2bpp1/5n1p/3pp3/2B5/P1NP1N1P/1PP2PP1/R1BQ1RK1 w - - 0 10"), 1);
+        check_words(r);
+        bool seen = false;
+        for (const Recap::Part& p : r.parts)
+            if (p.kind == Recap::Part::ALTERNATIVE && has(p.text, "**10. Nxd5**")) seen = has(p.text, "After **11. ") && has(p.text, "you're down a knight");
+        CHECK(seen);
+    });
+    jobs.emplace_back([] {
         // The threat had a point, and the best move takes it away.
         const Recap r = recap(position("2k1rb1r/ppP2p1p/2b4p/8/2B5/5NR1/PPP3KP/RN1n4 w - - 0 19"), 1);
         check_words(r);

@@ -134,6 +134,10 @@ int main() {
     CHECK(exchange(position("4k3/8/8/4p3/8/5N2/8/4K3 w - - 0 1"), at("e5"), WHITE) == 100);
     // A rook behind a rook counts too; and a pawn may take first.
     CHECK(exchange(position("3rk3/8/8/3n4/8/8/3R4/3RK3 w - - 0 1"), at("d5"), WHITE) == 300);
+    // The pawn on g2 is pinned: it takes back only on paper. On its line it may take.
+    CHECK(exchange(position("4k1r1/8/8/8/8/5q2/6P1/6K1 w - - 0 1"), at("f3"), WHITE) == 0);
+    CHECK(exchange_on_paper(position("4k1r1/8/8/8/8/5q2/6P1/6K1 w - - 0 1"), at("f3"), WHITE) > 800);
+    CHECK(exchange(position("4k1r1/8/8/8/8/8/6R1/6K1 w - - 0 1"), at("g8"), WHITE) > 0);
     CHECK(exchange(position("3rk3/3r4/8/3n4/8/8/3R4/3RK3 w - - 0 1"), at("d5"), WHITE) == 0);
     CHECK(exchange(position("3rk3/8/8/3n4/2P5/8/8/4K3 w - - 0 1"), at("d5"), WHITE) == 200);
     // The king can't take what is protected.

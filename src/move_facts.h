@@ -56,5 +56,8 @@ std::string arrival_text(const Board& now, const Board& there, Square s);
 // them. 0 if it's better not to. The pieces in `without` don't join in: pinned
 // ones, or to see what depends on them.
 int exchange(const Board& b, Square s, Color by, Bitboard without = 0);
+// The same as it looks at first sight: a piece that is pinned to its king takes
+// back, too. Where the two differ, something is protected only on paper.
+int exchange_on_paper(const Board& b, Square s, Color by, Bitboard without = 0);
 // The pieces and pawns of `c` that the other side could win at once that way.
 Bitboard loose_pieces(const Board& b, Color c);

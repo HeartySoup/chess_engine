@@ -46,7 +46,7 @@ Found what_it_does(const Step& t, const BoardLabel& l) {
         if (l.good == them) {
             if (square_bb(t.m.from()) & l.squares) return {LabelLink::MOVES, "gets the " + piece + " out of the fork", true};
             if (t.m.is_capture() && !l.moves.empty() && to == l.moves[0].from()) return {LabelLink::TAKES, "takes the piece that could go there", true};
-            if (exchange(t.at, s, us) == 0 && count_attackers(t.after, s, us) > count_attackers(t.at, s, us)) return {LabelLink::HELPS, "guards that square", true};
+            if (exchange_on_paper(t.at, s, us) == 0 && count_attackers(t.after, s, us) > count_attackers(t.at, s, us)) return {LabelLink::HELPS, "guards that square", true};
         }
         return {};
     }
@@ -61,7 +61,7 @@ Found what_it_does(const Step& t, const BoardLabel& l) {
     // --- Theirs ---
     if (owner == them) {
         if (to == s) {
-            const bool even = exchange(t.after, s, them) >= value_of(t.at, s) - 10 && exchange(t.after, s, them) > 0;
+            const bool even = exchange_on_paper(t.after, s, them) >= value_of(t.at, s) - 10 && exchange_on_paper(t.after, s, them) > 0;
             if (gives_up(t.at, t.m)) return {LabelLink::TAKES, "gives up the " + piece + " for it"};
             return {LabelLink::TAKES, even ? "trades it off" : "takes it"};
         }
@@ -69,7 +69,7 @@ Found what_it_does(const Step& t, const BoardLabel& l) {
         if (l.kind == BoardLabel::PINNED || l.kind == BoardLabel::OVERWORKED) {
             const bool guards = (t.after.attackers_to(to) & at) != 0;
             const bool bound = !(t.after.pinned_pieces(them) & at) || !(line_bb(s, t.after.king_square(them)) & square_bb(to));
-            if (guards && bound && exchange(t.after, to, them) >= A_PAWN && exchange(t.after, to, them, at) < A_PAWN) {
+            if (guards && bound && exchange_on_paper(t.after, to, them) >= A_PAWN && exchange_on_paper(t.after, to, them, at) < A_PAWN) {
                 if (l.kind == BoardLabel::PINNED) return {LabelLink::USES, "works because of that: the " + std::string(word_of(type_of(t.at.piece_on(s)))) + " can't take back" + ((t.after.pinned_pieces(them) & at) ? "" : " without losing what's behind it")};
                 if (l.squares & square_bb(to)) return {LabelLink::USES, "takes one of the two things it guards"};
             }

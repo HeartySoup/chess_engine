@@ -97,7 +97,7 @@ int main(int argc, char** argv) {
 
     std::atomic<std::size_t> next{skip};
     std::mutex print;
-    constexpr const char* NAMES[] = {"stands", "threat", "stopped", "only", "worse", "ends", "wins", "follows", "menace", "trade", "wish", "likes", "calm", "takes", "may take", "leads", "tempo", "costs", "left", "also", "spoils", "accepts"};
+    constexpr const char* NAMES[] = {"stands", "threat", "stopped", "only", "worse", "ends", "wins", "follows", "menace", "trade", "wish", "likes", "calm", "takes", "may take", "leads", "tempo", "costs", "left", "also", "spoils", "looms", "late", "accepts"};
     Count good, all, kinds[RecapClaim::COUNT];
     int positions = 0, perfect = 0;
     Count target, idea;
@@ -237,6 +237,15 @@ int main(int argc, char** argv) {
                     note(p.score);
                     const double have = own ? points(p.score) : 1 - points(p.score), could = own ? points(top.score) : 1 - points(top.score);
                     ok = have >= could - 0.06 && (!c.state || have >= 0.53);
+                } else if (c.kind == RecapClaim::LOOMS) {
+                    // Much worse for you than if you may answer: a pawn at least, or mate.
+                    const PlanLine p = ours(after(c.moves), SF_NODES), was = ours(after({c.moves.begin(), c.moves.end() - 2}), SF_NODES);
+                    note(p.score);
+                    ok = p.score.mateIn < 0 ? was.score.mateIn >= 0 || was.score.mateIn < p.score.mateIn : was.score.mateIn == 0 && p.score.mateIn == 0 && p.score.cp <= was.score.cp - 60;
+                } else if (c.kind == RecapClaim::LATE) {
+                    const PlanLine top = ours(after({c.moves.begin(), c.moves.end() - 1}), SF_NODES), p = ours(after(c.moves), SF_NODES);
+                    note(p.score);
+                    ok = points(top.score) - points(p.score) >= 0.04;
                 } else if (c.kind == RecapClaim::LEFT) {
                     Board was = b;
                     was.undo_move();

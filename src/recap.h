@@ -103,6 +103,14 @@
 // that only counted squares are gone. On 115 positions from games never used
 // before: 94% of 447 claims are right, and the move is good in 113.
 //
+// The weakest part were the warnings: "But then White has 9. e5" and no reason.
+// Now they say what the answer threatens (LOOMS), or that the best move doesn't
+// work after it any more (LATE), and COSTS comes with the moves. On 119
+// positions from games never used before, next to the version before on the same
+// ones: COSTS 5 of 5 (3 of 6), LOOMS 4 of 4, LATE 1 of 1, but LEADS only 9 of 12
+// (13 of 15), and 93% of all claims, as before. 1 of 49 warnings has no real
+// reason (4 of 49). So LEADS ("..., but then comes") is what is weakest now.
+//
 // Tried and dropped: what the line leads to in the end ("a few moves later your
 // rooks are better", by comparing the imbalances). Less than half of that was
 // also there after Stockfish's moves.
@@ -169,6 +177,8 @@ struct RecapClaim {
         LEFT,     // the best move was bad one move ago (a null move, and then it)
         ALSO,     // this other move is about as good
         SPOILS,   // after the best move, what they wanted to play (the last of these) is a mistake
+        LOOMS,    // after a bad move and their answer, one more move of theirs would win something (moves: both, a pass, that move)
+        LATE,     // after a bad move and their answer, the best move (the last of these) is a mistake
         ACCEPTS,  // a sacrifice is taken (the last of these), and that is no mistake of whoever gave it (state 1: but one to take it)
         COUNT
     } kind;
@@ -239,6 +249,9 @@ private:
     std::string offer_text(const Board& b, const Offer& o, const std::vector<Move>& before);
     std::string won_text(const Board& b, const std::vector<Move>& moves, double least);
     std::string cost_of(Move bad, const std::vector<Move>& line);
+    std::string looming(const Board& at, const std::vector<Move>& line, Move bad, const std::string& does, std::vector<Move>& show);
+    std::string too_late(const Board& at, Move bad, Move answer);
+    std::string untouchable(const Board& after, std::vector<Move>& show);
     std::string refused(const Board& after, Move again, std::vector<Move>& show);
     std::string survives(const Board& there, const std::vector<Move>& line);
     std::string defused(const Board& after, Move again, Move reply);

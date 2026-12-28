@@ -65,6 +65,13 @@ std::vector<Pin> pins_on(const Board& b, Color c) {
 }  // namespace
 
 int exchange(const Board& b, Square s, Color by, Bitboard without) {
+    // A piece that is pinned to its king can't take part, unless it stays on that line.
+    for (const Color c : {WHITE, BLACK})
+        for (Bitboard p = b.pinned_pieces(c); p;) { const Square q = pop_lsb(p); if (!(line_bb(b.king_square(c), q) & square_bb(s))) without |= square_bb(q); }
+    return exchange_on_paper(b, s, by, without);
+}
+
+int exchange_on_paper(const Board& b, Square s, Color by, Bitboard without) {
     if (b.piece_on(s) == NO_PIECE) return 0;
     Bitboard occ = b.occupied();
     int gain[40], n = 0;
