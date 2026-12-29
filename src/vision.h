@@ -1,0 +1,74 @@
+#pragma once
+
+#include <optional>
+#include <string>
+#include <vector>
+
+#include "board.h"
+#include "dream.h"
+#include "plan.h"
+#include "recap.h"
+#include "ways.h"
+
+// ---------------------------------------------------------------------------
+// What lies behind the next move. "Take back" or "stop the mate" is no plan:
+// anybody sees that. The questions come after it:
+//
+//   way     Several moves do the job. Why this one (ways.h)?
+//   later   Once everything forced is over, what is the longer plan? The same
+//           plan as for a quiet position (plan.h), only made for that later one.
+//   mine    What would the side love to have: a piece on another square, a
+//           trade? Bold wishes, of which only the tested ones are left (dream.h).
+//   theirs  And what does the other side dream of?
+//
+// Used like PlanBuilder: search position() with line_count() lines and nodes()
+// nodes, and give the lines to answer(), until done().
+// ---------------------------------------------------------------------------
+struct Vision {
+    std::optional<Way> way;
+    // So many moves of the recap's line are forced; the rest is about the
+    // position after them. -1: it never calms down in that line.
+    int first = -1;
+    Board calm;
+    std::vector<Dream> mine, theirs;  // the sure ones, the best first
+    std::optional<GamePlan> later;    // only if `first` isn't 0
+};
+
+class VisionMaker {
+public:
+    explicit VisionMaker(const Recap& recap);
+
+    bool done() const { return stage == DONE; }
+    const Board& position() const;
+    int line_count() const;
+    int nodes() const;
+    void answer(const std::vector<PlanLine>& lines);
+    double progress() const { return reached; }  // 0 to 1, roughly
+    const Vision& result() const { return found; }
+
+private:
+    enum Stage { WAY, MINE, THEIRS, LATER, DONE };
+    void next();  // goes on to the next stage while the present one is over
+
+    double now() const;
+
+    Stage stage = WAY;
+    double reached = 0;
+    Board start;
+    std::vector<Move> line;
+    std::optional<WayFinder> ways;
+    std::optional<Dreamer> dreamer;
+    std::optional<PlanBuilder> builder;
+    Vision found;
+};
+
+// A wish in words. `you`: whose text it is; the dreamer may be the other side.
+struct DreamWords {
+    std::string name;  // "The trade you want"
+    std::string goal;  // "Bring your knight from d2 to d5."
+    std::string why;   // what speaks for it now
+    std::string gain;  // what it does there, and what the engine makes of it
+    Bitboard squares = 0;
+    bool strong = false;  // one of the reasons weighs something by itself
+};
+DreamWords dream_words(const Board& calm, const Dream& d, Color you);

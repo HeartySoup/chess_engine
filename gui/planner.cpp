@@ -52,7 +52,9 @@ Planner::Planner(const QString& engineProgram, QObject* parent) : QObject(parent
         const bool making = recapper.has_value();
         recapper.reset();
         weigher.reset();
+        seer.reset();
         if (making) { stop(); Q_EMIT failed(reason); }
+        else Q_EMIT ready();  // nothing more will come
     });
     connect(engine, &Engine::failed, this, [this] {
         builder.reset();
@@ -74,6 +76,7 @@ std::string Planner::told_key(const std::string& of) const {
 }
 const Recap* Planner::recap(const Board& position) const { return known(recaps, told_key(key_of(position))); }
 const BalanceStory* Planner::balance(const Board& position) const { return known(balances, told_key(key_of(position))); }
+const Vision* Planner::vision(const Board& position) const { return known(visions, told_key(key_of(position))); }
 const GamePlan* Planner::find(const Board& position) const { return known(plans, key_of(position)); }
 const BoardStudy* Planner::study(const Board& position) const { return known(studies, key_of(position)); }
 
@@ -88,9 +91,7 @@ void Planner::make(const Board& position) {
     if (!made || (better && !made->over && made->line[0] != following)) {
         if (!made) deep->forget();
         recapper.emplace(position, better ? heard : std::vector<PlanLine>());
-    } else if (!balances.count(told_key(key)) && !made->over) {
-        weigher.emplace(position, made->line, made->score);
-    }
+    } else go_on(*made);
     if (const GamePlan* plan = known(plans, key)) {
         if (!plan->over && !studies.count(key)) {
             engine->forget();
@@ -107,8 +108,14 @@ void Planner::make(const Board& position) {
             builder.emplace(position, position.side_to_move());
         }
     }
-    if (recapper || weigher) look_deep();
+    if (recapper || weigher || seer) look_deep();
     if (builder || student) look();
+}
+
+void Planner::go_on(const Recap& made) {
+    if (made.over || made.line.empty()) return;
+    if (!balances.count(told_key(key))) weigher.emplace(made.start, made.line, made.score);
+    else if (!visions.count(told_key(key))) seer.emplace(made);
 }
 
 void Planner::hear(const Board& position, const Analysis& analysis) {
@@ -135,23 +142,25 @@ void Planner::follow() {
     deep->stop();
     recapper.reset();
     weigher.reset();
+    seer.reset();
     key = heardKey;
     following = now;
     const std::string known_ = key + "|" + now.to_uci();
     if (const Recap* before = known(recaps, known_)) {
         told[key] = now.to_uci();
-        if (!balances.count(known_)) weigher.emplace(before->start, before->line, before->score);
+        go_on(*before);
     } else recapper.emplace(*heardAt, heard);
     Q_EMIT ready();
-    if (recapper || weigher) look_deep();
+    if (recapper || weigher || seer) look_deep();
 }
 
 void Planner::stop() {
     steady->stop();
-    if (recapper || weigher) deep->stop();
+    if (recapper || weigher || seer) deep->stop();
     if (builder || student) engine->stop();
     recapper.reset();
     weigher.reset();
+    seer.reset();
     builder.reset();
     student.reset();
 }
@@ -161,13 +170,18 @@ void Planner::look_deep() {
         const Recap done = recapper->result();
         recapper.reset();
         told[key] = done.line.empty() ? "" : done.line[0].to_uci();
-        const Recap& recap = recaps[told_key(key)] = done;
-        if (!recap.over && !recap.line.empty()) weigher.emplace(recap.start, recap.line, recap.score);
+        go_on(recaps[told_key(key)] = done);
         Q_EMIT ready();
     }
     if (weigher && weigher->done()) {
         balances[told_key(key)] = weigher->result();
         weigher.reset();
+        go_on(recaps[told_key(key)]);
+        Q_EMIT ready();
+    }
+    if (seer && seer->done()) {
+        visions[told_key(key)] = seer->result();
+        seer.reset();
         Q_EMIT ready();
     }
     if (recapper) {
@@ -175,6 +189,10 @@ void Planner::look_deep() {
         ask(deep, *recapper, threads);
     } else if (weigher) {
         ask(deep, *weigher, threads);
+    } else if (seer) {
+        // Its longer plan is the one that is told if something has to be done first.
+        if (!recaps[told_key(key)].quiet) Q_EMIT planning(seer->progress());
+        ask(deep, *seer, threads);
     }
 }
 
@@ -194,7 +212,7 @@ void Planner::look() {
         Q_EMIT ready();
     }
     if (builder) {
-        Q_EMIT planning(builder->progress());
+        if (const Recap* made = known(recaps, told_key(key)); !made || made->quiet) Q_EMIT planning(builder->progress());
         ask(engine, *builder);
     } else if (student) {
         ask(engine, *student);
@@ -204,6 +222,7 @@ void Planner::look() {
 void Planner::deep_done(const Analysis& analysis) {
     if (recapper) recapper->answer(lines_of(analysis, recapper->position()));
     else if (weigher) weigher->answer(lines_of(analysis, weigher->position()));
+    else if (seer) seer->answer(lines_of(analysis, seer->position()));
     else return;  // stopped meanwhile
     look_deep();
 }

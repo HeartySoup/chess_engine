@@ -20,6 +20,7 @@
 #include <cmath>
 
 #include "pieces.h"
+#include "looks.h"
 #include "style.h"
 
 namespace {
@@ -396,7 +397,7 @@ void SetupBoard::draw_tray(QPainter& painter, Color color) {
     const QRectF all = cell_rect(color, 0).united(cell_rect(color, 7));
     const double radius = all.height() * 0.12;
     painter.setPen(Qt::NoPen);
-    painter.setBrush(c.sunken);
+    painter.setBrush(!is_look(LookId::CLASSIC) && c.dark ? theme.dark : c.sunken);  // (black pieces can't be seen on a dark panel)
     painter.drawRoundedRect(all, radius, radius);
     const int hoveredTool = held == NO_PIECE ? tool_at(hoverAt) : NONE;
     for (int cell = 0; cell < 8; ++cell) {
@@ -409,7 +410,7 @@ void SetupBoard::draw_tray(QPainter& painter, Color color) {
             painter.setBrush(c.hover);
             painter.drawRoundedRect(rect.adjusted(2, 2, -2, -2), radius, radius);
         }
-        const QColor ink = tool == chosen ? QColor(Qt::white) : c.text;
+        const QColor ink = tool == chosen ? c.onAccent : c.text;
         if (tool == MOVE) draw_pointer(painter, rect, ink);
         else if (tool == ERASE) draw_bin(painter, rect, ink);
         else painter.drawPixmap(rect.topLeft(), piece_image(Piece(tool)));

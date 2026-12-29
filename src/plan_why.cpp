@@ -388,7 +388,7 @@ public:
         if (pins) does = "pins " + whats_on(after, pins) + " to the king", out.gainSquares |= pins;
         else if (hits && count_of(hits) <= 2) does = "attacks " + whats_on(after, hits), out.gainSquares |= hits;
         else if (center) does = "covers " + squares_text(center) + " in the center", out.gainSquares |= center;
-        else if (const int now = count_of(is & ~after.pieces(us)), then = count_of(was & ~before.pieces(us)); now >= then + 3) does = "has " + many(now, "square") + " to go to instead of " + number_text(then);
+        else if (const int now = count_of(is & ~after.pieces(us)), then = count_of(was & ~before.pieces(us)); now >= then + 3) does = "has " + many(now, "square") + " to go to instead of " + (then ? number_text(then) : "none");
         // Was it the last one in the way?
         const Square k = before.king_square(us);
         const Bitboard way = k == b.king_square(us) && (after.castling_rights() & (us == WHITE ? WHITE_OO | WHITE_OOO : BLACK_OO | BLACK_OOO)) ? between_bb(k, castling_rook(k)) : 0;
@@ -585,7 +585,9 @@ public:
         const Board then = when(to);
         const Bitboard there = piece_attacks(piece, to, then.occupied() & ~square_bb(s)) & ~(then.pieces(us) & ~square_bb(s));
         const Bitboard hits = there & then.pieces(them) & ~then.pieces(KING);
-        out.gain = "From " + square_to_string(to) + " it reaches " + many(count_of(there), "square") + (count_of(there) > n ? " instead of " + number_text(n) : "") + (hits && count_of(hits) <= 2 ? ", and looks at " + whats_on(then, hits) : "") + ".";
+        // A square or two more is no plan.
+        if (count_of(there) < n + 3) { out.goal.clear(); return; }
+        out.gain = "From " + square_to_string(to) + " it reaches " + many(count_of(there), "square") + (count_of(there) > n ? " instead of " + (n ? number_text(n) : "none") : "") + (hits && count_of(hits) <= 2 ? ", and looks at " + whats_on(then, hits) : "") + ".";
         out.gainSquares = there;
     }
     void seventh(Square to) {
@@ -1026,7 +1028,7 @@ PlanWhy why_plan(const GamePlan& plan, const PlanStory& story, const std::vector
                 break;
             case Theme::PAWN: if (const Bitboard p = pawns_there(t.target)) e.weak(lsb(p)); break;
             case Theme::DEVELOP: e.develop(planned); break;
-            case Theme::PIECE: if (first && t.target) e.improve(lsb(t.target), first->moves.empty() ? NO_SQUARE : first->moves.back().to()); break;
+            case Theme::PIECE: if (first && t.target) { e.improve(lsb(t.target), first->moves.empty() ? NO_SQUARE : first->moves.back().to()); if (e.out.goal.empty()) return {}; } break;
             case Theme::PASSED: {
                 const Square s = !t.target ? NO_SQUARE : Square(us == WHITE ? int(lsb(t.target)) - 8 : 63 - std::countl_zero(t.target) + 8);
                 if (s != NO_SQUARE && (b.pieces(us, PAWN) & square_bb(s))) e.passed(s);
@@ -1071,7 +1073,7 @@ PlanWhy why_plan(const GamePlan& plan, const PlanStory& story, const std::vector
             case IdeaKind::OUTPOST: case IdeaKind::WEAK_SQUARE: if (!last.is_null() && piece != PAWN && (never_guarded(b, them) & square_bb(last.to()))) e.square(last.to(), piece); break;
             case IdeaKind::KNIGHT_CENTER: if (!last.is_null()) e.middle(last.to()); break;
             case IdeaKind::TARGET_PAWN: if (const Bitboard p = pawns_there(i.about)) e.weak(lsb(p)); break;
-            case IdeaKind::IMPROVE_PIECE: case IdeaKind::DIAGONAL: if (!last.is_null() && piece != PAWN) e.improve(from, last.to()); break;
+            case IdeaKind::IMPROVE_PIECE: case IdeaKind::DIAGONAL: if (!last.is_null() && piece != PAWN) { e.improve(from, last.to()); if (e.out.goal.empty()) return {}; } break;
             case IdeaKind::PUSH_PASSED: if (from != NO_SQUARE && piece == PAWN && is_passed(b, us, from)) e.passed(from); break;
             case IdeaKind::TRADE_PIECES: e.out.goal = "Trade pieces."; e.out.why = "You're ahead in material."; e.out.gain = "The fewer pieces " + they + " has left, the harder it is to fight back, and the more your extra material counts."; e.trade(false); break;
             case IdeaKind::TRADE_QUEENS: {

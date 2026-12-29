@@ -14,6 +14,7 @@
 #include "plan_story.h"
 #include "plan_why.h"
 #include "squares.h"
+#include "vision.h"
 #include "words.h"
 
 namespace {
@@ -514,7 +515,7 @@ void Recapper::add(Recap::Part::Kind kind, std::string heading, std::string text
 void Recapper::explain() {
     found = {};
     claimed.clear();
-    threat = wished = followUp = Move();
+    threat = wished = followUp = found.threat = Move();
     given.reset();
     lessonTold = false;
     threatCost = 0;
@@ -785,7 +786,7 @@ void Recapper::tell_threat() {
     if (!(real || heavy)) return;
     // Lost anyway: then only what can be seen on the board is worth a word.
     if (state_of(found.score) <= -4 && !pass.score.mateIn && story.empty()) return;
-    threat = wish;
+    threat = found.threat = wish;
     const int then = state_of(flipped(pass.score)), now = state_of(found.score);
     Bitboard squares = square_bb(wish.to());
     std::vector<Move> shown{wish};
@@ -2318,51 +2319,58 @@ std::string proven(const BalanceStory& balance, Color us) {
 
 }  // namespace
 
-Recap tell_recap(const Recap& recap, const BalanceStory* balance, const GamePlan* plan, const BoardStudy* study) {
+Recap tell_recap(const Recap& recap, const BalanceStory* balance, const GamePlan* quietly, const BoardStudy* study, const Vision* vision) {
     Recap told = recap;
     if (told.over || told.parts.empty()) return told;
     const Color us = told.start.side_to_move();
     const std::string they = name_of(opposite(us));
     const auto move = [&] { return std::find_if(told.parts.begin(), told.parts.end(), [](const Recap::Part& p) { return p.kind == Recap::Part::MOVE; }); };
     const bool threat = std::any_of(told.parts.begin(), told.parts.end(), [](const Recap::Part& p) { return p.kind == Recap::Part::THREAT; });
-    const std::vector<Link> links = links_of(told, balance, plan, study);
+    const std::vector<Link> links = links_of(told, balance, quietly, study);
+    // Something has to be done first: then the longer plan is the one for after it.
+    const int first_moves = vision && !told.quiet && !told.score.mateIn ? vision->first : 0;
+    const GamePlan* plan = told.quiet ? quietly : first_moves < 0 || !vision || told.score.mateIn ? nullptr : first_moves == 0 ? quietly : vision->later ? &*vision->later : nullptr;
+    const std::vector<Move> rest = from(told.line, std::max(0, first_moves));
+    // "Once that's settled, after **15... Rxd8**, put pressure on ..."
+    const std::string settled = first_moves > 0 ? "Once that's settled, after " + bold(played(told.start, first_of(told.line, first_moves - 1)), told.line[first_moves - 1]) + ", " : "";
+    const auto afterwards = [&](std::string goal) { if (!settled.empty() && !goal.empty()) goal[0] = char(std::tolower(goal[0])), goal = settled + goal; return goal; };
     const bool won = move() != told.parts.end() && move()->text.find("** wins ") != std::string::npos;
     if (balance && !told.score.mateIn && !won && !threat && balance->counted.empty() && move() != told.parts.end()) move()->text += proven(*balance, us);
     std::vector<Recap::Part> theme;  // the longer plan
     // Nothing to win and nothing to stop: then it's about where the pieces go.
-    if (plan && told.quiet && !plan->line.empty()) {
+    if (plan && !plan->line.empty()) {
         const PlanStory story = tell_plan(*plan, nullptr);
         // The plan comes from other looks than the line that is told, so a piece
         // that goes somewhere else in the line isn't told about.
         int kept = 0, left = 0;
         const auto agrees = [&](const PlanStory::Part& p) {
             if (p.moves.empty()) return true;
-            for (std::size_t i = 0; i < told.line.size(); i += 2)
-                if (told.line[i].from() == p.moves[0].from())
-                    return std::any_of(p.moves.begin(), p.moves.end(), [&](Move m) { return m.to() == told.line[i].to(); });
+            for (std::size_t i = 0; i < rest.size(); i += 2)
+                if (rest[i].from() == p.moves[0].from())
+                    return std::any_of(p.moves.begin(), p.moves.end(), [&](Move m) { return m.to() == rest[i].to(); });
             return true;
         };
         // The plan has to show in the line that is told as well: a target that
         // the line did nothing about was mostly wrong.
         const auto in_line = [&](const std::vector<Move>& moves) {
-            for (std::size_t i = 0; i < told.line.size(); i += 2)
-                if (std::any_of(moves.begin(), moves.end(), [&](Move m) { return m.from() == told.line[i].from() && m.to() == told.line[i].to(); })) return true;
+            for (std::size_t i = 0; i < rest.size(); i += 2)
+                if (std::any_of(moves.begin(), moves.end(), [&](Move m) { return m.from() == rest[i].from() && m.to() == rest[i].to(); })) return true;
             return false;
         };
-        const std::vector<Idea> ideas = find_ideas(told.start, told.line);
+        const std::vector<Idea> ideas = find_ideas(plan->start, rest);
         const auto carried_out = [&](const Idea& idea) { return std::any_of(ideas.begin(), ideas.end(), [&](const Idea& i) { return same_idea(i, idea); }); };
         const bool target = story.about == PlanStory::TARGET && std::any_of(plan->themes[0].roles.begin(), plan->themes[0].roles.end(), [&](const Theme::Role& r) { return in_line(r.moves); });
         const bool idea = story.about == PlanStory::IDEA && carried_out(plan->ideas[plan->purpose]);
         if (target || idea) {
-            if (idea) told.planIdeas = {plan->ideas[plan->purpose]};
+            if (idea && first_moves == 0) told.planIdeas = {plan->ideas[plan->purpose]};
             for (const PlanStory::Section& section : story.sections) {
                 if (section.heading != "Who does what" && section.heading != "How") continue;
                 for (const PlanStory::Part& p : section.parts) ++(agrees(p) ? kept : left);
             }
-            const PlanWhy why = kept || !left ? why_plan(*plan, story, told.line) : PlanWhy{};
+            const PlanWhy why = kept || !left ? why_plan(*plan, story, rest) : PlanWhy{};
             if (!why.goal.empty()) {
                 // The best move belongs to it.
-                if (!why.steps.empty() && why.steps[0] == told.line[0]) {
+                if (first_moves == 0 && !why.steps.empty() && why.steps[0] == told.line[0]) {
                     std::string& now = move()->text;
                     if (const std::size_t at = now.find(" There's nothing to win right now, so"); at != std::string::npos) now.erase(at);
                     // (If it's the whole plan, the plan says so.)
@@ -2380,14 +2388,76 @@ Recap tell_recap(const Recap& recap, const BalanceStory* balance, const GamePlan
                     p.name = name;
                     theme.push_back(std::move(p));
                 };
-                tell("", why.goal + (why.how.empty() ? "" : " " + why.how), why.whySquares, why.steps);
+                tell("", afterwards(why.goal) + (why.how.empty() ? "" : " " + why.how), why.whySquares, first_moves ? std::vector<Move>() : why.steps);
                 tell("Why here", why.why, why.whySquares, {});
                 tell("What it changes", why.gain, why.gainSquares, {});
-                told.planWins = why.wins;
+                if (first_moves == 0) told.planWins = why.wins;
             }
         }
         // (What the engine's own games from here had most in common, if there's no
         // single plan, isn't told: it was right half the time.)
+    }
+    // What the side would love to have, if it could wish for something: tested, so
+    // it's worth something and can be reached. Without another plan it is the plan.
+    if (vision && vision->first == std::max(0, first_moves) && !told.score.mateIn) {
+        const auto row = [&](const std::string& name, const std::string& text, Bitboard squares) {
+            if (text.empty()) return;
+            Recap::Part p{Recap::Part::PLAN, "The longer plan", sentences(text), squares, {}};
+            p.name = name;
+            theme.push_back(std::move(p));
+        };
+        int extra = 0;
+        const bool planned = !theme.empty();
+        std::string known;
+        for (const Recap::Part& p : theme) known += p.text + " ";
+        bool place = false, trade = false;
+        for (const Dream& d : vision->mine) {
+            if (d.kind == Dream::TRADE ? trade : place || (planned && !is_sure(d))) continue;
+            // The best line does something else with that piece, or the plan has told where it goes.
+            if (d.kind != Dream::TRADE) {
+                if (planned && (known.find(square_to_string(d.to)) != std::string::npos || known.find(" on " + square_to_string(d.from)) != std::string::npos)) continue;
+                const auto goes = std::find_if(rest.begin(), rest.end(), [&](Move m) { return m.from() == d.from; });
+                if (goes != rest.end() && std::none_of(d.moves.begin(), d.moves.end(), [&](Move m) { return m == *goes; })) continue;
+            }
+            const DreamWords w = dream_words(vision->calm, d, us);
+            if (w.goal.empty()) continue;
+            if (d.kind == Dream::TRADE) {
+                if (extra++ < 2) row(w.name, w.goal + " " + w.why + " " + w.gain, w.squares), trade = true;
+                continue;
+            }
+            place = true;
+            // The way there: with the moves if the best line starts like that, or
+            // else only the squares.
+            std::string how;
+            const bool starts_it = !d.moves.empty() && !rest.empty() && d.moves[0] == rest[0];
+            if (starts_it) how = bold(vision->calm, rest[0]) + (d.moves.size() > 1 ? " is the first step." : " does that.");
+            else if (d.moves.size() > 1) {
+                std::vector<std::string> by;
+                for (std::size_t i = 0; i + 1 < d.moves.size(); ++i) by.push_back(square_to_string(d.moves[i].to()));
+                how = "It gets there by way of " + listed(by) + ", even against " + they + "'s best moves.";
+            }
+            if (theme.empty() || !planned) {
+                std::vector<Recap::Part> after = std::move(theme);
+                theme.clear();
+                row("", afterwards(w.goal) + (how.empty() ? "" : " " + how), w.squares);
+                row("Why here", w.why, square_bb(d.from));
+                row("What it changes", w.gain, square_bb(d.to));
+                theme.insert(theme.end(), after.begin(), after.end());
+            } else if (extra++ < 2) row(w.name, w.goal + (how.empty() ? "" : " " + how) + (w.why.empty() ? "" : " " + w.why) + " " + w.gain, w.squares);
+        }
+        // And what they dream of. It belongs to what they want.
+        for (const Dream& d : vision->theirs) {
+            if (d.kind == Dream::TRADE || !is_sure(d) || told.start.piece_on(d.from) != vision->calm.piece_on(d.from)) continue;
+            const DreamWords w = dream_words(vision->calm, d, us);
+            const auto wants = std::find_if(told.parts.rbegin(), told.parts.rend(), [](const Recap::Part& p) { return p.kind == Recap::Part::WISH || p.kind == Recap::Part::THREAT; });
+            if (!w.strong || w.goal.empty() || wants == told.parts.rend()) continue;
+            if (wants->text.find(square_to_string(d.to)) != std::string::npos) break;  // that's what they'd do next anyway
+            const std::string who = they + "'s " + piece_on_text(vision->calm, d.from), to = square_to_string(d.to);
+            const std::string does = !w.why.empty() ? w.why : w.gain.substr(0, w.gain.find(". ") + (w.gain.find(". ") != std::string::npos));
+            wants->text += " In the long run " + who + " would love to " + (d.kind == Dream::PAWN ? "move up" : "get") + " to " + to + "." + (does.empty() || starts(does, "The engine") ? "" : " " + does);
+            wants->squares |= square_bb(d.from) | square_bb(d.to);
+            break;
+        }
     }
     // The order in which a player should think: what is there to see, what do
     // they want, and only then a move. That comes with what it does about the
@@ -2438,6 +2508,15 @@ Recap tell_recap(const Recap& recap, const BalanceStory* balance, const GamePlan
         p.name = c.what.good == us ? "What you get" : "What " + they + " gets";
         p.good = c.what.good == us, p.leads = true;
         use.push_back(std::move(p));
+    }
+    // Several moves did the job: why this one?
+    if (vision && vision->way && !told.score.mateIn && vision->way->best == told.line[0]) {
+        const Way& way = *vision->way;
+        Recap::Part p{Recap::Part::USE, Recap::BEST, sentences(way.text), way.squares, {way.other}};
+        p.name = "Why this way";
+        use.insert(use.begin(), std::move(p));
+        // (Then nobody has to be told about that move once more.)
+        std::erase_if(told.parts, [&](const Recap::Part& q) { return q.kind == Recap::Part::ALTERNATIVE && !q.answers && !q.moves.empty() && q.moves[0] == way.other; });
     }
     std::size_t rows = see.size();
     for (const Recap::Part& p : told.parts) if (p.kind == Recap::Part::NOTICE) ++rows, seen |= p.squares; else if (p.kind == Recap::Part::THREAT) seen |= p.squares;
@@ -2494,12 +2573,22 @@ bool shorten(Recap& recap) {
     if (drop(last(Recap::Part::LESSON))) return true;
     // The line says it, too, only with less words.
     if (drop(last(Recap::Part::NEXT))) return true;
+    // More wishes than the plan itself: the trade, the other square.
+    const auto extra = [](const Recap::Part& p) { return p.kind == Recap::Part::PLAN && (starts(p.name, "The trade") || starts(p.name, "Where your")); };
+    const auto drop_extra = [&](int most) {
+        if (std::count_if(recap.parts.begin(), recap.parts.end(), extra) <= most) return false;
+        for (std::size_t i = recap.parts.size(); i-- > 0;) if (extra(recap.parts[i])) return drop(int(i));
+        return false;
+    };
+    if (drop_extra(1)) return true;
     if (many(Recap::Part::USE) > 1) {
         // (What the line brings is the only reason that is told: that stays.)
-        for (std::size_t i = recap.parts.size(); i-- > 0;) if (recap.parts[i].kind == Recap::Part::USE && !starts(recap.parts[i].name, "What ")) return drop(int(i));
+        for (std::size_t i = recap.parts.size(); i-- > 0;) if (recap.parts[i].kind == Recap::Part::USE && !starts(recap.parts[i].name, "What ") && !starts(recap.parts[i].name, "Why ")) return drop(int(i));
         return drop(last(Recap::Part::USE));
     }
     if (const int at = last(Recap::Part::PLAN); at >= 0 && recap.parts[at].leads && drop(at)) return true;
+    // (But if one of them is all there is, it's the plan.)
+    if (std::any_of(recap.parts.begin(), recap.parts.end(), [&](const Recap::Part& p) { return p.kind == Recap::Part::PLAN && !extra(p); }) && drop_extra(0)) return true;
     if (rows() > 3 && drop(row())) return true;
     if (drop(other())) return true;
     if (rows() > 2 && drop(row())) return true;

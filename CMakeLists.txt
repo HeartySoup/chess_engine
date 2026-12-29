@@ -71,6 +71,10 @@ set(CORE_FILES
     src/label_links.cpp
     src/imbalance.cpp
     src/balance_story.cpp
+    src/dream.cpp
+    src/dream_facts.cpp
+    src/ways.cpp
+    src/vision.cpp
     src/meanings.cpp
 )
 add_library(chess_core STATIC ${CORE_FILES})
@@ -167,6 +171,8 @@ add_fast_program(test_balance tests/test_balance.cpp)
 add_test(NAME balance COMMAND test_balance)
 add_fast_program(test_recap tests/test_recap.cpp)
 add_test(NAME recap COMMAND test_recap)
+add_fast_program(test_vision tests/test_vision.cpp)
+add_test(NAME vision COMMAND test_vision)
 add_executable(test_setup tests/test_setup.cpp)
 target_link_libraries(test_setup PRIVATE chess_core)
 add_test(NAME setup COMMAND test_setup)
@@ -215,6 +221,10 @@ add_fast_program(king_check tools/king_check.cpp)
 add_fast_program(trade_check tools/trade_check.cpp)
 add_fast_program(small_facts_check tools/small_facts_check.cpp)
 add_fast_program(best_move_check tools/best_move_check.cpp)
+# ... what lies behind the next move (src/ways.h, src/dream.h).
+add_fast_program(ways_check tools/ways_check.cpp)
+add_fast_program(dream_fit tools/dream_fit.cpp)
+add_fast_program(dream_check tools/dream_check.cpp)
 # ... and which patterns on the board (src/causes.h) go with which ideas.
 add_fast_program(cause_study tools/cause_study.cpp)
 add_fast_program(cause_model tools/cause_model.cpp)
@@ -254,6 +264,7 @@ if(BUILD_GUI)
             gui/board_widget.cpp gui/board_widget.h
             gui/pieces.cpp gui/pieces.h
             gui/themes.h
+            gui/looks.cpp gui/looks.h
             gui/moves_widget.cpp gui/moves_widget.h
             gui/eval_bar.cpp gui/eval_bar.h
             gui/engine.cpp gui/engine.h
@@ -268,6 +279,7 @@ if(BUILD_GUI)
             gui/plan_panel.cpp gui/plan_panel.h
             gui/board_tags.cpp gui/board_tags.h
             gui/line_label.h
+            gui/glide.h
             gui/cards.h
             gui/review_graph.cpp gui/review_graph.h
             gui/player_bar.cpp gui/player_bar.h

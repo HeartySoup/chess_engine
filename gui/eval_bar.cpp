@@ -8,6 +8,7 @@
 #include <cstdlib>
 
 #include "engine.h"
+#include "looks.h"
 #include "review.h"
 #include "style.h"
 
@@ -34,6 +35,7 @@ void EvalBar::show_share(double whiteShare, const QString& text) {
     label = text;
     active = true;
     update();
+    if (changed) changed();
 }
 
 void EvalBar::clear() {
@@ -41,14 +43,17 @@ void EvalBar::clear() {
     label.clear();
     active = false;
     update();
+    if (changed) changed();
 }
 
 void EvalBar::flip() {
     flipped = !flipped;
     update();
+    if (changed) changed();
 }
 
 void EvalBar::paintEvent(QPaintEvent*) {
+    if (!is_look(LookId::CLASSIC)) return;  // there the page behind it shows it all
     QPainter painter(this);
     painter.setRenderHint(QPainter::Antialiasing);
     // Everything is drawn inside a rectangle with round corners.

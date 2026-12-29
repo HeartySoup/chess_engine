@@ -7,6 +7,8 @@
 //                                             it has looked at N million positions
 //   recap_check GAMES --plan ...              only "The plan" of quiet positions:
 //                                             does Stockfish's own play go for it, too?
+//   recap_check GAMES --later ...             the same for "The longer plan" where something
+//                                             has to be done first (vision.h)
 //   recap_check GAMES --wants ...             only "What Black wants", with a sixth of the
 //                                             nodes: so it's a bit worse here than in the app
 //
@@ -47,6 +49,7 @@
 #include "movegen.h"
 #include "notation.h"
 #include "plan_story.h"
+#include "vision.h"
 #include "play_out.h"
 #include "recap.h"
 #include "stockfish.h"
@@ -81,7 +84,7 @@ int main(int argc, char** argv) {
     std::size_t skip = 0, most = 24;
     int threads = 12;
     std::uint64_t seen = 0;
-    bool show = false, wrong = false, fens = false, planOnly = false, wantsOnly = false;
+    bool show = false, wrong = false, fens = false, planOnly = false, later = false, wantsOnly = false;
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i];
         if (a == "--skip") skip = std::strtoul(argv[++i], nullptr, 10);
@@ -91,6 +94,7 @@ int main(int argc, char** argv) {
         else if (a == "--wrong") wrong = true;
         else if (a == "--fens") fens = true;
         else if (a == "--plan") planOnly = true;
+        else if (a == "--later") planOnly = later = true;  // the plan for after the forced moves (vision.h)
         else if (a == "--wants") wantsOnly = true;
         else if (a == "--seen") seen = std::strtoull(argv[++i], nullptr, 10) * 1000000;
         else file = a;
@@ -144,19 +148,34 @@ int main(int argc, char** argv) {
             BalanceStudent student(b, raw.line, raw.score);
             while (!wantsOnly && !student.done()) student.answer(plan_lines(look(student.position(), student.nodes(), 1, tt)));
             if (planOnly) {
-                if (!raw.quiet) { const std::lock_guard lock(print); ++positions; continue; }
-                TranspositionTable small(32);  // as the app does it
-                Board before = b;
-                if (b.moves_made() > 0) before.undo_move();
-                PlanBuilder p = b.moves_made() > 0 ? PlanBuilder(b, b.side_to_move(), before, b.last_move()) : PlanBuilder(b, b.side_to_move());
-                while (!p.done()) p.answer(plan_lines(look(p.position(), p.nodes(), p.line_count(), small)));
-                const GamePlan& plan = p.plan();
-                const Recap told = tell_recap(raw, &student.result(), &plan);
+                if (raw.quiet == later) { const std::lock_guard lock(print); ++positions; continue; }
+                GamePlan plan;
+                Recap told;
+                Move first = raw.line[0];
+                int vision_first = 0;
+                if (later) {
+                    VisionMaker maker(raw);
+                    while (!maker.done()) maker.answer(plan_lines(look(maker.position(), maker.nodes(), maker.line_count(), tt)));
+                    Vision vision = maker.result();
+                    if (!vision.later || int(raw.line.size()) <= vision.first) { const std::lock_guard lock(print); ++positions, ++quiet, ++silent; continue; }
+                    vision.mine.clear();  // (wishes: tools/dream_check)
+                    told = tell_recap(raw, &student.result(), nullptr, nullptr, &vision);
+                    plan = *vision.later, first = raw.line[vision.first], vision_first = vision.first, b = vision.calm;
+                    if (plan.purpose >= 0 && plan.purpose < int(plan.ideas.size()) && tell_plan(plan, nullptr).about == PlanStory::IDEA) told.planIdeas = {plan.ideas[plan.purpose]};
+                } else {
+                    TranspositionTable small(32);  // as the app does it
+                    Board before = b;
+                    if (b.moves_made() > 0) before.undo_move();
+                    PlanBuilder p = b.moves_made() > 0 ? PlanBuilder(b, b.side_to_move(), before, b.last_move()) : PlanBuilder(b, b.side_to_move());
+                    while (!p.done()) p.answer(plan_lines(look(p.position(), p.nodes(), p.line_count(), small)));
+                    plan = p.plan();
+                    told = tell_recap(raw, &student.result(), &plan);
+                }
                 std::string text;
                 for (const Recap::Part& part : told.parts) if (part.kind == Recap::Part::PLAN) text += (text.empty() ? "" : "\n    ") + (part.name.empty() ? "" : part.name + ": ") + part.text;
                 sf.forget();
                 std::vector<std::vector<Move>> played;
-                if (!text.empty()) played = {played_by(sf, b, Move()), played_by(sf, b, raw.line[0])};
+                if (!text.empty()) played = {played_by(sf, b, Move()), played_by(sf, b, first)};
                 const auto does = [&](const Idea& i) {
                     for (const auto& line : played) for (const Idea& other : find_ideas(b, line)) if (same_idea(other, i)) return true;
                     return false;
@@ -175,7 +194,8 @@ int main(int argc, char** argv) {
                         idea.add(ok), judged += ok ? "ok idea" : "WRONG idea";
                     }
                 }
-                if (show) std::printf("\n%s  %s\n  %s\n    %s\n", b.fen().c_str(), line_to_san(b, raw.line).substr(0, 70).c_str(), text.c_str(), judged.c_str());
+                const std::vector<Move> shown = later ? std::vector<Move>(raw.line.begin() + vision_first, raw.line.end()) : raw.line;
+                if (show) std::printf("\n%s  %s\n  %s\n    %s\n", b.fen().c_str(), line_to_san(b, shown).substr(0, 70).c_str(), text.c_str(), judged.c_str());
                 continue;
             }
             const Recap recap = wantsOnly ? raw : tell_recap(raw, &student.result(), nullptr);

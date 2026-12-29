@@ -10,6 +10,8 @@
 #include <sstream>
 #include <string>
 
+#include "looks.h"
+
 namespace {
 
 // Every piece is drawn on a square of 100 by 100, with (0, 0) at the top
@@ -78,6 +80,23 @@ const Picture& picture_of(PieceType type) {
     return PICTURES[type];
 }
 
+// How all looks but CLASSIC draw their pieces: quiet and flat, in their own colors.
+void draw_in_look(QPainter& painter, PieceType type, bool white) {
+    const Picture& picture = picture_of(type);
+    const PieceColors& c = look().pieces;
+    const QColor details = white ? c.whiteDetails : c.blackDetails;
+    const auto pen = [](const QColor& color, double width) { return QPen(color, width, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin); };
+    painter.fillPath(picture.shape.translated(0, 2.6), QColor(0, 0, 0, white ? 45 : 60));
+    painter.setBrush(white ? c.white : c.black);
+    painter.setPen(pen(white ? c.whiteEdge : c.blackEdge, 2.7));
+    painter.drawPath(picture.shape);
+    painter.setBrush(Qt::NoBrush);
+    painter.setPen(pen(details, 2));
+    painter.drawPath(picture.details);
+    static const QPainterPath eye = read_outline(KNIGHT_EYE);
+    if (type == KNIGHT) painter.fillPath(eye, details);
+}
+
 }  // namespace
 
 QPainterPath read_outline(const char* text) {
@@ -108,6 +127,16 @@ QPainterPath read_outline(const char* text) {
     return path;
 }
 
+void draw_piece_edge(QPainter& painter, Piece piece, const QRectF& square, const QColor& color) {
+    painter.save();
+    painter.translate(square.topLeft());
+    painter.scale(square.width() / 100, square.height() / 100);
+    painter.setBrush(Qt::NoBrush);
+    painter.setPen(QPen(color, 16, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+    painter.drawPath(picture_of(type_of(piece)).shape);
+    painter.restore();
+}
+
 void draw_piece(QPainter& painter, Piece piece, const QRectF& square) {
     const PieceType type = type_of(piece);
     const Picture& picture = picture_of(type);
@@ -118,6 +147,12 @@ void draw_piece(QPainter& painter, Piece piece, const QRectF& square) {
     painter.save();
     painter.translate(square.topLeft());
     painter.scale(square.width() / 100, square.height() / 100);
+
+    if (!is_look(LookId::CLASSIC)) {
+        draw_in_look(painter, type, white);
+        painter.restore();
+        return;
+    }
 
     // A soft shadow first, a little to the right and down, so the piece
     // seems to stand on the board instead of being printed on it.

@@ -19,6 +19,7 @@
 #include "plan_why.h"
 #include "recap.h"
 #include "setup.h"
+#include "vision.h"
 #include "words.h"
 #include "../tools/play_out.h"
 
@@ -67,7 +68,7 @@ static void check_words(const Recap& r) {
         stage = now;
         // Nothing is answered that wasn't seen first.
         // (What you're up or down is said in the first sentence.)
-        if (p.kind == P::USE && p.name.rfind("Up ", 0) && p.name.rfind("Down ", 0) && p.name.rfind("What ", 0)) CHECK(std::any_of(r.parts.begin(), r.parts.end(), [&](const P& q) { return (q.kind == P::LINK || q.kind == P::NOTICE) && q.name.rfind(p.name, 0) == 0; }));
+        if (p.kind == P::USE && p.name.rfind("Up ", 0) && p.name.rfind("Down ", 0) && p.name.rfind("What ", 0) && p.name.rfind("Why ", 0)) CHECK(std::any_of(r.parts.begin(), r.parts.end(), [&](const P& q) { return (q.kind == P::LINK || q.kind == P::NOTICE) && q.name.rfind(p.name, 0) == 0; }));
         // The board only has what is there: no move, and nothing to do about it.
         if (p.kind == P::LINK) CHECK(p.text.empty());
         if (p.kind == P::NOTICE && !p.leads && p.name.find("last move") == std::string::npos) { if (has(p.text, "**") || has(p.text, "look for") || has(p.text, "always ")) { std::printf("FAIL board: %s: %s\n", p.name.c_str(), p.text.c_str()); ++failures; } }
@@ -121,6 +122,52 @@ int main() {
 
     // The parts don't depend on each other, so they run side by side.
     std::vector<std::thread> jobs;
+
+    // ---- What lies behind the next move ----
+    jobs.emplace_back([] {
+        const Board b = position("r3kb1r/1p1q2p1/p2p1p1p/3np3/8/4QP2/PPPNN1PP/R4RK1 w kq - 0 16");
+        Recap r = recap(b, 4);
+        CHECK(!r.quiet); CHECK(!r.threat.is_null());
+        // The line as it was when this was made.
+        std::string error;
+        std::vector<Move> line;
+        Board at = b;
+        for (const char* m : {"Qb3", "Qb5", "Qxb5+", "axb5", "c4", "Ne3", "Rfc1"}) { line.push_back(parse_san(at, m, error)); at.make_move(line.back()); }
+        if (r.line[0] != line[0]) return;  // (then it's another recap)
+        r.line = line;
+        CHECK(!part(tell_recap(r, nullptr, nullptr), Recap::Part::PLAN));  // without it: only the threat
+        Vision v;
+        v.first = 4, v.calm = played(b, {line.begin(), line.begin() + 4});
+        Dream d;
+        d.kind = Dream::PIECE, d.piece = KNIGHT, d.from = D2, d.to = E4, d.before = -40, d.after = 30, d.gain = 0.09, d.reached = true, d.steps = 1;
+        d.moves = {parse_san(v.calm, "Ne4", error)};
+        v.mine = {d};
+        Recap told = tell_recap(r, nullptr, nullptr, nullptr, &v);
+        check_words(told);
+        const std::string plan = text(told, Recap::Part::PLAN);
+        CHECK(plan.rfind("Once that's settled, after **17... axb5**, bring your knight on d2 to e4.", 0) == 0);
+        // One that isn't worth much is told only if there's nothing else, one that isn't reached never.
+        v.mine[0].gain = 0.045; CHECK(part(tell_recap(r, nullptr, nullptr, nullptr, &v), Recap::Part::PLAN));
+        // The best line does something else with that knight: then it's no plan.
+        r.line.resize(4);
+        r.line.push_back(parse_san(v.calm, "Nb3", error));
+        CHECK(!part(tell_recap(r, nullptr, nullptr, nullptr, &v), Recap::Part::PLAN));
+        r.line = line;
+        // Why this way: in the part about the move, and not twice.
+        Way w;
+        w.job = Way::THREAT, w.best = line[0], w.other = parse_san(b, "Qf2", error), w.text = "**16. Qf2** deals with it as well, but it takes nothing.";
+        v.way = w;
+        told = tell_recap(r, nullptr, nullptr, nullptr, &v);
+        check_words(told);
+        const auto row = std::find_if(told.parts.begin(), told.parts.end(), [](const Recap::Part& p) { return p.name == "Why this way"; });
+        CHECK(row != told.parts.end() && row->kind == Recap::Part::USE && row->heading == part(told, Recap::Part::MOVE)->heading);
+        // It never settles down: no plan.
+        v.first = -1; CHECK(!part(tell_recap(r, nullptr, nullptr, nullptr, &v), Recap::Part::PLAN));
+        // However short it gets, the longer plan is still there after the rest is gone.
+        v.first = 4;
+        told = tell_recap(r, nullptr, nullptr, nullptr, &v);
+        while (part(told, Recap::Part::ALTERNATIVE) || part(told, Recap::Part::LESSON) || part(told, Recap::Part::NEXT)) { CHECK(part(told, Recap::Part::PLAN)); if (!shorten(told)) break; }
+    });
 
     // ---- A rook up, with a threat to stop: the one that was told wrong before ----
     jobs.emplace_back([] {

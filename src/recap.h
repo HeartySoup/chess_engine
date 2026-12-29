@@ -118,6 +118,8 @@
 // Used like PlanBuilder: search position() with line_count() lines and
 // nodes() nodes, and give the lines to answer(), until done().
 // ---------------------------------------------------------------------------
+struct Vision;
+
 struct Recap {
     struct Part {
         enum Kind { STAND, THREAT, MOVE, NEXT, ALTERNATIVE, PLAN, LESSON, LINK, WISH, NOTICE, USE } kind;
@@ -152,6 +154,7 @@ struct Recap {
     std::string material, verdict;
     double materialValue = 0;      // in pawns, for the side to move
     Move trade;                    // for whoever is well ahead: a trade that is about as good as the best move
+    Move threat;                   // what the other side would play, if doing nothing is bad (from the start, after a pass)
     bool left = false;             // the best move uses what their last move left alone
     Bitboard traps = 0;            // pieces that look free, but taking them is bad
     std::vector<std::vector<Move>> planWins;  // what the longer plan says will be won: see plan_why.h
@@ -298,8 +301,9 @@ private:
 };
 
 // The recap as it's shown: with why the score is what it is, once that is known
-// (balance_story.h), and with the longer plan if the position is a quiet one.
-Recap tell_recap(const Recap& recap, const BalanceStory* balance, const GamePlan* plan, const BoardStudy* study = nullptr);
+// (balance_story.h), and with the longer plan. If something has to be done first,
+// that's the plan for after it (vision.h).
+Recap tell_recap(const Recap& recap, const BalanceStory* balance, const GamePlan* plan, const BoardStudy* study = nullptr, const Vision* vision = nullptr);
 
 // Leaves out what matters least of all that is there: for when there's no room.
 // False if everything left is needed.

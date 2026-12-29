@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <cmath>
 
+#include "looks.h"
 #include "style.h"
 
 namespace {
@@ -70,13 +71,13 @@ void ReviewGraph::paintEvent(QPaintEvent*) {
     const double ratio = devicePixelRatioF();
     // Drawn again if the points, the size or the colors changed.
     const QSize pixels = size() * ratio;
-    if (drawn.size() != pixels || marks.size() != pixels || drawnColors != c.raised.rgba() + c.evalWhite.rgba())
+    if (drawn.size() != pixels || marks.size() != pixels || drawnColors != c.raised.rgba() + c.evalWhite.rgba() + look().corners)
         draw_pictures();
 
     QPainter painter(this);
     painter.drawPixmap(0, 0, drawn);
     QPainterPath outline;  // the lines stay inside the round corners too
-    outline.addRoundedRect(QRectF(rect()), 8, 8);
+    outline.addRoundedRect(QRectF(rect()), look().corners, look().corners);
     painter.setClipPath(outline);
 
     // Where the mouse points: a faint line. The move on the board: a line in
@@ -118,7 +119,7 @@ QPointF ReviewGraph::mark_at(int index, double radius) const {
 void ReviewGraph::draw_pictures() {
     const Colors& c = colors();
     const double ratio = devicePixelRatioF();
-    drawnColors = c.raised.rgba() + c.evalWhite.rgba();
+    drawnColors = c.raised.rgba() + c.evalWhite.rgba() + look().corners;
 
     // ---- The curve, on rounded corners ----
     drawn = QPixmap(size() * ratio);
@@ -127,7 +128,7 @@ void ReviewGraph::draw_pictures() {
     QPainter painter(&drawn);
     painter.setRenderHint(QPainter::Antialiasing);
     QPainterPath outline;  // round corners
-    outline.addRoundedRect(QRectF(rect()), 8, 8);
+    outline.addRoundedRect(QRectF(rect()), look().corners, look().corners);
     painter.setClipPath(outline);
     painter.fillRect(rect(), c.raised);
 

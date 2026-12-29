@@ -35,17 +35,24 @@ struct Colors {
     QColor accentDark;
     QColor current;   // the move on the board, in the list of moves
     QColor evalWhite, evalBlack;  // the two sides of the evaluation bar and the graph
+    QColor buttonText;    // on `raised`
+    QColor onAccent;      // text on `accent`
+    QColor pageText, pageMuted;   // text on `window`: the menus and the players' names
+    QColor good, bad;     // the marks in the plan
 };
 
 // The colors in use now.
 const Colors& colors();
 
-// Switches the whole app to dark or light colors.
+// Puts on the colors and the style sheet of the look in use (looks.h). `dark`
+// chooses between the two sets that the classic look has.
 void use_colors(bool dark);
 
 // What a grade looks like: its color, its name ("Best"), and a round icon
 // with a symbol in it ("??" for a blunder).
 QColor grade_color(Grade grade);
+// ... for words in that color: darker, if it couldn't be read on this look's panel.
+QColor grade_text_color(Grade grade);
 QString grade_name(Grade grade);
 void draw_grade(QPainter& painter, Grade grade, const QRectF& circle);
 // The icon as a picture this many pixels wide, sharp on screens that scale.

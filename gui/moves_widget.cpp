@@ -20,6 +20,7 @@
 #include <cmath>
 
 #include "game.h"
+#include "looks.h"
 #include "style.h"
 
 namespace {
@@ -151,7 +152,7 @@ void MovesWidget::write() {
     mainMove.setForeground(c.text);
     mainMove.setFontWeight(QFont::DemiBold);
     move.setForeground(c.muted);
-    comment.setForeground(COMMENT);
+    comment.setForeground(is_look(LookId::CLASSIC) ? COMMENT : c.good);
     comment.setFontItalic(true);
 
     // Room above and below each row, and on the left of a row of moves. A
@@ -331,6 +332,10 @@ void MovesWidget::paintEvent(QPaintEvent* event) {
         const QAbstractTextDocumentLayout* layout = document()->documentLayout();
         const int scrolled = verticalScrollBar()->value();
         const QRect visible = event->rect();
+        const double round = is_look(LookId::CLASSIC) ? 0 : 8;
+        painter.setRenderHint(QPainter::Antialiasing, round > 0);
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(colors().sunken);
         for (const int number : shadedRows) {
             const QTextBlock row = document()->findBlockByNumber(number);
             if (!row.isValid()) continue;
@@ -338,7 +343,9 @@ void MovesWidget::paintEvent(QPaintEvent* event) {
             const QRectF r = layout->blockBoundingRect(row);
             const QRect band(0, int(std::floor(r.top() - PADDING)) - scrolled, viewport()->width(), int(std::ceil(r.height() + 2 * PADDING)));
             if (band.top() > visible.bottom()) break;  // the rows come in order
-            if (band.intersects(visible)) painter.fillRect(band, colors().sunken);
+            if (!band.intersects(visible)) continue;
+            if (round > 0) painter.drawRoundedRect(QRectF(band), round, round);
+            else painter.fillRect(band, colors().sunken);
         }
     }
     QTextEdit::paintEvent(event);

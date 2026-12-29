@@ -1,0 +1,123 @@
+#include "vision.h"
+
+#include <algorithm>
+#include <cmath>
+
+#include "line_words.h"
+#include "notation.h"
+#include "plan_why.h"
+#include "words.h"
+
+VisionMaker::VisionMaker(const Recap& recap) : start(recap.start), line(recap.line) {
+    if (recap.over || line.empty() || recap.score.mateIn) { stage = DONE, reached = 1; return; }
+    ways.emplace(start, line, recap.threat);
+    next();
+    reached = now();
+}
+const Board& VisionMaker::position() const { return stage == WAY ? ways->position() : stage == LATER ? builder->position() : dreamer->position(); }
+int VisionMaker::line_count() const { return stage == LATER ? builder->line_count() : 1; }
+int VisionMaker::nodes() const { return stage == WAY ? ways->nodes() : stage == LATER ? builder->nodes() : dreamer->nodes(); }
+void VisionMaker::answer(const std::vector<PlanLine>& lines) {
+    if (stage == WAY) ways->answer(lines);
+    else if (stage == LATER) builder->answer(lines);
+    else if (stage != DONE) dreamer->answer(lines);
+    next();
+    reached = std::max(reached, now());  // (never back, when more questions come up)
+}
+double VisionMaker::now() const {
+    switch (stage) {
+        case WAY: return 0.05;
+        case MINE: return 0.1 + 0.3 * dreamer->progress();
+        case THEIRS: return 0.4 + 0.3 * dreamer->progress();
+        case LATER: return 0.7 + 0.3 * builder->progress();
+        default: return 1;
+    }
+}
+
+void VisionMaker::next() {
+    const auto sure = [](const std::vector<Dream>& all) {
+        std::vector<Dream> kept;
+        for (const Dream& d : all) if (is_fair(d)) kept.push_back(d);
+        std::stable_sort(kept.begin(), kept.end(), [](const Dream& a, const Dream& b) { return a.gain > b.gain; });
+        return kept;
+    };
+    if (stage == WAY && ways->done()) {
+        found.way = ways->result();
+        dreamer.emplace(start, line);
+        stage = MINE;
+    }
+    if (stage == MINE && dreamer->done()) {
+        found.first = dreamer->first();
+        if (found.first < 0) { stage = DONE; return; }
+        found.calm = dreamer->calm_board();
+        found.mine = sure(dreamer->result());
+        dreamer.emplace(pass_from(found.calm), std::vector<Move>());
+        stage = THEIRS;
+    }
+    if (stage == THEIRS && dreamer->done()) {
+        if (dreamer->first() == 0) found.theirs = sure(dreamer->result());
+        if (found.first == 0) { stage = DONE; return; }
+        const Board before = played(start, {line.begin(), line.begin() + found.first - 1});
+        builder.emplace(found.calm, found.calm.side_to_move(), before, line[found.first - 1]);
+        stage = LATER;
+    }
+    if (stage == LATER && builder->done()) {
+        if (!builder->plan().over) found.later = builder->plan();
+        stage = DONE;
+    }
+}
+
+DreamWords dream_words(const Board& calm, const Dream& d, Color you) {
+    DreamWords w;
+    w.strong = false;
+    const Color us = color_of(calm.piece_on(d.from)), them = opposite(us);
+    const std::string they = name_of(them);
+    const std::vector<DreamFact> facts = dream_reasons(calm, d);
+    const std::string mine = piece_on_text(calm, d.from), to = square_to_string(d.to);
+    const int cp = d.after - d.before;
+    const auto kind = [](const DreamFact& f, std::initializer_list<DreamFact::Kind> of) { return std::find(of.begin(), of.end(), f.kind) != of.end(); };
+    std::vector<std::string> now, there;
+    for (const DreamFact& f : facts) {
+        const bool present = d.kind == Dream::TRADE || kind(f, {DreamFact::ROOM, DreamFact::WAKES});
+        std::vector<std::string>& into = present ? now : there;
+        w.strong = w.strong || (f.worth >= 6 && f.kind != DreamFact::FREES && f.kind != DreamFact::P_FREES && f.kind != DreamFact::MIDDLE);
+        if (into.size() < 2) into.push_back(f.text), w.squares |= f.squares;
+    }
+    const auto one = [](const std::vector<std::string>& all) { return all.empty() ? std::string() : capital(all.size() == 2 ? all[0] + ", and " + all[1] : all[0]) + "."; };
+    if (std::abs(state_of({d.before, 0})) >= 4) return {};  // decided already
+    // (Only how much it is, and not "you'd be better then": for a piece it's
+    // compared with doing nothing, and that isn't how the game stands.)
+    const std::string worth = d.kind != Dream::TRADE ? "The engine puts that at " + pawns_text(cp) + "." : "The engine says it " + std::string(cp > 0 ? "is worth " : "costs ") + pawns_text(std::abs(cp)) + ".";
+    if (d.kind == Dream::TRADE) {
+        const std::string pair = "your " + mine + " for " + they + "'s " + piece_on_text(calm, d.to);
+        w.squares |= square_bb(d.from) | square_bb(d.to);
+        if (d.gain > 0) {
+            w.name = "The trade you want", w.goal = "Trade " + pair + " if you get the chance.";
+        } else {
+            w.name = "The trade to avoid", w.goal = "Don't trade " + pair + ".";
+        }
+        w.why = one(now), w.gain = worth;
+        if (w.why.empty()) w.goal.clear();  // nothing to see: nothing to tell
+    } else {
+        const std::string piece = word_of(d.piece);
+        w.name = "Where your " + piece + " wants to be";
+        w.goal = d.kind == Dream::PAWN ? "Push your " + mine + " to " + to + "." : "Bring your " + mine + " to " + to + ".";
+        w.squares |= square_bb(d.from) | square_bb(d.to);
+        w.why = one(now);
+        std::string does = one(there);
+        // The next step, if it hits something.
+        if (!d.next.empty() && d.next[0].from() == d.to)
+            if (const auto b = dreamed(calm, d)) {
+                Board again = pass_from(*b);
+                const std::string then = purpose_text(again, d.next, 30);
+                for (const char* hit : {"wins", "forks", "mates", "starts a checkmate"})
+                    if (then.rfind(hit, 0) == 0 && then.find("**") == std::string::npos) { does += (does.empty() ? "" : " ") + std::string("From there it even threatens **") + to_san(again, d.next[0]) + "**, which " + then + "."; break; }
+            }
+        if (!w.strong || (does.empty() && w.why.empty())) return {};  // nothing that a player could see
+        w.gain = does + (does.empty() ? "" : " ") + worth;
+        // The pawn it's about in the text is "it".
+        if (d.kind == Dream::PAWN && !there.empty()) w.gain = "On " + to + " " + there[0] + (there.size() > 1 ? ", and " + there[1] : "") + ". " + worth;
+    }
+    if (us != you) for (std::string* s : {&w.name, &w.goal, &w.why, &w.gain}) *s = to_you(in_names(*s, us), you);
+    return w;
+}

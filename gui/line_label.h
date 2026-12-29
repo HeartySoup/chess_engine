@@ -9,6 +9,7 @@
 #include <functional>
 #include <vector>
 
+#include "looks.h"
 #include "style.h"
 
 // One of the engine's lines: "12... Nf6 13. Bxf6 gxf6 ...". Each move in it
@@ -50,19 +51,24 @@ protected:
         if (words.empty()) return;
         const double top = (height() - (words.back().row + 1) * row_height()) / 2.0;
         int moves = 0;
+        // In some looks this can be on a light and on a dark box: the other
+        // colors are made from the text's own.
+        const QColor ink = palette().color(QPalette::WindowText);
+        QColor number = colors().muted, under = colors().hover;
+        if (!is_look(LookId::CLASSIC)) number = under = ink, number.setAlpha(165), under.setAlpha(45);
         for (const Word& word : words) {
             const double y = top + word.row * row_height();
             const QRectF box(word.x - 3, y + 1, metrics.horizontalAdvance(word.text) + 6, row_height() - 2);
             if (word.isMove) {
                 if (moves == hovered) {  // the move under the mouse gets a background
                     painter.setPen(Qt::NoPen);
-                    painter.setBrush(colors().hover);
+                    painter.setBrush(under);
                     painter.drawRoundedRect(box, 4, 4);
                 }
                 places.push_back(box);
                 ++moves;
             }
-            painter.setPen(word.isNumber ? colors().muted : palette().color(QPalette::WindowText));
+            painter.setPen(word.isNumber ? number : ink);
             painter.drawText(QPointF(word.x, y + (row_height() + metrics.ascent() - metrics.descent()) / 2.0), word.text);
         }
     }

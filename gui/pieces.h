@@ -17,6 +17,10 @@ class QPainter;
 // Draws a piece on this square.
 void draw_piece(QPainter& painter, Piece piece, const QRectF& square);
 
+// A line around a piece, to be drawn first: so a black one can be seen on
+// something dark.
+void draw_piece_edge(QPainter& painter, Piece piece, const QRectF& square, const QColor& color);
+
 // Reads an outline written the way SVG pictures write them. Each letter says
 // what comes next, and then the numbers for it:
 //   M x y            start here

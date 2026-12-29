@@ -3,6 +3,8 @@
 #include <QString>
 #include <QWidget>
 
+#include <functional>
+
 struct AnalysisLine;
 
 // How many points White can expect, from 0 (loses) to 1 (wins), by the score
@@ -26,7 +28,11 @@ public:
     void flip();
 
     double white_share() const { return share; }
+    // Called when it shows something else: in one look this is empty, and the
+    // page behind it shows the evaluation.
+    std::function<void()> changed;
     QString text() const { return label; }
+    bool is_flipped() const { return flipped; }
 
 protected:
     void paintEvent(QPaintEvent* event) override;

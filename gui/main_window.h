@@ -3,6 +3,7 @@
 #include <QElapsedTimer>
 #include <QMainWindow>
 
+#include <functional>
 #include <optional>
 #include <string>
 #include <unordered_map>
@@ -13,6 +14,7 @@
 #include "engine.h"  // Analysis, kept in the window
 #include "game.h"
 #include "habit_book.h"
+#include "looks.h"
 #include "move.h"
 #include "review.h"
 
@@ -153,6 +155,8 @@ private:
     void use_theme(const BoardTheme& theme);
     // Dark or light colors, as chosen in the menu (or as Windows has them).
     void use_window_colors(const QString& choice);
+    // One of the looks in looks.h, for the whole window.
+    void wear_look(LookId id);
     // The names and the pieces taken, above and below the board.
     void show_players();
 
@@ -248,6 +252,9 @@ private:
     // is ever read in full. Without a file there is just one, the board's.
     QString filePath;
     QString windowColors;  // the choice in the menu
+    LookId wantedLook = LookId::HORIZON;  // ... and the look
+    QMenu* classicMenus[2] = {};          // the menus that only the classic look needs
+    std::function<void()> lookChanged;    // puts the board and the panel where the look wants them
     // The games came from this account, not a file. "" if they didn't.
     QString accountName, accountSite;
     std::vector<std::string> games = { "" };

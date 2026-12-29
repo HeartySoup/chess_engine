@@ -12,6 +12,8 @@
 #include <cmath>
 #include <numbers>
 
+#include "looks.h"
+
 namespace {
 
 // Warm greys like chess.com's, and its green.
@@ -30,6 +32,12 @@ const Colors DARK = {
     .current = QColor(0x48, 0x46, 0x44),
     .evalWhite = QColor(0xf5, 0xf5, 0xf5),
     .evalBlack = QColor(0x40, 0x3d, 0x39),
+    .buttonText = QColor(0xf0, 0xef, 0xed),
+    .onAccent = QColor(0xff, 0xff, 0xff),
+    .pageText = QColor(0xf0, 0xef, 0xed),
+    .pageMuted = QColor(0x9e, 0x9b, 0x98),
+    .good = QColor(0x81, 0xb6, 0x4c),
+    .bad = QColor(0xb0, 0x30, 0x28),
 };
 
 const Colors LIGHT = {
@@ -47,6 +55,12 @@ const Colors LIGHT = {
     .current = QColor(0xdd, 0xe6, 0xd3),
     .evalWhite = QColor(0xff, 0xff, 0xff),
     .evalBlack = QColor(0x40, 0x3d, 0x39),
+    .buttonText = QColor(0x26, 0x24, 0x21),
+    .onAccent = QColor(0xff, 0xff, 0xff),
+    .pageText = QColor(0x26, 0x24, 0x21),
+    .pageMuted = QColor(0x76, 0x72, 0x6e),
+    .good = QColor(0x81, 0xb6, 0x4c),
+    .bad = QColor(0xb0, 0x30, 0x28),
 };
 
 const Colors* inUse = &DARK;
@@ -71,10 +85,10 @@ QPushButton {
 QPushButton:hover { background: @hover; }
 QPushButton:pressed { background: @sunken; }
 QPushButton:disabled { color: @muted; background: @sunken; }
-QPushButton:checked { background: @accent; color: white; }
+QPushButton:checked { background: @accent; color: @onAccent; }
 QPushButton:checked:hover { background: @accentDark; }
 QPushButton#primary {
-    background: @accent; color: white; font-size: 11pt; font-weight: 700; padding: 10px;
+    background: @accent; color: @onAccent; font-size: 11pt; font-weight: 700; padding: 10px;
     border-bottom: 3px solid @accentDark;
 }
 QPushButton#primary:hover { background: @accentLight; }
@@ -123,7 +137,7 @@ QLabel#line { font-size: 10.5pt; }
 QPushButton#labels { background: transparent; border: 1px solid @border; color: @muted; padding: 6px 13px; }
 QPushButton#labels:hover { background: @hover; }
 QPushButton#labels:checked { border-color: @accent; color: @text; }
-QPushButton#planFind { background: @accent; color: white; }
+QPushButton#planFind { background: @accent; color: @onAccent; }
 QPushButton#planFind:hover { background: @accentDark; }
 #planPart { background: @sunken; border: 1px solid @sunken; border-radius: 6px; }
 QLabel#planPart { padding: 4px 9px; }
@@ -138,8 +152,8 @@ QLabel#planPart { padding: 4px 9px; }
 #planInside QLabel#planBalance { color: @muted; }
 #planInside QLabel#planNote { color: #e1781a; padding: 0 8px; }
 #planInside QLabel#planPart { background: transparent; border: 1px solid transparent; border-radius: 6px; padding: 1px 7px; }
-#planInside QLabel#planLink { background: transparent; border: 1px solid transparent; border-left: 3px solid #b03028; border-radius: 0; padding: 1px 7px; margin-left: 8px; }
-#planInside QLabel#planLink[good="true"] { border-left-color: @accent; }
+#planInside QLabel#planLink { background: transparent; border: 1px solid transparent; border-left: 3px solid @bad; border-radius: 0; padding: 1px 7px; margin-left: 8px; }
+#planInside QLabel#planLink[good="true"] { border-left-color: @good; }
 #planInside QLabel#planPart:hover, #planInside QLabel#planLink:hover { background: @hover; }
 #planInside QLabel#planPart[chosen="true"] { border-color: #e1781a; }
 #planInside QLabel#planLink[chosen="true"] { background: @hover; }
@@ -159,14 +173,14 @@ QScrollBar::add-line, QScrollBar::sub-line { width: 0; height: 0; }
 QScrollBar::add-page, QScrollBar::sub-page { background: transparent; }
 
 QMenuBar { background: @window; }
-QMenuBar::item { padding: 5px 10px; background: transparent; border-radius: 4px; }
-QMenuBar::item:selected { background: @raised; }
+QMenuBar::item { color: @pageText; padding: 5px 10px; background: transparent; border-radius: 4px; }
+QMenuBar::item:selected { background: @raised; color: @buttonText; }
 QMenu { background: @panel; border: 1px solid @border; padding: 4px; }
 QMenu::item { padding: 6px 24px 6px 24px; border-radius: 4px; }
 QMenu::item:selected { background: @current; }
 QMenu::item:disabled { color: @muted; }
 QMenu::separator { height: 1px; background: @border; margin: 4px 6px; }
-QStatusBar { background: @window; color: @muted; }
+QStatusBar { background: @window; color: @pageMuted; }
 QSplitter::handle { background: @window; }
 QToolTip { background: @panel; color: @text; border: 1px solid @border; padding: 4px; }
 QDialog, QMessageBox { background: @panel; }
@@ -176,9 +190,11 @@ QComboBox { background: @sunken; border: 1px solid @border; border-radius: 5px; 
 QComboBox QAbstractItemView { background: @panel; border: 1px solid @border; selection-background-color: @current; }
 QRadioButton, QCheckBox { spacing: 6px; }
 )";
-    QString sheet = rules;
+    QString sheet = rules + look_rules(look().id);
     // Longer names first: @accentDark before @accent.
     const std::pair<const char*, QColor> names[] = {
+        { "@evalBlack", c.evalBlack }, { "@evalWhite", c.evalWhite }, { "@buttonText", c.buttonText }, { "@onAccent", c.onAccent },
+        { "@pageText", c.pageText }, { "@pageMuted", c.pageMuted }, { "@good", c.good }, { "@bad", c.bad },
         { "@accentLight", c.accent.lighter(112) }, { "@accentDark", c.accentDark }, { "@accent", c.accent },
         { "@window", c.window }, { "@panel", c.panel }, { "@sunken", c.sunken }, { "@raised", c.raised },
         { "@hover", c.hover }, { "@border", c.border }, { "@text", c.text }, { "@muted", c.muted }, { "@current", c.current },
@@ -192,7 +208,7 @@ QRadioButton, QCheckBox { spacing: 6px; }
 const Colors& colors() { return *inUse; }
 
 void use_colors(bool dark) {
-    inUse = dark ? &DARK : &LIGHT;
+    inUse = !is_look(LookId::CLASSIC) ? &look().colors : dark ? &DARK : &LIGHT;
     const Colors& c = *inUse;
 
     // Qt's "Fusion" style draws the same on every system, and follows the
@@ -205,9 +221,9 @@ void use_colors(bool dark) {
     palette.setColor(QPalette::AlternateBase, c.panel);
     palette.setColor(QPalette::Text, c.text);
     palette.setColor(QPalette::Button, c.raised);
-    palette.setColor(QPalette::ButtonText, c.text);
+    palette.setColor(QPalette::ButtonText, c.buttonText);
     palette.setColor(QPalette::Highlight, c.accent);
-    palette.setColor(QPalette::HighlightedText, Qt::white);
+    palette.setColor(QPalette::HighlightedText, c.onAccent);
     palette.setColor(QPalette::ToolTipBase, c.panel);
     palette.setColor(QPalette::ToolTipText, c.text);
     palette.setColor(QPalette::PlaceholderText, c.muted);
@@ -238,6 +254,24 @@ QColor grade_color(Grade grade) {
     return QColor(0x80, 0x80, 0x80);
 }
 
+QColor grade_text_color(Grade grade) {
+    QColor color = grade_color(grade);
+    if (is_look(LookId::CLASSIC)) return color;
+    // How bright a color looks, and the contrast between two, as the rules for
+    // readable web pages work it out. 4.5 is what those ask for.
+    const auto brightness = [](const QColor& c) {
+        const auto part = [](double x) { return x <= 0.04045 ? x / 12.92 : std::pow((x + 0.055) / 1.055, 2.4); };
+        return 0.2126 * part(c.redF()) + 0.7152 * part(c.greenF()) + 0.0722 * part(c.blueF());
+    };
+    const double behind = brightness(colors().sunken);
+    for (int i = 0; i < 20; ++i) {
+        const double own = brightness(color);
+        if ((std::max(own, behind) + 0.05) / (std::min(own, behind) + 0.05) >= 4.5) break;
+        color = behind > 0.18 ? color.darker(110) : color.lighter(110);
+    }
+    return color;
+}
+
 QString grade_name(Grade grade) {
     switch (grade) {
     case Grade::BOOK: return "Book";
@@ -260,6 +294,8 @@ void draw_grade(QPainter& painter, Grade grade, const QRectF& circle) {
     painter.setPen(Qt::NoPen);
     painter.setBrush(grade_color(grade));
     painter.drawEllipse(circle);
+
+    painter.setPen(Qt::NoPen);
 
     // The symbol inside, drawn on a circle of 100 by 100 and scaled to fit.
     painter.translate(circle.topLeft());
@@ -332,7 +368,7 @@ QIcon button_icon(ButtonIcon kind) {
         QPainter painter(&pixmap);
         painter.setRenderHint(QPainter::Antialiasing);
         painter.scale(size / 20.0, size / 20.0);
-        const QPen pen(colors().text, 2.2, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin);
+        const QPen pen(colors().buttonText, 2.2, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin);
         painter.setPen(pen);
         QPainterPath path;
         switch (kind) {
@@ -372,4 +408,5 @@ void set_chip(QWidget* label, const char* kind) {
     // The style sheet only looks at properties again when asked to.
     label->style()->unpolish(label);
     label->style()->polish(label);
+    if (!is_look(LookId::CLASSIC)) label->updateGeometry();  // other fonts, another height
 }

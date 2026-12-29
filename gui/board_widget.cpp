@@ -16,6 +16,7 @@
 #include <algorithm>
 #include <cmath>
 
+#include "looks.h"
 #include "pieces.h"
 #include "style.h"
 
@@ -23,17 +24,12 @@ namespace {
 
 // These are drawn over a square. The last number is how solid they are, out
 // of 255: the square still shows through.
-const QColor LAST_MOVE(255, 255, 50, 120);
-const QColor SELECTED(255, 255, 50, 150);
 const QColor CHECK(235, 40, 40, 230);
 const QColor TARGET(0, 0, 0, 40);
 const QColor HOVER(255, 255, 255, 190);  // the edge of the square under a dragged piece
 const QColor DIMMED(0, 0, 0, 120);
-const QColor BEST_ARROW(30, 100, 200, 185);
-const QColor OTHER_ARROW(30, 100, 200, 105);
 const QColor PLAN_ARROW(225, 120, 20, 190);   // what the game plan is about
 const QColor PLAN_SQUARE(235, 140, 30, 120);
-const QColor GOOD_TAG(38, 120, 62), BAD_TAG(176, 48, 40);  // words on pieces
 
 // a1 (file 0, rank 0) is dark, and the colors alternate from there.
 bool is_dark(Square s) { return (file_of(s) + rank_of(s)) % 2 == 0; }
@@ -140,6 +136,7 @@ void BoardWidget::flip() {
 
 void BoardWidget::set_theme(const BoardTheme& newTheme) {
     theme = newTheme;
+    pieceImagesSize = 0;  // another look has other pieces
     redraw();
 }
 
@@ -398,7 +395,7 @@ void BoardWidget::draw_still() {
     // The squares and the letters at the edge are the same after every move:
     // they are drawn once into pictures of their own, and copied from there.
     // (Drawing them is more than half the work, in a Debug build.)
-    const QString key = QString("%1 %2 %3 %4 %5").arg(width()).arg(height()).arg(ratio)
+    const QString key = QString("%1 %2 %3 %4 %5 %6").arg(int(look().id)).arg(width()).arg(height()).arg(ratio)
                             .arg(theme.light.rgba() ^ (quint64(theme.dark.rgba()) << 1)).arg(flipped);
     if (key != picturesKey) draw_pictures(key);
     QPainter painter(&still);
@@ -413,7 +410,7 @@ void BoardWidget::draw_still() {
     // Round corners: everything outside a rounded rectangle is cut away
     // again. "DestinationOut" paints holes instead of color.
     const QRectF all = board_rect();
-    const double radius = std::max(3.0, all.width() / 8 * 0.05);
+    const double radius = std::max(3.0, all.width() / 8 * look().boardCorners);
     QPainterPath corners;
     corners.addRect(all);
     QPainterPath inside;
@@ -439,7 +436,7 @@ void BoardWidget::draw_still() {
     if (marks || !markMoves.empty()) {
         for (Move m : markMoves) draw_arrow(painter, m, PLAN_ARROW, false);
     } else {
-        for (int i = int(arrows.size()) - 1; i >= 0; --i) draw_arrow(painter, arrows[i], i == 0 ? BEST_ARROW : OTHER_ARROW, i == 0);
+        for (int i = int(arrows.size()) - 1; i >= 0; --i) draw_arrow(painter, arrows[i], i == 0 ? look().bestArrow : look().otherArrow, i == 0);
     }
     if (slideTo == NO_SQUARE) draw_tags(painter), draw_badge(painter);  // after the piece has arrived
     stillReady = true;
@@ -464,16 +461,15 @@ void BoardWidget::draw_pictures(const QString& key) {
 }
 
 void BoardWidget::draw_squares(QPainter& painter) const {
-    for (int s = 0; s < SQUARE_NB; ++s)
-        painter.fillRect(square_rect(Square(s)), is_dark(Square(s)) ? theme.dark : theme.light);
+    for (int s = 0; s < SQUARE_NB; ++s) painter.fillRect(square_rect(Square(s)), is_dark(Square(s)) ? theme.dark : theme.light);
 }
 
 // Colors on squares that matter now: the last move, a king in check, and the
 // selected piece.
 void BoardWidget::draw_highlights(QPainter& painter) const {
     if (board.moves_made() > 0) {
-        painter.fillRect(square_rect(board.last_move().from()), LAST_MOVE);
-        painter.fillRect(square_rect(board.last_move().to()), LAST_MOVE);
+        painter.fillRect(square_rect(board.last_move().from()), look().lastMove);
+        painter.fillRect(square_rect(board.last_move().to()), look().lastMove);
     }
     if (board.in_check()) {  // a red glow around the king, strongest in the middle
         const QRectF square = square_rect(board.king_square(board.side_to_move()));
@@ -484,7 +480,7 @@ void BoardWidget::draw_highlights(QPainter& painter) const {
         painter.fillRect(square, glow);
     }
     for (Bitboard b = marks; b;) painter.fillRect(square_rect(pop_lsb(b)), PLAN_SQUARE);
-    if (selected != NO_SQUARE) painter.fillRect(square_rect(selected), SELECTED);
+    if (selected != NO_SQUARE) painter.fillRect(square_rect(selected), look().selected);
 }
 
 // The letters along the bottom and the numbers up the left side, small and
@@ -492,6 +488,7 @@ void BoardWidget::draw_highlights(QPainter& painter) const {
 void BoardWidget::draw_coordinates(QPainter& painter) const {
     const double size = board_rect().width() / 8;
     QFont font = painter.font();
+    if (*look().boardFont) font.setFamily(look().boardFont);
     font.setPixelSize(std::max(9, int(size * 0.17)));
     font.setBold(true);
     painter.setFont(font);
@@ -586,7 +583,7 @@ void BoardWidget::draw_tags(QPainter& painter) const {
         const double high = QFontMetricsF(font).height() * 1.02;
         const QRectF sign(square.center().x() - wide / 2, square.bottom() - high - square.height() * 0.02, wide, high);
         painter.setPen(QPen(QColor(255, 255, 255, 170), 1));
-        painter.setBrush(t.good ? GOOD_TAG : BAD_TAG);
+        painter.setBrush(t.good ? look().goodTag : look().badTag);
         painter.drawRoundedRect(sign, high * 0.3, high * 0.3);
         painter.setPen(Qt::white);
         painter.setFont(font);

@@ -34,9 +34,12 @@
 #include <QTabWidget>
 #include <QToolButton>
 #include <QVBoxLayout>
+#include <QApplication>
+#include <QResizeEvent>
 
 #include <algorithm>
 #include <cmath>
+
 #include <functional>
 #include <map>
 #include <optional>
@@ -50,11 +53,13 @@
 #include "move_explainer.h"
 #include "quiet_explainer.h"
 #include "line_label.h"
+#include "looks.h"
 #include "board_tags.h"
 #include "plan_panel.h"
 #include "plan_story.h"
 #include "planner.h"
 #include "eval_bar.h"
+#include "glide.h"
 #include "account_dialog.h"
 #include "moves_widget.h"
 #include "notation.h"
@@ -83,14 +88,14 @@ public:
         : bar(evalBar), board(boardWidget), upper(topBar), lower(bottomBar) {
         for (QWidget* part : { (QWidget*)bar, (QWidget*)board, (QWidget*)upper, (QWidget*)lower }) part->setParent(this);
     }
-    QSize sizeHint() const override { return board->sizeHint() + QSize(BAR_WIDTH + GAP, 2 * (PLAYER + GAP)); }
+    QSize sizeHint() const override { return board->sizeHint() + QSize(bar_width() + GAP, 2 * (PLAYER + GAP)); }
     // How wide it wants to be at this height: just enough for the bar and the board.
-    static int width_for(int height) { return BAR_WIDTH + GAP + (height - 2 * (PLAYER + GAP)) / 8 * 8; }
-    QSize minimumSizeHint() const override { return board->minimumSizeHint() + QSize(BAR_WIDTH + GAP, 2 * (PLAYER + GAP)); }
+    static int width_for(int height) { return bar_width() + GAP + (height - 2 * (PLAYER + GAP)) / 8 * 8; }
+    QSize minimumSizeHint() const override { return board->minimumSizeHint() + QSize(bar_width() + GAP, 2 * (PLAYER + GAP)); }
 
 protected:
     void resizeEvent(QResizeEvent*) override {
-        const int around = 2 * (PLAYER + GAP);
+        const int around = 2 * (PLAYER + GAP), BAR_WIDTH = bar_width();
         const int size = std::min(width() - BAR_WIDTH - GAP, height() - around) / 8 * 8;  // whole pixels per square
         const int left = (width() - BAR_WIDTH - GAP - size) / 2, top = (height() - size - around) / 2;
         const int boardLeft = left + BAR_WIDTH + GAP, boardTop = top + PLAYER + GAP;
@@ -101,7 +106,8 @@ protected:
     }
 
 private:
-    static constexpr int BAR_WIDTH = 26, GAP = 8, PLAYER = 36;
+    static constexpr int GAP = 8, PLAYER = 36;
+    static int bar_width() { return look().barWidth; }
     EvalBar* bar;
     BoardWidget* board;
     PlayerBar *upper, *lower;
@@ -116,6 +122,27 @@ public:
     Page(QWidget* boardArea, QWidget* sidePanel) : area(boardArea), panel(sidePanel) {
         area->setParent(this);
         panel->setParent(this);
+        share.moved = light.moved = [this] { update(around()); };
+    }
+    // The evaluation is behind everything: a line across the page, and the
+    // number on it. Both glide to a new evaluation.
+    void show_evaluation(double whiteShare, bool isFlipped, const QString& text) {
+        if (flipped != isFlipped) flipped = isFlipped, update();
+        if (score != text) score = text, update(around());
+        const double lightness = whiteShare >= 0.5 ? 1 : 0;
+        if (is_look(LookId::CLASSIC) || !isVisible()) return share.jump_to(whiteShare), light.jump_to(lightness);
+        share.go_to(whiteShare);
+        light.go_to(lightness);
+    }
+    // Another look: everything goes to its new place.
+    void look_changed() {
+        shadows = QPixmap();
+        for (QWidget* each : { (QWidget*)this, area }) {
+            QResizeEvent event(each->size(), each->size());
+            QApplication::sendEvent(each, &event);
+        }
+        updateGeometry();
+        update();
     }
     QSize minimumSizeHint() const override {
         const QSize a = area->minimumSizeHint(), p = panel->minimumSizeHint();
@@ -139,11 +166,53 @@ protected:
         area->setGeometry(left, inside.top(), areaWidth, inside.height());
         panel->setGeometry(left + areaWidth + GAP, inside.top(), panelWidth, inside.height());
     }
+    void paintEvent(QPaintEvent*) override {
+        if (is_look(LookId::CLASSIC)) return;  // the style sheet's color is enough
+        const QRectF board = board_place();
+        const double whites = board.height() * share.value(), dots = devicePixelRatio();
+        double line = flipped ? board.top() + whites : board.bottom() - whites;
+        if (!share.is_moving()) line = std::round(line * dots) / dots;  // sharp once it stands still
+        const PagePlaces places{ QRectF(rect()), board, QRectF(panel->geometry()), score_place(), line, flipped };
+
+        // The shadows take longest to draw, and they stay the same while the line moves.
+        if (shadows.isNull() || shadowed != std::pair(board, panel->geometry()) || shadows.devicePixelRatio() != dots || shadows.size() != size() * dots) {
+            shadows = QPixmap(size() * dots);
+            shadows.setDevicePixelRatio(dots);
+            shadows.fill(Qt::transparent);
+            QPainter onShadows(&shadows);
+            paint_shadows(onShadows, places);
+            shadowed = { board, panel->geometry() };
+        }
+        QPainter painter(this);
+        paint_sky(painter, places);
+        painter.drawPixmap(0, 0, shadows);
+        paint_score(painter, places, score, light.value());
+    }
 
 private:
     static constexpr QMargins MARGINS{ 12, 8, 14, 12 };
     static constexpr int GAP = 16, PANEL_MIN = 444, PANEL_MAX = 700;
+    QRectF board_place() const {
+        const auto* board = area->findChild<BoardWidget*>();
+        return QRectF(board->geometry()).translated(area->pos());
+    }
+    QRectF score_place() const { return QRectF(area->findChild<EvalBar*>()->geometry()).translated(area->pos()); }
+    // What can be seen of the page. Not the board and the panel: they cover it,
+    // and take longer to draw. Only their edges and round corners let it through.
+    QRegion around() const {
+        const auto inside = [](const QRect& r) {
+            constexpr int ROUND = 24, EDGE = 2;
+            return QRegion(r.adjusted(ROUND, EDGE, -ROUND, -EDGE)) + QRegion(r.adjusted(EDGE, ROUND, -EDGE, -ROUND));
+        };
+        return QRegion(rect()) - inside(panel->geometry()) - inside(board_place().toRect());
+    }
     QWidget *area, *panel;
+    Glide share{ 0.5, 11 };  // how much of the evaluation is White's, 0 to 1
+    Glide light{ 1, 22 };    // the color of the number's box
+    QString score;
+    bool flipped = false;
+    QPixmap shadows;                      // drawn once,
+    std::pair<QRectF, QRect> shadowed{};  // ... for the board and the panel in these places
 };
 
 // Scrolls what's in it, but only if there isn't enough height: it asks for
@@ -680,6 +749,8 @@ MainWindow::MainWindow(const QString& engineProgram) {
     auto* page = new Page(new BoardArea(evalBar, boardWidget, topBar, bottomBar), panel);
     page->setObjectName("page");
     setCentralWidget(page);
+    evalBar->changed = [this, page] { page->show_evaluation(evalBar->white_share(), evalBar->is_flipped(), evalBar->text()); };
+    lookChanged = [page] { page->look_changed(); };
 
     // Signals and slots, Qt's way to react to things: "when this object sends
     // this signal, call that function on that object".
@@ -748,7 +819,7 @@ MainWindow::MainWindow(const QString& engineProgram) {
     set_labels_shown(QSettings().value("labels", true).toBool());
     resize(1280, 820);  // the first time; after that, where the window was last time
     restoreGeometry(QSettings().value("window").toByteArray());
-    use_window_colors(windowColors);  // now that all widgets are there
+    wear_look(wantedLook);  // now that all widgets are there
     new_game(Board());
 }
 
@@ -810,6 +881,29 @@ void MainWindow::make_actions() {
     arrowsAction->setShortcut(QKeySequence("Shift+A"));  // A alone steps back
     connect(arrowsAction, &QAction::toggled, this, &MainWindow::show_arrows);
     view->addSeparator();
+    // Everything at once: the board, the pieces, the fonts, the page.
+    QMenu* lookMenu = view->addMenu("&Look");
+    lookMenu->setToolTipsVisible(true);
+    auto* lookGroup = new QActionGroup(this);
+    QString usedLook = QSettings().value("look", looks()[0].name).toString();
+    // A look that isn't there any more: back to the first.
+    if (std::ranges::none_of(looks(), [&](const Look& each) { return usedLook == each.name; })) usedLook = looks()[0].name;
+    int lookNumber = 1;
+    for (const Look& each : looks()) {
+        QAction* action = lookMenu->addAction(QString(each.name).replace("&", "&&"));  // one & alone would underline a letter
+        action->setCheckable(true);
+        action->setToolTip(each.about);
+        action->setShortcut(QKeySequence(QString("Ctrl+%1").arg(lookNumber++)));
+        lookGroup->addAction(action);
+        connect(action, &QAction::triggered, this, [this, id = each.id, name = each.name] {
+            QSettings().setValue("look", name);
+            wear_look(id);
+        });
+        if (usedLook == each.name) {
+            action->setChecked(true);
+            wantedLook = each.id;
+        }
+    }
     QMenu* colors = view->addMenu("&Board colors");
     auto* colorGroup = new QActionGroup(this);
     // (Saved as "boardTheme": the old "boardColors" had Wood in it for everyone.)
@@ -818,6 +912,7 @@ void MainWindow::make_actions() {
         choice(colors, colorGroup, theme.name, usedColors == theme.name, [this, &theme] { use_theme(theme); });
 
     QMenu* window = view->addMenu("&Window colors");
+    classicMenus[0] = colors, classicMenus[1] = window;  // the other looks bring their own
     auto* windowGroup = new QActionGroup(this);
     windowColors = QSettings().value("windowColors", "Dark").toString();
     for (const char* name : { "Dark", "Light", "Like Windows" }) {
@@ -835,9 +930,12 @@ void MainWindow::make_actions() {
 void MainWindow::use_window_colors(const QString& choice) {
     windowColors = choice;
     // Windows draws the window's title bar dark or light by this.
-    QGuiApplication::styleHints()->setColorScheme(choice == "Dark" ? Qt::ColorScheme::Dark
-                                                  : choice == "Light" ? Qt::ColorScheme::Light : Qt::ColorScheme::Unknown);
-    use_colors(QGuiApplication::styleHints()->colorScheme() == Qt::ColorScheme::Dark);
+    const auto& own = std::find_if(looks().begin(), looks().end(), [&](const Look& each) { return each.id == wantedLook; })->colors;
+    const bool classic = wantedLook == LookId::CLASSIC;
+    QGuiApplication::styleHints()->setColorScheme((classic ? choice == "Dark" : own.dark) ? Qt::ColorScheme::Dark
+                                                  : !classic || choice == "Light" ? Qt::ColorScheme::Light : Qt::ColorScheme::Unknown);
+    use_look(wantedLook, QGuiApplication::styleHints()->colorScheme() == Qt::ColorScheme::Dark);
+    color_title_bar(this);
 
     // The pictures are drawn in the colors of the moment, so draw them again.
     startAction->setIcon(button_icon(ButtonIcon::FIRST));
@@ -850,6 +948,21 @@ void MainWindow::use_window_colors(const QString& choice) {
     movesWidget->set_current(current);
     show_review();
     update();
+}
+
+void MainWindow::wear_look(LookId id) {
+    wantedLook = id;
+    use_window_colors(windowColors);
+    // The board colors of the menu are the classic look's.
+    const QString chosen = QSettings().value("boardTheme", board_themes()[0].name).toString();
+    const BoardTheme* theme = &board_themes()[0];
+    for (const BoardTheme& each : board_themes()) if (chosen == each.name) theme = &each;
+    boardWidget->set_theme(id == LookId::CLASSIC ? *theme : look().board);
+    for (QMenu* menu : classicMenus) menu->setEnabled(id == LookId::CLASSIC);
+    if (lookChanged) lookChanged();
+    planPanel->refit();
+    // Once everything has its new size: the move on the board stays in sight.
+    QTimer::singleShot(0, movesWidget, [this] { movesWidget->set_current(current); });
 }
 
 void MainWindow::use_theme(const BoardTheme& theme) {
@@ -1048,12 +1161,13 @@ void MainWindow::show_plan() {
     planPanel->set_side(board.side_to_move());
     const Recap* recap = planner->recap(board);
     const GamePlan* plan = planner->find(board);
+    const Vision* vision = planner->vision(board);
     // The longer plan may be ready first: then the recap is still on its way.
     if (recap) {
         // Made for a move that the engine doesn't like best any more?
         const Move better = planner->better();
         const QString note = better.is_null() ? "" : "The engine likes " + QString::fromStdString(line_to_san(board, { better })) + " better now. Thinking it through again...";
-        planPanel->show_recap(tell_recap(*recap, planner->balance(board), plan, planner->study(board)), recap->quiet && !plan && planner->running(), note);
+        planPanel->show_recap(tell_recap(*recap, planner->balance(board), plan, planner->study(board), vision), !recap->over && !(recap->quiet ? plan != nullptr : vision != nullptr) && planner->running(), note);
     }
     else if (!planner->running()) planPanel->show_hint();
     show_labels();
@@ -1449,7 +1563,7 @@ void MainWindow::show_review() {
             const int count = review.count(white, GRADE_ORDER[g]);
             countLabels[g][side]->setText(QString::number(count));
             // A count in the grade's color, if there is something to count.
-            countLabels[g][side]->setStyleSheet(count ? QString("color: %1; font-weight: 700;").arg(grade_color(GRADE_ORDER[g]).name())
+            countLabels[g][side]->setStyleSheet(count ? QString("color: %1; font-weight: 700;").arg(grade_text_color(GRADE_ORDER[g]).name())
                                                       : QString());
         }
     }
@@ -1511,7 +1625,7 @@ void MainWindow::show_verdict() {
     if (gradeLabel->text() != head) cardScroll->verticalScrollBar()->setValue(0);  // another move: from the top
     gradeLabel->setText(head);
     // In the grade's color; without a grade, in the normal text color.
-    const QString color = grade == Grade::NONE ? QString() : QString("color: %1; ").arg(grade_color(grade).name());
+    const QString color = grade == Grade::NONE ? QString() : QString("color: %1; ").arg(grade_text_color(grade).name());
     const QString style = color + "font-weight: 700; font-size: 11pt;";
     if (gradeLabel->styleSheet() != style) gradeLabel->setStyleSheet(style);
     verdictLabel->setText(more);
