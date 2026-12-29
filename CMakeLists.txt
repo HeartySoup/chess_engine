@@ -265,6 +265,7 @@ if(BUILD_GUI)
             gui/pieces.cpp gui/pieces.h
             gui/themes.h
             gui/looks.cpp gui/looks.h
+            gui/touches.cpp gui/touches.h
             gui/moves_widget.cpp gui/moves_widget.h
             gui/eval_bar.cpp gui/eval_bar.h
             gui/engine.cpp gui/engine.h
@@ -291,7 +292,20 @@ if(BUILD_GUI)
         target_include_directories(chess_ui PUBLIC gui)
         target_link_libraries(chess_ui PUBLIC chess_core Qt6::Widgets Qt6::Network)
         # AUTOMOC: Qt's "moc" program writes the extra code behind Q_OBJECT.
-        set_target_properties(chess_ui PROPERTIES AUTOMOC ON)
+        # It only reads the window's own headers, so it needn't wait for the
+        # engine's code to be built first (AUTOGEN_ORIGIN_DEPENDS OFF): the two
+        # are built at the same time.
+        set_target_properties(chess_ui PROPERTIES AUTOMOC ON AUTOGEN_ORIGIN_DEPENDS OFF)
+        # Qt's headers are huge, and reading them took most of the time for each
+        # file. These are read once and kept ready for all of the window's files.
+        # (Each file still includes what it uses. Not <QtWidgets>, which has them
+        # all: it brings in windows.h too.)
+        target_precompile_headers(chess_ui PRIVATE
+            <algorithm> <cmath> <functional> <map> <optional> <string> <unordered_map> <vector>
+            <QApplication> <QColor> <QComboBox> <QDialog> <QFile> <QGridLayout> <QHBoxLayout>
+            <QLabel> <QLineEdit> <QMainWindow> <QMouseEvent> <QObject> <QPainter> <QPainterPath>
+            <QPixmap> <QPushButton> <QScrollArea> <QScrollBar> <QSettings> <QString> <QStringList>
+            <QTextBlock> <QTextDocument> <QThread> <QTimer> <QVBoxLayout> <QWidget>)
         # No short names for Qt's keywords (slots, emit, ...): the engine uses
         # some of those words itself.
         target_compile_definitions(chess_ui PUBLIC QT_NO_KEYWORDS)

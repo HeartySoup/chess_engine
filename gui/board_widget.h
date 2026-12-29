@@ -110,6 +110,7 @@ private:
     // The whole board's place inside the widget: the largest square that
     // fits, in the middle.
     QRectF board_rect() const;
+    double corner_radius() const;  // how round its corners are
     // Where one square of the board goes.
     QRectF square_rect(Square s) const;
     // The other way around: which square is at this point? NO_SQUARE if it's
@@ -181,6 +182,12 @@ private:
     QVariantAnimation* slide;
     Square slideFrom = NO_SQUARE, slideTo = NO_SQUARE;  // NO_SQUARE: none is sliding
     double slideAt = 0;            // how far it got, from 0 to 1
+    // The ring around a strong move, once per move: when its piece has arrived
+    // and its grade is known, whichever comes last.
+    QVariantAnimation* ring;
+    Square landed = NO_SQUARE;     // where the last move went, until it had its ring
+    Grade ringGrade = Grade::NONE;
+    void ring_if_strong();
     Move dropped;                  // the move just made by dragging: no slide for that one
 
     Square selected = NO_SQUARE;   // the piece being moved stands here

@@ -34,6 +34,11 @@ double VisionMaker::now() const {
     }
 }
 
+void VisionMaker::make_later() {
+    const Board before = played(start, {line.begin(), line.begin() + found.first - 1});
+    builder.emplace(found.calm, found.calm.side_to_move(), before, line[found.first - 1]);
+    stage = LATER;
+}
 void VisionMaker::next() {
     const auto sure = [](const std::vector<Dream>& all) {
         std::vector<Dream> kept;
@@ -48,7 +53,17 @@ void VisionMaker::next() {
     }
     if (stage == MINE && dreamer->done()) {
         found.first = dreamer->first();
-        if (found.first < 0) { stage = DONE; return; }
+        if (found.first < 0) {
+            // At least no check, and nobody takes anything at that moment? And the
+            // line has to go on, or else no plan can be seen in it.
+            for (int k = 2; found.first < 0 && k <= Dreamer::FORCED && int(line.size()) >= k + 4; k += 2)
+                if (!line[k].is_capture() && !line[k - 1].is_capture() && !played(start, {line.begin(), line.begin() + k}).in_check()) found.first = k;
+            if (found.first < 0) { stage = DONE; return; }
+            found.busy = true;
+            found.calm = played(start, {line.begin(), line.begin() + found.first});
+            make_later();
+            return;
+        }
         found.calm = dreamer->calm_board();
         found.mine = sure(dreamer->result());
         dreamer.emplace(pass_from(found.calm), std::vector<Move>());
@@ -57,9 +72,7 @@ void VisionMaker::next() {
     if (stage == THEIRS && dreamer->done()) {
         if (dreamer->first() == 0) found.theirs = sure(dreamer->result());
         if (found.first == 0) { stage = DONE; return; }
-        const Board before = played(start, {line.begin(), line.begin() + found.first - 1});
-        builder.emplace(found.calm, found.calm.side_to_move(), before, line[found.first - 1]);
-        stage = LATER;
+        make_later();
     }
     if (stage == LATER && builder->done()) {
         if (!builder->plan().over) found.later = builder->plan();

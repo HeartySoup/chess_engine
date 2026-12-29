@@ -84,7 +84,7 @@ int main(int argc, char** argv) {
     std::size_t skip = 0, most = 24;
     int threads = 12;
     std::uint64_t seen = 0;
-    bool show = false, wrong = false, fens = false, planOnly = false, later = false, wantsOnly = false;
+    bool quick = false, show = false, wrong = false, fens = false, planOnly = false, later = false, wantsOnly = false;
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i];
         if (a == "--skip") skip = std::strtoul(argv[++i], nullptr, 10);
@@ -95,6 +95,7 @@ int main(int argc, char** argv) {
         else if (a == "--fens") fens = true;
         else if (a == "--plan") planOnly = true;
         else if (a == "--later") planOnly = later = true;  // the plan for after the forced moves (vision.h)
+        else if (a == "--quick") quick = true;  // the recap with a quarter of the nodes
         else if (a == "--wants") wantsOnly = true;
         else if (a == "--seen") seen = std::strtoull(argv[++i], nullptr, 10) * 1000000;
         else file = a;
@@ -108,7 +109,7 @@ int main(int argc, char** argv) {
     constexpr const char* NAMES[] = {"stands", "threat", "stopped", "only", "worse", "ends", "wins", "follows", "menace", "trade", "wish", "likes", "calm", "takes", "may take", "leads", "tempo", "costs", "left", "also", "spoils", "looms", "late", "accepts", "grabs"};
     Count good, all, kinds[RecapClaim::COUNT];
     int positions = 0, perfect = 0;
-    Count target, idea;
+    Count target, idea, sound;
     int quiet = 0, silent = 0;
     double nodes = 0, words = 0;
     std::vector<std::thread> pool;
@@ -141,12 +142,12 @@ int main(int argc, char** argv) {
             double used = 0;
             // (That section comes early: the rest isn't looked at then.)
             const auto wants = [&] { return std::any_of(recapper.claims().begin(), recapper.claims().end(), [](const RecapClaim& c) { return c.kind == RecapClaim::CALM || c.kind == RecapClaim::WISH || c.kind == RecapClaim::GRABS || c.kind == RecapClaim::THREAT; }); };
-            while (!recapper.done() && !(wantsOnly && wants())) { used += recapper.nodes(); recapper.answer(plan_lines(look(recapper.position(), recapper.nodes() / (wantsOnly ? 6 : 1), recapper.line_count(), tt))); }
+            while (!recapper.done() && !(wantsOnly && wants())) { used += recapper.nodes(); recapper.answer(plan_lines(look(recapper.position(), recapper.nodes() / (wantsOnly ? 6 : quick ? 4 : 1), recapper.line_count(), tt))); }
             const Recap& raw = recapper.result();
             if (raw.line.empty()) continue;
             tt.clear();
             BalanceStudent student(b, raw.line, raw.score);
-            while (!wantsOnly && !student.done()) student.answer(plan_lines(look(student.position(), student.nodes(), 1, tt)));
+            while (!wantsOnly && !later && !student.done()) student.answer(plan_lines(look(student.position(), student.nodes(), 1, tt)));
             if (planOnly) {
                 if (raw.quiet == later) { const std::lock_guard lock(print); ++positions; continue; }
                 GamePlan plan;
@@ -159,9 +160,8 @@ int main(int argc, char** argv) {
                     Vision vision = maker.result();
                     if (!vision.later || int(raw.line.size()) <= vision.first) { const std::lock_guard lock(print); ++positions, ++quiet, ++silent; continue; }
                     vision.mine.clear();  // (wishes: tools/dream_check)
-                    told = tell_recap(raw, &student.result(), nullptr, nullptr, &vision);
+                    told = tell_recap(raw, nullptr, nullptr, nullptr, &vision);
                     plan = *vision.later, first = raw.line[vision.first], vision_first = vision.first, b = vision.calm;
-                    if (plan.purpose >= 0 && plan.purpose < int(plan.ideas.size()) && tell_plan(plan, nullptr).about == PlanStory::IDEA) told.planIdeas = {plan.ideas[plan.purpose]};
                 } else {
                     TranspositionTable small(32);  // as the app does it
                     Board before = b;
@@ -173,7 +173,18 @@ int main(int argc, char** argv) {
                 }
                 std::string text;
                 for (const Recap::Part& part : told.parts) if (part.kind == Recap::Part::PLAN) text += (text.empty() ? "" : "\n    ") + (part.name.empty() ? "" : part.name + ": ") + part.text;
+                // (Rows without a plan are about something else.)
+                if (text.find(later ? "Once that's settled" : "What it changes") == std::string::npos) text.clear();
                 sf.forget();
+                // Does it lose anything to play on like that? The plan is only told if this
+                // line carries it out.
+                double loss = 0;
+                if (!text.empty()) {
+                    std::vector<Move> rest(raw.line.begin() + vision_first, raw.line.end());
+                    if (rest.size() > 10) rest.resize(10);
+                    const Board end = ::played(b, to_quiet_end(b, rest));
+                    if (!over(end)) { const double p = points(sf.look(end, 400000)[0].score); loss = points(sf.look(b, 400000)[0].score) - (end.side_to_move() == b.side_to_move() ? p : 1 - p); }
+                }
                 std::vector<std::vector<Move>> played;
                 if (!text.empty()) played = {played_by(sf, b, Move()), played_by(sf, b, first)};
                 const auto does = [&](const Idea& i) {
@@ -183,11 +194,12 @@ int main(int argc, char** argv) {
                 std::string judged;
                 const std::lock_guard lock(print);
                 ++positions, ++quiet;
+                if (!text.empty()) sound.add(loss <= 0.05);
                 if (text.empty()) { ++silent; }
-                else if (const PlanStory story = tell_plan(plan, nullptr); story.about == PlanStory::TARGET && told.planIdeas.empty()) {
+                else if (!told.planTheme.empty()) {
                     bool ok = false;
-                    for (const auto& line : played) { const Service s = service(plan.themes[0], b, line); ok |= s.goes_for && s.early > s.chance * 1.3; }
-                    target.add(ok), judged = ok ? "ok target" : "WRONG target";
+                    for (const auto& line : played) { const Service s = service(told.planTheme[0], b, line); ok |= s.goes_for && s.early > s.chance * 1.3; }
+                    target.add(ok), judged += ok ? "ok target" : "WRONG target";
                 } else {
                     for (const Idea& i : told.planIdeas) {
                         const bool ok = does(i);
@@ -195,7 +207,7 @@ int main(int argc, char** argv) {
                     }
                 }
                 const std::vector<Move> shown = later ? std::vector<Move>(raw.line.begin() + vision_first, raw.line.end()) : raw.line;
-                if (show) std::printf("\n%s  %s\n  %s\n    %s\n", b.fen().c_str(), line_to_san(b, shown).substr(0, 70).c_str(), text.c_str(), judged.c_str());
+                if (show) std::printf("\n%s  %s\n  %s\n    %s\n", b.fen().c_str(), line_to_san(b, shown).substr(0, 70).c_str(), text.c_str(), (judged + (loss > 0.05 && !text.empty() ? "  COSTS " + std::to_string(loss).substr(0, 5) : "")).c_str());
                 continue;
             }
             const Recap recap = wantsOnly ? raw : tell_recap(raw, &student.result(), nullptr);
@@ -318,7 +330,7 @@ int main(int argc, char** argv) {
     });
     for (std::thread& t : pool) t.join();
     if (planOnly) {
-        std::printf("\n%d positions, %d quiet, %d of them without a plan\n  a target               %s\n  an idea                %s\n", positions, quiet, silent, target.text().c_str(), idea.text().c_str());
+        std::printf("\n%d positions, %d quiet, %d of them without a plan\n  a target               %s\n  an idea                %s\n  loses nothing          %s\n", positions, quiet, silent, target.text().c_str(), idea.text().c_str(), sound.text().c_str());
         return 0;
     }
     std::printf("\n%d positions, %.0f million nodes and %.0f words each; nothing wrong at all in %d%%\n", positions, nodes / positions / 1e6, words / positions, 100 * perfect / std::max(1, positions));

@@ -59,6 +59,7 @@
 #include "plan_story.h"
 #include "planner.h"
 #include "eval_bar.h"
+#include "touches.h"
 #include "account_dialog.h"
 #include "moves_widget.h"
 #include "notation.h"
@@ -164,6 +165,7 @@ protected:
             shadows.setDevicePixelRatio(dots);
             shadows.fill(colors().window);
             QPainter onShadows(&shadows);
+            paint_echoes(onShadows, rect(), board);
             paint_shadows(onShadows, board, panel->geometry());
             shadowed = { board, panel->geometry() };
         }

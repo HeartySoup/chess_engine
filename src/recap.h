@@ -158,7 +158,8 @@ struct Recap {
     bool left = false;             // the best move uses what their last move left alone
     Bitboard traps = 0;            // pieces that look free, but taking them is bad
     std::vector<std::vector<Move>> planWins;  // what the longer plan says will be won: see plan_why.h
-    std::vector<Idea> planIdeas;   // what "The plan" is about if it has no target: for recap_check
+    std::vector<Idea> planIdeas;   // what the longer plan is about if it has no target: for recap_check
+    std::vector<Theme> planTheme;  // ... or its target
 };
 
 // What the tools check with another engine: each claim, in numbers.

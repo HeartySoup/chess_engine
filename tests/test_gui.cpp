@@ -1568,10 +1568,10 @@ int main(int argc, char* argv[]) {
     CHECK(is_look(LookId::HORIZON)); CHECK(corner(ui) == look().board.dark);
     {   // The evaluation bar glides to a new evaluation, and turns around on the way if that changes.
         ui.button("Engine")->click();
-        const auto whites = [&] {  // how much of it is white
+        const auto whites = [&] {  // how much of it is white (or lit up, near where it meets black)
             const QImage image = ui.bar->grab().toImage().convertToFormat(QImage::Format_RGB32);
             int white = 0;
-            for (int y = 0; y < image.height(); ++y) white += image.pixel(image.width() / 8, y) == colors().evalWhite.rgb();
+            for (int y = 0; y < image.height(); ++y) white += qGray(image.pixel(image.width() / 8, y)) > 135;
             return double(white) / image.height();
         };
         ui.bar->show_result(0.5); run_for(1200); CHECK(std::abs(whites() - 0.5) < 0.02);
@@ -1579,6 +1579,24 @@ int main(int argc, char* argv[]) {
         ui.bar->show_result(0); run_for(1200); CHECK(whites() < 0.02);
         ui.bar->show_result(1); run_for(1200); CHECK(whites() > 0.95);  // (its corners are round)
         ui.button("Engine")->click();
+    }
+    {   // A ring spreads around a great or brilliant move, once, when its grade is known.
+        // It only draws over the board, so without one the board looks the same all the time.
+        BoardWidget board; board.resize(480, 480); board.set_theme(look().board); board.setAttribute(Qt::WA_DontShowOnScreen); board.show();
+        const auto rings = [&](Grade grade, bool back = false) {
+            Board position; board.set_position(position);
+            std::string error; const Move e4 = parse_san(position, "e4", error); position.make_move(e4);
+            board.set_position(position);
+            if (back) { position.undo_move(); board.set_position(position); }
+            run_for(250); board.set_badge(e4.to(), grade);  // the engine takes a moment
+            run_for(200); const QImage during = board.grab().toImage();
+            run_for(900); return during != board.grab().toImage();
+        };
+        for (const Grade grade : { Grade::GREAT, Grade::BRILLIANT }) CHECK(rings(grade));
+        for (const Grade grade : { Grade::NONE, Grade::BOOK, Grade::BEST, Grade::EXCELLENT, Grade::GOOD, Grade::BLUNDER }) CHECK(!rings(grade));
+        CHECK(!rings(Grade::GREAT, true));  // a step back is no move
+        rings(Grade::GREAT); const QImage after = board.grab().toImage();
+        board.set_badge(E4, Grade::GREAT); run_for(200); CHECK(board.grab().toImage() == after);  // it had its ring
     }
     ui.action("Classic")->trigger(); CHECK(corner(ui) == board_themes()[0].dark);
     ui.action("Ocean")->trigger(); CHECK(corner(ui) == board_themes()[1].dark);

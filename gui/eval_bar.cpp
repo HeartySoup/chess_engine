@@ -11,6 +11,7 @@
 #include "looks.h"
 #include "review.h"
 #include "style.h"
+#include "touches.h"
 
 double expected_points(const AnalysisLine& line) {
     if (line.mate) return line.score > 0 ? 1 : 0;
@@ -58,7 +59,7 @@ void EvalBar::paintEvent(QPaintEvent*) {
     painter.setRenderHint(QPainter::Antialiasing);
     // Everything is drawn inside a rectangle with round corners.
     QPainterPath outline;
-    const double round = is_look(LookId::CLASSIC) ? 4 : 8;
+    const double round = is_look(LookId::CLASSIC) ? 4 : 12;
     outline.addRoundedRect(QRectF(rect()), round, round);
     painter.setClipPath(outline);
 
@@ -72,6 +73,7 @@ void EvalBar::paintEvent(QPaintEvent*) {
     const double whiteHeight = height() * shown.value();
     painter.fillRect(rect(), c.evalBlack);
     painter.fillRect(QRectF(0, flipped ? 0 : height() - whiteHeight, width(), whiteHeight), c.evalWhite);
+    if (!is_look(LookId::CLASSIC)) paint_ember(painter, rect(), flipped ? whiteHeight : height() - whiteHeight, !flipped);
 
     const bool whiteBetter = shown.value() >= 0.5;
     QFont font = painter.font();

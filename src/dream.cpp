@@ -1,6 +1,7 @@
 #include "dream.h"
 
 #include <algorithm>
+#include <cassert>
 #include <bit>
 #include <cmath>
 
@@ -39,6 +40,8 @@ std::optional<Board> placed(const Board& b, Square from, Square to, Color turn) 
 
 std::vector<Square> way_to(const Board& b, Square from, Square to, int most) {
     const Piece piece = b.piece_on(from);
+    assert(piece != NO_PIECE);
+    if (piece == NO_PIECE) return {};
     const Color us = color_of(piece), them = opposite(us);
     const Bitboard gone = b.occupied() & ~square_bb(from), bad = pawn_attacks_of(b, them);
     std::vector<Square> before(SQUARE_NB, NO_SQUARE);
@@ -235,6 +238,8 @@ void Dreamer::play_for(Dream& d) {
     Board b = start;
     Square at = d.from;
     int own = 0;
+    // (Not just "did they take there": en passant takes a pawn from the side.)
+    const auto stands = [&](Square s) { return b.piece_on(s) != NO_PIECE && color_of(b.piece_on(s)) == us; };
     while (!is_over(b)) {
         if (b.side_to_move() != us) {
             const PlanLine& reply = ask(b, PLAY);
@@ -242,7 +247,7 @@ void Dreamer::play_for(Dream& d) {
             const Move m = reply.moves[0];
             d.line.push_back(m);
             b.make_move(m);
-            if (m.to() == at) return;  // taken
+            if (!stands(at)) return;  // taken
             if (at == d.to) { d.reached = true; break; }
             continue;
         }
@@ -265,8 +270,12 @@ void Dreamer::play_for(Dream& d) {
             if (points_of(worth(after, PLAY)) >= points_of(worth(b, PLAY)) - STEP) m = step;
         }
         if (m.from() == at) at = m.to(), d.moves.push_back(m);
+        // A rook moves along when the king castles.
+        else if (m.flag() == KING_CASTLE && at == Square(m.to() + 1)) at = Square(m.to() - 1);
+        else if (m.flag() == QUEEN_CASTLE && at == Square(m.to() - 2)) at = Square(m.to() + 1);
         d.line.push_back(m);
         b.make_move(m);
+        if (!stands(at)) return;
     }
     if (!d.reached) return;
     d.cost = points_of(worth(start, 2 * LOOK)) - points_of(worth(b, LOOK));

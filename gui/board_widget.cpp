@@ -19,6 +19,7 @@
 #include "looks.h"
 #include "pieces.h"
 #include "style.h"
+#include "touches.h"
 
 namespace {
 
@@ -53,12 +54,32 @@ BoardWidget::BoardWidget(QWidget* parent) : QWidget(parent), theme(board_themes(
     connect(slide, &QVariantAnimation::finished, this, [this] {
         slideFrom = slideTo = NO_SQUARE;
         redraw();
+        ring_if_strong();
     });
+    ring = new QVariantAnimation(this);
+    ring->setStartValue(0.0);
+    ring->setEndValue(1.0);
+    connect(ring, &QVariantAnimation::valueChanged, this, [this] {
+        const double size = board_rect().width() / 8;
+        if (landed != NO_SQUARE) update(square_rect(landed).adjusted(-size, -size, size, size).toAlignedRect());
+    });
+    connect(ring, &QVariantAnimation::finished, this, [this] { landed = NO_SQUARE; });
+}
+
+void BoardWidget::ring_if_strong() {
+    const bool strong = badge == Grade::BRILLIANT || badge == Grade::GREAT;
+    if (!strong || landed == NO_SQUARE || badgeSquare != landed || is_look(LookId::CLASSIC) || !isVisible()) return;
+    if (slideTo != NO_SQUARE || ring->state() == QAbstractAnimation::Running) return;  // it's still on its way, or has its ring
+    ringGrade = badge;  // (the engine can change its mind about it on the way)
+    ring->setDuration(badge == Grade::BRILLIANT ? 900 : 620);  // that one has two
+    ring->start();
 }
 
 void BoardWidget::set_position(const Board& position) {
     // One move forward or back? Then that move's piece slides.
     slide->stop();
+    ring->stop();
+    landed = position.moves_made() == board.moves_made() + 1 ? position.last_move().to() : NO_SQUARE;
     slideFrom = slideTo = NO_SQUARE;
     if (position.moves_made() == board.moves_made() + 1 && position.last_move() != dropped) {
         Board after = board;
@@ -84,6 +105,8 @@ void BoardWidget::set_position(const Board& position) {
     marks = 0;
     markMoves.clear();
     tags.clear();
+    badgeSquare = NO_SQUARE;
+    badge = Grade::NONE;
     deselect();  // a half-made move belongs to the old position
     if (slideTo != NO_SQUARE && isVisible()) {
         slideAt = 0;
@@ -150,6 +173,7 @@ void BoardWidget::set_badge(Square square, Grade grade) {
     badgeSquare = grade == Grade::NONE ? NO_SQUARE : square;
     badge = grade;
     redraw();
+    ring_if_strong();
 }
 
 void BoardWidget::set_locked(bool nowLocked) {
@@ -166,6 +190,10 @@ QRectF BoardWidget::board_rect() const {
     const int squareSize = std::min(width(), height()) / 8;
     const int size = squareSize * 8;
     return QRectF((width() - size) / 2, (height() - size) / 2, size, size);
+}
+
+double BoardWidget::corner_radius() const {
+    return std::max(3.0, board_rect().width() / 8 * look().boardCorners);
 }
 
 QRectF BoardWidget::square_rect(Square s) const {
@@ -377,6 +405,14 @@ void BoardWidget::paintEvent(QPaintEvent*) {
         painter.setBrush(Qt::NoBrush);
         painter.drawRect(square.adjusted(thickness / 2, thickness / 2, -thickness / 2, -thickness / 2));
     }
+    if (landed != NO_SQUARE && ring->state() == QAbstractAnimation::Running) {
+        QPainterPath inside;  // not over the board's round corners
+        inside.addRoundedRect(board_rect(), corner_radius(), corner_radius());
+        painter.save();
+        painter.setClipPath(inside);
+        paint_rings(painter, square_rect(landed).center(), board_rect().width() / 8, ring->currentValue().toDouble(), grade_color(ringGrade), ringGrade == Grade::BRILLIANT);
+        painter.restore();
+    }
     // Last, so that it passes over the other pieces.
     if (const Square s = moving_square(); s != NO_SQUARE) painter.drawPixmap(moving_rect().topLeft(), piece_image(board.piece_on(s)));
     if (!promotions.empty()) {
@@ -410,7 +446,7 @@ void BoardWidget::draw_still() {
     // Round corners: everything outside a rounded rectangle is cut away
     // again. "DestinationOut" paints holes instead of color.
     const QRectF all = board_rect();
-    const double radius = std::max(3.0, all.width() / 8 * look().boardCorners);
+    const double radius = corner_radius();
     QPainterPath corners;
     corners.addRect(all);
     QPainterPath inside;

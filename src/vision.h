@@ -29,6 +29,7 @@ struct Vision {
     // So many moves of the recap's line are forced; the rest is about the
     // position after them. -1: it never calms down in that line.
     int first = -1;
+    bool busy = false;  // it isn't quite calm even then: good enough for a plan, but nobody dreams there
     Board calm;
     std::vector<Dream> mine, theirs;  // the sure ones, the best first
     std::optional<GamePlan> later;    // only if `first` isn't 0
@@ -48,6 +49,7 @@ public:
 
 private:
     enum Stage { WAY, MINE, THEIRS, LATER, DONE };
+    void make_later();
     void next();  // goes on to the next stage while the present one is over
 
     double now() const;

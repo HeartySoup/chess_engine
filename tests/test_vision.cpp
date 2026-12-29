@@ -52,8 +52,37 @@ static Dream wish(Dream::Kind kind, PieceType piece, Square from, Square to, int
     return d;
 }
 
+// Dreams with an engine that only cares about the rook on h1: at first sight it
+// looks great on f1 next to its king, but going there at once looks bad, and
+// castling is always best. So it's followed while the king castles.
+static bool dream_of_castling(const Board& start, const std::vector<Move>& line) {
+    Dreamer d(start, line);
+    bool castled = false;
+    for (int looks = 0; !d.done() && looks < 4000; ++looks) {
+        const Board& b = d.position();
+        MoveList legal;
+        generate_legal_moves(b, legal);
+        PlanLine best;
+        for (Move m : legal) if (best.moves.empty() || m.flag() == KING_CASTLE) best.moves = {m};
+        const bool there = b.piece_on(F1) == W_ROOK && b.piece_on(E1) == W_KING;
+        const int white = there ? (d.nodes() == Dreamer::PLAY ? -100 : 100) : 0;
+        best.score = {b.side_to_move() == WHITE ? white : -white, 0};
+        castled = castled || b.piece_on(G1) == W_KING;
+        d.answer({best});
+    }
+    CHECK(d.done()); CHECK(castled);
+    return std::any_of(d.result().begin(), d.result().end(), [](const Dream& w) { return w.from == H1 && w.to == F1 && w.reached; });
+}
+
 int main() {
     init_attack_tables();
+
+    // ---- A rook that is followed while the king castles ----
+    {
+        const Board b = position("r4rk1/p5pp/1pp1p3/2n1N3/1B6/P3P3/5PPP/3RK2R w K - 0 19");
+        CHECK(dream_of_castling(b, moves_of(b, {"Nxc6", "Rf7", "O-O", "Ne4"})));  // castling brings it there, too
+        CHECK(way_to(b, H4, H6, 4).empty());  // nothing stands there
+    }
 
     // ---- Which wishes are told ----
     {

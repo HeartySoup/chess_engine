@@ -285,7 +285,7 @@ public:
         out.why = (is_isolated(b, them, s) ? "There's no pawn of " + they + "'s next to it" : "The pawns next to it have moved on") + std::string(", so only pieces can protect it. Now ") + who_protects(b, s) + ".";
         const int attack = count_attackers(b, s, us), guard = count_attackers(b, s, them);
         out.gain = attack > guard ? "You attack it more often than it's protected, so it can't be held for long." :
-            "You attack it " + (attack == 0 ? std::string("not at all yet") : attack == 1 ? std::string("once") : attack == 2 ? std::string("twice") : number_text(attack) + " times") + ". Each new attacker has to be answered by a new protector, and those pieces are missing elsewhere.";
+            (attack == 0 ? std::string("Nothing of yours attacks it yet") : "You attack it " + (attack == 1 ? std::string("once") : attack == 2 ? std::string("twice") : number_text(attack) + " times")) + ". Each new attacker has to be answered by a new protector, and those pieces are missing elsewhere.";
         out.gainSquares = b.attackers_to(s) & b.pieces(them);
     }
 
@@ -1012,6 +1012,13 @@ PlanWhy why_plan(const GamePlan& plan, const PlanStory& story, const std::vector
                 if (t.target) {
                     PieceType piece = ROOK;
                     for (const Theme::Role& r : t.roles) if (!r.moves.empty() && b.piece_on(r.from) != NO_PIECE && type_of(b.piece_on(r.from)) == QUEEN && planned.front() == r.moves.front()) piece = QUEEN;
+                    // (In the line it may be the queen that goes there first.)
+                    for (std::size_t i = 0; i < line.size() && i <= 10; i += 2) {
+                        const PieceType moves = type_of(played(b, first_of(line, i)).piece_on(line[i].from()));
+                        if ((moves != ROOK && moves != QUEEN) || file_of(line[i].to()) != file_of(lsb(t.target)) || file_of(line[i].from()) == file_of(line[i].to())) continue;
+                        piece = moves;
+                        break;
+                    }
                     e.file(file_of(lsb(t.target)), false, piece);
                     to_file(file_of(lsb(t.target)));
                 }

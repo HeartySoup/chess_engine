@@ -2342,7 +2342,6 @@ Recap tell_recap(const Recap& recap, const BalanceStory* balance, const GamePlan
         const PlanStory story = tell_plan(*plan, nullptr);
         // The plan comes from other looks than the line that is told, so a piece
         // that goes somewhere else in the line isn't told about.
-        int kept = 0, left = 0;
         const auto agrees = [&](const PlanStory::Part& p) {
             if (p.moves.empty()) return true;
             for (std::size_t i = 0; i < rest.size(); i += 2)
@@ -2359,15 +2358,28 @@ Recap tell_recap(const Recap& recap, const BalanceStory* balance, const GamePlan
         };
         const std::vector<Idea> ideas = find_ideas(plan->start, rest);
         const auto carried_out = [&](const Idea& idea) { return std::any_of(ideas.begin(), ideas.end(), [&](const Idea& i) { return same_idea(i, idea); }); };
+        // (With other targets and ideas that show in the line, if the first choice
+        // doesn't fit, more positions have a plan. But Stockfish went for those in
+        // only 54 of 92, against 153 of 175 for the first choice; and no number
+        // told the good ones apart.)
         const bool target = story.about == PlanStory::TARGET && std::any_of(plan->themes[0].roles.begin(), plan->themes[0].roles.end(), [&](const Theme::Role& r) { return in_line(r.moves); });
         const bool idea = story.about == PlanStory::IDEA && carried_out(plan->ideas[plan->purpose]);
         if (target || idea) {
-            if (idea && first_moves == 0) told.planIdeas = {plan->ideas[plan->purpose]};
+            int kept = 0, left = 0;
             for (const PlanStory::Section& section : story.sections) {
                 if (section.heading != "Who does what" && section.heading != "How") continue;
                 for (const PlanStory::Part& p : section.parts) ++(agrees(p) ? kept : left);
             }
-            const PlanWhy why = kept || !left ? why_plan(*plan, story, rest) : PlanWhy{};
+            PlanWhy why = kept || !left ? why_plan(*plan, story, rest) : PlanWhy{};
+            // "Keep it there", and then it's taken at once?
+            const IdeaKind kind = idea ? plan->ideas[plan->purpose].kind : IdeaKind::COUNT;
+            const bool stays = target ? plan->themes[0].kind == Theme::SQUARE || plan->themes[0].kind == Theme::PIECE
+                                      : kind == IdeaKind::OUTPOST || kind == IdeaKind::WEAK_SQUARE || kind == IdeaKind::KNIGHT_CENTER || kind == IdeaKind::IMPROVE_PIECE;
+            if (stays && !why.steps.empty())
+                for (std::size_t i = 0; i + 1 < rest.size(); i += 2)
+                    if (rest[i] == why.steps.back() && rest[i + 1].to() == rest[i].to()) { why = {}; break; }
+            if (!why.goal.empty() && idea) told.planIdeas = {plan->ideas[plan->purpose]};
+            if (!why.goal.empty() && target) told.planTheme = {plan->themes[0]};
             if (!why.goal.empty()) {
                 // The best move belongs to it.
                 if (first_moves == 0 && !why.steps.empty() && why.steps[0] == told.line[0]) {
