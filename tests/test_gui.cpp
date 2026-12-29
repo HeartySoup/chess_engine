@@ -1061,11 +1061,13 @@ int main(int argc, char* argv[]) {
         CHECK(ui.action("Forward")->isEnabled());
         CHECK(ui.wait_for_depth(12));
         // Pressed quickly, it follows the line it had, not first thoughts about each new position.
+        // (A line can be cut short for a moment. A deeper look gives a longer one.)
+        for (int i = 0; i < 40 && ui.best().moves.size() < 4; ++i) run_for(150);
         const std::vector<Move> best = ui.best().moves;
         CHECK(best.size() >= 4);
         Board expected;
         expected.set_fen(ui.fen());
-        for (int i = 0; i < 4; ++i) { ui.forward(); expected.make_move(best[i]); CHECK(ui.fen() == expected.fen()); }
+        for (std::size_t i = 0; i < 4 && i < best.size(); ++i) { ui.forward(); expected.make_move(best[i]); CHECK(ui.fen() == expected.fen()); }
         // Back and forward again: along the same moves, and none are added.
         const std::string moves = ui.move_text();
         ui.back(3); ui.forward(3); CHECK(ui.fen() == expected.fen()); CHECK(ui.move_text() == moves);

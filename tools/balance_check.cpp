@@ -3,6 +3,11 @@
 //
 //   balance_check GAMES [--skip N] [--positions N] [--show] [--wrong] [--because] [--plan] [--threads N]
 //
+// --small only looks at positions where nothing big speaks for the better side:
+// the small reason that is told then ("small"), or what the best line brings
+// ("coming": is less left without it, there? and "coming side": is that side
+// still better there?).
+//
 // --plan takes the line from a whole plan (plan.h), as the app does. Slower: else it's one search.
 //
 //   the side        is the side that the verdict says is better really better?
@@ -53,7 +58,7 @@ int main(int argc, char** argv) {
     std::string file;
     std::size_t skip = 0, most = 100;
     int threads = 12;
-    bool show = false, wrong = false, only = false, whole = false;
+    bool show = false, wrong = false, only = false, whole = false, little = false;
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i];
         if (a == "--skip") skip = std::strtoul(argv[++i], nullptr, 10);
@@ -63,6 +68,7 @@ int main(int argc, char** argv) {
         else if (a == "--wrong") wrong = true;
         else if (a == "--because") only = true;
         else if (a == "--plan") whole = true;
+        else if (a == "--small") little = true;
         else file = a;
     }
     std::vector<std::string> games;
@@ -109,6 +115,8 @@ int main(int argc, char** argv) {
             while (!student.done()) { ++count; used += student.nodes(); student.answer(plan_lines(look(student.position(), student.nodes(), 1, tt))); }
             const BalanceStory& story = student.result();
             if (story.verdict.empty()) continue;
+            const bool tiny = std::any_of(story.reasons.begin(), story.reasons.end(), [](const BalanceStory::Reason& q) { return q.small; });
+            if (little && !tiny && !story.coming) { const std::lock_guard lock(print); ++positions; continue; }
 
             const auto white = [&](const Board& at) {
                 if (over(at)) return at.in_check() ? (at.side_to_move() == WHITE ? -600.0 : 600.0) : 0.0;
@@ -134,7 +142,7 @@ int main(int argc, char** argv) {
                 if (!gone.empty() && q.what.kind != Imbalance::PAWNS) {
                     double after = 0;
                     for (const Board& o : gone) after += white(o) / double(gone.size());
-                    judged.push_back({imbalance_name(q.what.kind), sign * (here - after) > 0});
+                    judged.push_back({q.small ? "small" : imbalance_name(q.what.kind), sign * (here - after) > 0});
                     text += "  [" + std::to_string(int(sign * (here - after))) + "]";
                 }
                 if (!q.because.empty()) {
@@ -149,6 +157,22 @@ int main(int argc, char** argv) {
                     }
                     because1 = holds;
                     text += holds ? "  [holds]" : "  [DOESN'T HOLD]";
+                }
+            }
+            if (story.coming) {
+                const Imbalance& c = story.coming->what;
+                Board then = b;
+                for (Move m : story.coming->after) then.make_move(m);
+                const int sign = c.good == WHITE ? 1 : -1;
+                // (The balance is counted when the exchange is over.)
+                const double there = white(then);
+                text += "\n    comes: " + c.name + " (" + std::to_string(int(c.worth)) + "; " + c.detail + ") after " + line_to_san(b, story.coming->after) + "  [side " + std::to_string(int(sign * there)) + "]";
+                judged.push_back({"coming side", sign * there > 0});
+                if (const std::vector<Board> gone = without(then, c); !gone.empty() && c.kind != Imbalance::PAWNS) {
+                    double after = 0;
+                    for (const Board& o : gone) after += white(o) / double(gone.size());
+                    judged.push_back({"coming", sign * (there - after) > 0});
+                    text += "  [" + std::to_string(int(sign * (there - after))) + "]";
                 }
             }
             const std::lock_guard lock(print);

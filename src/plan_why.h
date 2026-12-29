@@ -29,6 +29,10 @@ struct PlanWhy {
     // What `gain` says will be won, for break_check: after these moves from the
     // start (a null move: the other side does nothing about it).
     std::vector<std::vector<Move>> wins;
+    // For an attack on the king: what it says is threatened in the end, in the
+    // same way, and whether that is mate (in how many moves), or else a piece.
+    std::vector<Move> threat;
+    int threatMate = 0;
 };
 // Empty if it's no plan to tell after all.
 // `line`: the one that is told, as only its moves should be named.
@@ -36,6 +40,8 @@ PlanWhy why_plan(const GamePlan& plan, const PlanStory& story, const std::vector
 
 // "the knight on f3 and the pawns on c4 and e4"
 std::string whats_on(const Board& b, Bitboard pieces);
+// "your knight on f3 and pawns on c4 and e4", made from that
+std::string yours(std::string list);
 // "only the queen on d3 protects it", "nothing protects it"
 std::string who_protects(const Board& b, Square s);
 std::string number_text(int n);  // "three"

@@ -185,6 +185,7 @@ struct RecapClaim {
         LOOMS,    // after a bad move and their answer, one more move of theirs would win something (moves: both, a pass, that move)
         LATE,     // after a bad move and their answer, the best move (the last of these) is a mistake
         ACCEPTS,  // a sacrifice is taken (the last of these), and that is no mistake of whoever gave it (state 1: but one to take it)
+        GRABS,    // no threat, as little changes, but the last of these wins about this much (state: in centipawns)
         COUNT
     } kind;
     std::vector<Move> moves;  // from the start (a null move is a pass)
@@ -228,6 +229,11 @@ public:
     static constexpr int TAKING = 40000000;  // whether something that looks free is a trap: that can take long to show
     // In points (0 to 1): 0.1 is about 0.9 pawns in an even game.
     // Ahead by this many pawns, trades help. (See tools/trade_check.cpp.)
+    // "..., but then comes": so much worse (points) it has to be before and after
+    // those moves. Of 160 that were told with 0.08, 131 were right. If a piece is
+    // won in the end it was 41 of 44, so that keeps the 0.08; of the others 90 of
+    // 116, and with 0.12 it's 58 of 65: where little is lost, it's often not true.
+    static constexpr double CLEARLY = 0.12;
     static constexpr double LEAD = 2;
     static constexpr double THREAT = 0.1, WORSE = 0.08, ALONE = 0.1, SAME = 0.02, SPOILED = 0.07;
 
@@ -256,6 +262,7 @@ private:
     std::string cost_of(Move bad, const std::vector<Move>& line);
     std::string looming(const Board& at, const std::vector<Move>& line, Move bad, const std::string& does, std::vector<Move>& show);
     std::string too_late(const Board& at, Move bad, Move answer);
+    std::string pinned_off(const Board& after) const;  // what seems to take back there, but is pinned
     std::string untouchable(const Board& after, std::vector<Move>& show);
     std::string refused(const Board& after, Move again, std::vector<Move>& show);
     std::string survives(const Board& there, const std::vector<Move>& line);

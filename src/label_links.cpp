@@ -153,7 +153,7 @@ Found what_it_does(const Step& t, const BoardLabel& l) {
         const Square next = Square(int(s) + (us == WHITE ? 8 : -8));
         if (to == next && t.m.is_capture()) return {LabelLink::HELPS, "takes what blocks it"};
         if (to == next || mover == KING) return {};
-        if (count_attackers(t.after, next, us) > count_attackers(t.at, next, us)) return {LabelLink::HELPS, "supports its next step", true};
+        if (!(t.after.pieces(us) & square_bb(next)) && count_attackers(t.after, next, us) > count_attackers(t.at, next, us)) return {LabelLink::HELPS, "supports its next step", true};
     }
     if (l.kind == BoardLabel::PINNED || l.kind == BoardLabel::OVERWORKED || l.kind == BoardLabel::TRAPPED) {
         if (!has(t.after, l.kind, s)) return {LabelLink::HELPS, l.kind == BoardLabel::PINNED ? "ends the pin" : l.kind == BoardLabel::OVERWORKED ? "takes one of its two jobs away" : "gives it a way out", true};

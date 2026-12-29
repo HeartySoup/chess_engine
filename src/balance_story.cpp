@@ -161,7 +161,7 @@ Does uses(const Step& t, const Imbalance& i) {
             for (Bitboard p = i.squares; p;) {
                 const Square s = pop_lsb(p), next = Square(int(s) + (us == WHITE ? 8 : -8));
                 if (to == next && t.m.is_capture()) return {"takes what stands in its way"};
-                if (to != next && count_attackers(t.after, next, us) > count_attackers(t.at, next, us)) return {"supports its next step", true};
+                if (to != next && !(t.after.pieces(us) & square_bb(next)) && count_attackers(t.after, next, us) > count_attackers(t.at, next, us)) return {"supports its next step", true};
             }
             return {};
         case Imbalance::PAWNS:
@@ -379,20 +379,26 @@ int BalanceStudent::worth(const Board& at, int nodes) {
     return at.side_to_move() == WHITE ? cp : -cp;
 }
 
-bool BalanceStudent::is_reason(const Board& b, const Imbalance& i) {
+double BalanceStudent::weighs(const Board& b, const Imbalance& i, int nodes) {
     const std::vector<Board> gone = without(b, i);
-    // Nothing to try: then the average has to be enough, if it isn't small.
-    if (gone.empty()) return i.worth >= 15;
+    if (gone.empty()) return -1;
     double before = 0, after = 0;
     if (i.kind == Imbalance::PAWNS) {
         const std::vector<Board> healthy = without_healthy(b, i);
-        if (healthy.empty()) return i.worth >= 15;
-        for (const Board& o : healthy) before += double(worth(o, LOOK)) / double(healthy.size());
+        if (healthy.empty()) return -1;
+        for (const Board& o : healthy) before += double(worth(o, nodes)) / double(healthy.size());
     } else {
-        before = worth(b, LOOK);
+        before = worth(b, nodes);
     }
-    for (const Board& o : gone) after += double(worth(o, LOOK)) / double(gone.size());
-    return (i.good == WHITE ? before - after : after - before) >= (i.kind == Imbalance::KING ? DROP_KING : DROP);
+    for (const Board& o : gone) after += double(worth(o, nodes)) / double(gone.size());
+    return std::max(0.0, i.good == WHITE ? before - after : after - before);
+}
+
+bool BalanceStudent::is_reason(const Board& b, const Imbalance& i) {
+    const double less = weighs(b, i, LOOK);
+    // Nothing to try: then the average has to be enough, if it isn't small.
+    if (less < 0) return i.worth >= 15;
+    return less >= (i.kind == Imbalance::KING ? DROP_KING : DROP);
 }
 
 // Is the best move only good because of it? Then it isn't any more once it's gone.
@@ -469,6 +475,52 @@ void BalanceStudent::study() {
         return std::nullopt;
     };
 
+    // Better, and nothing that weighs much says why? Then it's something small
+    // that is there, or else it only comes with the next moves.
+    bool small = false;
+    // From which of these moves on is it there, and stays?
+    const auto since = [&](const std::vector<Move>& all, const Imbalance& i) {
+        std::size_t from = all.size();
+        Board back = start;
+        for (Move m : all) back.make_move(m);
+        while (from > 0) {
+            back.undo_move();
+            const Balance then = balance_of(back);
+            if (std::none_of(then.all.begin(), then.all.end(), [&](const Imbalance& o) { return o.kind == i.kind && o.good == i.good && o.name == i.name && o.detail == i.detail; })) break;
+            --from;
+        }
+        return std::vector<Move>(all.begin(), all.begin() + std::ptrdiff_t(from));
+    };
+    // The exchange that is on brings it.
+    if (!equal && moves && !mine.empty() && mine[0].kind != Imbalance::MATERIAL && !mine[0].detail.empty())
+        if (std::vector<Move> after = since(found.first, mine[0]); !after.empty()) found.coming = BalanceStory::Coming{mine[0], std::move(after)};
+    if (!equal && mine.empty()) {
+        for (const Imbalance& i : balance.all) {
+            if (i.good != better || i.kind == Imbalance::MATERIAL || i.worth < LEAST || i.detail.empty()) continue;
+            if (weighs(at, i, SURE) < std::max<double>(DROP_SMALL, SHARE * size)) continue;
+            mine.push_back(i);
+            small = true;
+            break;
+        }
+        // (What comes sooner is easier to see.)
+        for (const std::size_t far : {4, 8}) {
+            if (!mine.empty() || found.coming) break;
+            const std::vector<Move> all = to_quiet_end(start, {line.begin(), line.begin() + std::min<std::size_t>(line.size(), far)});
+            Board end = start;
+            for (Move m : all) end.make_move(m);
+            const auto much = [&](const Balance& of, Imbalance::Kind kind) { double w = 0; for (const Imbalance& o : of.all) if (o.kind == kind) w += o.good == better ? o.worth : -o.worth; return w; };
+            int looked = 0;
+            for (const Imbalance& i : balance_of(end).all) {
+                if (i.good != better || i.worth < 15 || (i.detail.empty() && i.kind != Imbalance::MATERIAL)) continue;
+                if (i.worth < much(balance_of(start), i.kind) + 15) continue;
+                if (++looked > 2) break;
+                if (weighs(end, i, LOOK) >= 0 ? !is_reason(end, i) : i.worth < 25) continue;
+                if (std::vector<Move> after = since(all, i); !after.empty()) found.coming = BalanceStory::Coming{i, std::move(after)};
+                break;
+            }
+        }
+    }
+
     if (equal) {
         // Whoever has more material is named last: what makes up for it?
         const auto material = [](const std::vector<Imbalance>& all) { return std::any_of(all.begin(), all.end(), [](const Imbalance& i) { return i.kind == Imbalance::MATERIAL; }); };
@@ -525,6 +577,7 @@ void BalanceStudent::study() {
                 if (had) r = use_of(start, line, i);
                 else if (i.good == us) r.use = move_text(start, line[0]) + " starts the exchange that brings this about", r.moves = {line[0]}, r.when = 0;
             }
+            r.small = small && side == &mine;
             if (!moves) why_it_works(r);
             found.reasons.push_back(r);
         }

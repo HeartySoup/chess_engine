@@ -321,7 +321,7 @@ std::vector<MoveFact> move_facts(const Board& before, Move m, const std::vector<
             Bitboard path = castles ? between_bb(n.from(), n.flag() == KING_CASTLE ? Square(n.from() + 3) : Square(n.from() - 4)) : path_of(b, n);
             if (path & square_bb(from)) {
                 if (castles) add(MoveFact::MAKES_ROOM, 40, "makes room for castling", square_bb(n.to()));
-                else if (t != PAWN || file_of(n.from()) == file_of(from)) add(MoveFact::MAKES_ROOM, 46 - 4.0 * double(i), std::string("makes room for ") + the_piece(b, n.from()) + " to go to " + square_to_string(n.to()), square_bb(n.from()) | square_bb(n.to()));
+                else if (n.to() != to && (t != PAWN || file_of(n.from()) == file_of(from))) add(MoveFact::MAKES_ROOM, 46 - 4.0 * double(i), std::string("makes room for ") + the_piece(b, n.from()) + " to go to " + square_to_string(n.to()), square_bb(n.from()) | square_bb(n.to()));
             } else if (!castles && !n.is_capture() && (attacks_from(after, to) & square_bb(n.to())) && !(before.piece_on(from) != NO_PIECE && (attacks_from(before, from) & square_bb(n.to()))) &&
                        (before.attackers_to(n.to()) & before.pieces(them)) && mover != KING) {
                 add(MoveFact::SUPPORTS, 47 - 4.0 * double(i), "supports " + the_piece(b, n.from()) + " going to " + square_to_string(n.to()), square_bb(n.from()) | square_bb(n.to()));

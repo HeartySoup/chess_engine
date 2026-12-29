@@ -1,6 +1,7 @@
 #pragma once
 
 #include <map>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -49,12 +50,17 @@ struct BalanceStory {
         std::vector<Move> moves;  // that do it
         int when = -1;            // 0: the best move does it, 1: the next own one
         std::string because;      // "without the rooks, 18. Rd7 wouldn't be good". Or empty
+        bool small = false;       // it weighs little, but nothing weighs more
     };
     std::string verdict;          // one sentence: who is better, and what makes it so
     std::string counted;          // "after 14. Bxf6 gxf6": when the exchange comes first. Or empty
     std::vector<Reason> reasons;  // those in the verdict, the ones that decide it first
     bool explained = false;       // what stands on the board accounts for the score
     std::vector<Move> first;      // there's an exchange to finish first: the reasons are for after it
+    // Nothing on the board speaks for the better side yet: this is what the best
+    // line brings it, and the moves up to where it's there.
+    struct Coming { Imbalance what; std::vector<Move> after; };
+    std::optional<Coming> coming;
 };
 
 // What the imbalance looks like when it's gone: both sides' rooks off the board,
@@ -81,6 +87,10 @@ public:
     static constexpr double LEAST = 10;  // centipawns: less isn't worth telling
     // How much has to be gone when the imbalance is (centipawns), to count as a reason.
     static constexpr int DROP = 20, DROP_KING = 30;
+    // If nothing weighs that much, a smaller thing is a reason for a small
+    // advantage: this much at least, and this share of the score.
+    static constexpr int DROP_SMALL = 10;
+    static constexpr double SHARE = 0.25;
     // How much worse than the best the move has to be then (points), to say that it only works because of it.
     static constexpr double NEEDS = 0.05;
 
@@ -90,6 +100,7 @@ private:
     const PlanLine& ask(const Board& at, int nodes);
     int worth(const Board& at, int nodes);  // for White, in centipawns
     bool is_reason(const Board& b, const Imbalance& i);
+    double weighs(const Board& b, const Imbalance& i, int nodes);  // centipawns that are gone with it; -1 if it can't be tried
     void why_it_works(BalanceStory::Reason& r);
     void study();
 

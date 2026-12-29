@@ -7,6 +7,8 @@
 //                                             it has looked at N million positions
 //   recap_check GAMES --plan ...              only "The plan" of quiet positions:
 //                                             does Stockfish's own play go for it, too?
+//   recap_check GAMES --wants ...             only "What Black wants", with a sixth of the
+//                                             nodes: so it's a bit worse here than in the app
 //
 //   the move    is the move that is told a good one? (at most 0.04 points worse)
 //   stands      does the score have the name it gets, or the one next to it?
@@ -22,6 +24,7 @@
 //   likes       is what you would play next, if they did nothing, a good move?
 //   calm        does doing nothing really cost little?
 //   takes       is it as good to take that piece? (may take: is it no mistake?)
+//   grabs       is about that much material lost, if they may take it?
 //   menace      is what the best move threatens good, if they do nothing about it?
 
 #include <algorithm>
@@ -78,7 +81,7 @@ int main(int argc, char** argv) {
     std::size_t skip = 0, most = 24;
     int threads = 12;
     std::uint64_t seen = 0;
-    bool show = false, wrong = false, fens = false, planOnly = false;
+    bool show = false, wrong = false, fens = false, planOnly = false, wantsOnly = false;
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i];
         if (a == "--skip") skip = std::strtoul(argv[++i], nullptr, 10);
@@ -88,6 +91,7 @@ int main(int argc, char** argv) {
         else if (a == "--wrong") wrong = true;
         else if (a == "--fens") fens = true;
         else if (a == "--plan") planOnly = true;
+        else if (a == "--wants") wantsOnly = true;
         else if (a == "--seen") seen = std::strtoull(argv[++i], nullptr, 10) * 1000000;
         else file = a;
     }
@@ -97,7 +101,7 @@ int main(int argc, char** argv) {
 
     std::atomic<std::size_t> next{skip};
     std::mutex print;
-    constexpr const char* NAMES[] = {"stands", "threat", "stopped", "only", "worse", "ends", "wins", "follows", "menace", "trade", "wish", "likes", "calm", "takes", "may take", "leads", "tempo", "costs", "left", "also", "spoils", "looms", "late", "accepts"};
+    constexpr const char* NAMES[] = {"stands", "threat", "stopped", "only", "worse", "ends", "wins", "follows", "menace", "trade", "wish", "likes", "calm", "takes", "may take", "leads", "tempo", "costs", "left", "also", "spoils", "looms", "late", "accepts", "grabs"};
     Count good, all, kinds[RecapClaim::COUNT];
     int positions = 0, perfect = 0;
     Count target, idea;
@@ -131,12 +135,14 @@ int main(int argc, char** argv) {
             if (seen) longer = plan_lines(look(b, seen, 3, tt)), tt.clear();
             Recapper recapper(b, longer);
             double used = 0;
-            while (!recapper.done()) { used += recapper.nodes(); recapper.answer(plan_lines(look(recapper.position(), recapper.nodes(), recapper.line_count(), tt))); }
+            // (That section comes early: the rest isn't looked at then.)
+            const auto wants = [&] { return std::any_of(recapper.claims().begin(), recapper.claims().end(), [](const RecapClaim& c) { return c.kind == RecapClaim::CALM || c.kind == RecapClaim::WISH || c.kind == RecapClaim::GRABS || c.kind == RecapClaim::THREAT; }); };
+            while (!recapper.done() && !(wantsOnly && wants())) { used += recapper.nodes(); recapper.answer(plan_lines(look(recapper.position(), recapper.nodes() / (wantsOnly ? 6 : 1), recapper.line_count(), tt))); }
             const Recap& raw = recapper.result();
             if (raw.line.empty()) continue;
             tt.clear();
             BalanceStudent student(b, raw.line, raw.score);
-            while (!student.done()) student.answer(plan_lines(look(student.position(), student.nodes(), 1, tt)));
+            while (!wantsOnly && !student.done()) student.answer(plan_lines(look(student.position(), student.nodes(), 1, tt)));
             if (planOnly) {
                 if (!raw.quiet) { const std::lock_guard lock(print); ++positions; continue; }
                 TranspositionTable small(32);  // as the app does it
@@ -172,7 +178,7 @@ int main(int argc, char** argv) {
                 if (show) std::printf("\n%s  %s\n  %s\n    %s\n", b.fen().c_str(), line_to_san(b, raw.line).substr(0, 70).c_str(), text.c_str(), judged.c_str());
                 continue;
             }
-            const Recap recap = tell_recap(raw, &student.result(), nullptr);
+            const Recap recap = wantsOnly ? raw : tell_recap(raw, &student.result(), nullptr);
 
             // For the side to move at the start.
             const auto ours = [&](const Board& at, int count) {
@@ -188,7 +194,7 @@ int main(int argc, char** argv) {
                 return at;
             };
             sf.forget();
-            const std::vector<PlanLine> theirs = sf.look(b, SF_START, 2);
+            const std::vector<PlanLine> theirs = sf.look(b, wantsOnly ? SF_NODES : SF_START, 2);
             if (theirs.empty()) continue;
             const PlanLine then = ours(after({raw.line[0]}), 2 * SF_NODES);
             const double best = std::max(points(theirs[0].score), points(then.score));
@@ -228,6 +234,14 @@ int main(int argc, char** argv) {
                     std::vector<Move> l = joined(c.moves[0], ours(after(c.moves), 2 * SF_NODES).moves);
                     if (l.size() > 10) l.resize(10);
                     const double was = raw.materialValue, now = material_text(played(b, to_quiet_end(b, l)), b.side_to_move()).value;
+                    ok = 100 * (was - now) >= 0.66 * c.state;
+                    judge = std::to_string(c.state) + ", there " + std::to_string(int(100 * (was - now)));
+                } else if (c.kind == RecapClaim::GRABS) {
+                    // As for COSTS, but nothing was played before it.
+                    std::vector<Move> l = joined(c.moves[1], ours(after(c.moves), 2 * SF_NODES).moves);
+                    if (l.size() > 9) l.resize(9);
+                    const Board free = pass_from(b);
+                    const double was = raw.materialValue, now = material_text(played(free, to_quiet_end(free, l)), b.side_to_move()).value;
                     ok = 100 * (was - now) >= 0.66 * c.state;
                     judge = std::to_string(c.state) + ", there " + std::to_string(int(100 * (was - now)));
                 } else if (c.kind == RecapClaim::ACCEPTS) {
