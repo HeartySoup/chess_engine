@@ -1564,41 +1564,20 @@ int main(int argc, char* argv[]) {
     // ---- 19. Looks ----
     const auto corner = [](Ui& of) { return of.board->grab().toImage().pixelColor(of.center("d4").toPoint() - QPoint(0, of.board->height() / 8 * 3 / 8)); };
     ui.button("Starting position")->click(); if (ui.board->is_flipped()) ui.button("Flip board")->click(); ui.flipped = false;
-    // It starts with Horizon: the evaluation is a line across the page, with the number on it.
+    // It starts with Horizon.
     CHECK(is_look(LookId::HORIZON)); CHECK(corner(ui) == look().board.dark);
-    {
+    {   // The evaluation bar glides to a new evaluation, and turns around on the way if that changes.
         ui.button("Engine")->click();
-        QWidget* page = ui.window.centralWidget();
-        const QPoint bar = ui.bar->mapTo(page, QPoint(0, 0));
-        const auto apart = [](QRgb a, QRgb b) { return std::abs(qRed(a) - qRed(b)) + std::abs(qGreen(a) - qGreen(b)) + std::abs(qBlue(a) - qBlue(b)); };
-        // Where the line is. And the middle of the number's box has to be there too.
-        const auto look_at = [&] {
-            const QImage image = page->grab().toImage().convertToFormat(QImage::Format_RGB32);
-            const double dots = image.devicePixelRatio();
-            const int edge = int(2 * dots), column = int((bar.x() + 8) * dots);
-            int line = 0;
-            for (int y = 0; y < image.height(); ++y)
-                if (apart(image.pixel(edge, y), look().sky.line.rgb()) < apart(image.pixel(edge, line), look().sky.line.rgb())) line = y;
-            int top = line, bottom = line;
-            const auto in_box = [&](int y) { return y >= 0 && y < image.height() && apart(image.pixel(column, y), image.pixel(edge, y)) > 14; };
-            while (in_box(top - 3)) --top;
-            while (in_box(bottom + 3)) ++bottom;
-            CHECK(bottom - top > 10 * dots);  // there is a box
-            CHECK(std::abs((top + bottom) / 2.0 - line) <= 2 * dots);
-            return line / dots;
+        const auto whites = [&] {  // how much of it is white
+            const QImage image = ui.bar->grab().toImage().convertToFormat(QImage::Format_RGB32);
+            int white = 0;
+            for (int y = 0; y < image.height(); ++y) white += image.pixel(image.width() / 8, y) == colors().evalWhite.rgb();
+            return double(white) / image.height();
         };
-        ui.bar->show_result(0.5); run_for(1200);
-        double seen = look_at();
-        CHECK(std::abs(seen - (bar.y() + ui.bar->height() / 2.0)) < 2);
-        int steps = 0;
-        const auto watch = [&](int times, int direction) {
-            for (int i = 0; i < times; ++i) { run_for(20); const double now = look_at(); CHECK((now - seen) * direction >= -1); steps += now != seen; seen = now; }
-        };
-        ui.bar->show_result(1); watch(4, -1);  // up, as White is at the bottom
-        // Another evaluation on the way: it turns around, and goes all the way down, to the board's end.
-        ui.bar->show_result(0); run_for(200); seen = look_at(); watch(4, 1);
-        CHECK(steps >= 5);
-        run_for(1200); CHECK(std::abs(look_at() - (bar.y() + ui.bar->height())) < 2);
+        ui.bar->show_result(0.5); run_for(1200); CHECK(std::abs(whites() - 0.5) < 0.02);
+        ui.bar->show_result(1); run_for(100); const double onTheWay = whites(); CHECK(onTheWay > 0.5 && onTheWay < 0.95);
+        ui.bar->show_result(0); run_for(1200); CHECK(whites() < 0.02);
+        ui.bar->show_result(1); run_for(1200); CHECK(whites() > 0.95);  // (its corners are round)
         ui.button("Engine")->click();
     }
     ui.action("Classic")->trigger(); CHECK(corner(ui) == board_themes()[0].dark);

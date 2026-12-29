@@ -59,7 +59,6 @@
 #include "plan_story.h"
 #include "planner.h"
 #include "eval_bar.h"
-#include "glide.h"
 #include "account_dialog.h"
 #include "moves_widget.h"
 #include "notation.h"
@@ -88,14 +87,14 @@ public:
         : bar(evalBar), board(boardWidget), upper(topBar), lower(bottomBar) {
         for (QWidget* part : { (QWidget*)bar, (QWidget*)board, (QWidget*)upper, (QWidget*)lower }) part->setParent(this);
     }
-    QSize sizeHint() const override { return board->sizeHint() + QSize(bar_width() + GAP, 2 * (PLAYER + GAP)); }
+    QSize sizeHint() const override { return board->sizeHint() + QSize(BAR_WIDTH + GAP, 2 * (PLAYER + GAP)); }
     // How wide it wants to be at this height: just enough for the bar and the board.
-    static int width_for(int height) { return bar_width() + GAP + (height - 2 * (PLAYER + GAP)) / 8 * 8; }
-    QSize minimumSizeHint() const override { return board->minimumSizeHint() + QSize(bar_width() + GAP, 2 * (PLAYER + GAP)); }
+    static int width_for(int height) { return BAR_WIDTH + GAP + (height - 2 * (PLAYER + GAP)) / 8 * 8; }
+    QSize minimumSizeHint() const override { return board->minimumSizeHint() + QSize(BAR_WIDTH + GAP, 2 * (PLAYER + GAP)); }
 
 protected:
     void resizeEvent(QResizeEvent*) override {
-        const int around = 2 * (PLAYER + GAP), BAR_WIDTH = bar_width();
+        const int around = 2 * (PLAYER + GAP);
         const int size = std::min(width() - BAR_WIDTH - GAP, height() - around) / 8 * 8;  // whole pixels per square
         const int left = (width() - BAR_WIDTH - GAP - size) / 2, top = (height() - size - around) / 2;
         const int boardLeft = left + BAR_WIDTH + GAP, boardTop = top + PLAYER + GAP;
@@ -106,8 +105,7 @@ protected:
     }
 
 private:
-    static constexpr int GAP = 8, PLAYER = 36;
-    static int bar_width() { return look().barWidth; }
+    static constexpr int GAP = 8, PLAYER = 36, BAR_WIDTH = 26;
     EvalBar* bar;
     BoardWidget* board;
     PlayerBar *upper, *lower;
@@ -122,17 +120,6 @@ public:
     Page(QWidget* boardArea, QWidget* sidePanel) : area(boardArea), panel(sidePanel) {
         area->setParent(this);
         panel->setParent(this);
-        share.moved = light.moved = [this] { update(around()); };
-    }
-    // The evaluation is behind everything: a line across the page, and the
-    // number on it. Both glide to a new evaluation.
-    void show_evaluation(double whiteShare, bool isFlipped, const QString& text) {
-        if (flipped != isFlipped) flipped = isFlipped, update();
-        if (score != text) score = text, update(around());
-        const double lightness = whiteShare >= 0.5 ? 1 : 0;
-        if (is_look(LookId::CLASSIC) || !isVisible()) return share.jump_to(whiteShare), light.jump_to(lightness);
-        share.go_to(whiteShare);
-        light.go_to(lightness);
     }
     // Another look: everything goes to its new place.
     void look_changed() {
@@ -168,50 +155,26 @@ protected:
     }
     void paintEvent(QPaintEvent*) override {
         if (is_look(LookId::CLASSIC)) return;  // the style sheet's color is enough
-        const QRectF board = board_place();
-        const double whites = board.height() * share.value(), dots = devicePixelRatio();
-        double line = flipped ? board.top() + whites : board.bottom() - whites;
-        if (!share.is_moving()) line = std::round(line * dots) / dots;  // sharp once it stands still
-        const PagePlaces places{ QRectF(rect()), board, QRectF(panel->geometry()), score_place(), line, flipped };
-
-        // The shadows take longest to draw, and they stay the same while the line moves.
+        const auto* widget = area->findChild<BoardWidget*>();
+        const QRectF board = QRectF(widget->geometry()).translated(area->pos());
+        const double dots = devicePixelRatio();
+        // They are drawn once and kept, so that dragging a piece over the page costs nothing.
         if (shadows.isNull() || shadowed != std::pair(board, panel->geometry()) || shadows.devicePixelRatio() != dots || shadows.size() != size() * dots) {
             shadows = QPixmap(size() * dots);
             shadows.setDevicePixelRatio(dots);
-            shadows.fill(Qt::transparent);
+            shadows.fill(colors().window);
             QPainter onShadows(&shadows);
-            paint_shadows(onShadows, places);
+            paint_shadows(onShadows, board, panel->geometry());
             shadowed = { board, panel->geometry() };
         }
-        QPainter painter(this);
-        paint_sky(painter, places);
-        painter.drawPixmap(0, 0, shadows);
-        paint_score(painter, places, score, light.value());
+        QPainter(this).drawPixmap(0, 0, shadows);
     }
 
 private:
     static constexpr QMargins MARGINS{ 12, 8, 14, 12 };
     static constexpr int GAP = 16, PANEL_MIN = 444, PANEL_MAX = 700;
-    QRectF board_place() const {
-        const auto* board = area->findChild<BoardWidget*>();
-        return QRectF(board->geometry()).translated(area->pos());
-    }
-    QRectF score_place() const { return QRectF(area->findChild<EvalBar*>()->geometry()).translated(area->pos()); }
-    // What can be seen of the page. Not the board and the panel: they cover it,
-    // and take longer to draw. Only their edges and round corners let it through.
-    QRegion around() const {
-        const auto inside = [](const QRect& r) {
-            constexpr int ROUND = 24, EDGE = 2;
-            return QRegion(r.adjusted(ROUND, EDGE, -ROUND, -EDGE)) + QRegion(r.adjusted(EDGE, ROUND, -EDGE, -ROUND));
-        };
-        return QRegion(rect()) - inside(panel->geometry()) - inside(board_place().toRect());
-    }
     QWidget *area, *panel;
-    Glide share{ 0.5, 11 };  // how much of the evaluation is White's, 0 to 1
-    Glide light{ 1, 22 };    // the color of the number's box
-    QString score;
-    bool flipped = false;
-    QPixmap shadows;                      // drawn once,
+    QPixmap shadows;                      // the page with the shadows on it,
     std::pair<QRectF, QRect> shadowed{};  // ... for the board and the panel in these places
 };
 
@@ -749,7 +712,6 @@ MainWindow::MainWindow(const QString& engineProgram) {
     auto* page = new Page(new BoardArea(evalBar, boardWidget, topBar, bottomBar), panel);
     page->setObjectName("page");
     setCentralWidget(page);
-    evalBar->changed = [this, page] { page->show_evaluation(evalBar->white_share(), evalBar->is_flipped(), evalBar->text()); };
     lookChanged = [page] { page->look_changed(); };
 
     // Signals and slots, Qt's way to react to things: "when this object sends

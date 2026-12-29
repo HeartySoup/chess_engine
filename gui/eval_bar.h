@@ -3,7 +3,7 @@
 #include <QString>
 #include <QWidget>
 
-#include <functional>
+#include "glide.h"
 
 struct AnalysisLine;
 
@@ -17,7 +17,7 @@ class EvalBar : public QWidget {
     Q_OBJECT
 
 public:
-    explicit EvalBar(QWidget* parent = nullptr) : QWidget(parent) {}
+    explicit EvalBar(QWidget* parent = nullptr);
 
     void show_score(const AnalysisLine& line);
     // The game is over: White got 1, 0.5 or 0 points.
@@ -28,11 +28,7 @@ public:
     void flip();
 
     double white_share() const { return share; }
-    // Called when it shows something else: in one look this is empty, and the
-    // page behind it shows the evaluation.
-    std::function<void()> changed;
     QString text() const { return label; }
-    bool is_flipped() const { return flipped; }
 
 protected:
     void paintEvent(QPaintEvent* event) override;
@@ -40,8 +36,9 @@ protected:
 private:
     void show_share(double whiteShare, const QString& text);
 
-    double share = 0.5;  // how much of the bar is white, from 0 to 1
-    QString label;       // the score, written at the better side's end
+    double share = 0.5;      // how much of the bar should be white, from 0 to 1
+    Glide shown{ 0.5, 11 };  // ... and how much is by now: it glides there
+    QString label;           // the score, written at the better side's end
     bool active = false;
     bool flipped = false;
 };

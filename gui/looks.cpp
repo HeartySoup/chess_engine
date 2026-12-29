@@ -3,9 +3,7 @@
 #include <QFile>
 #include <QFont>
 #include <QImage>
-#include <QLinearGradient>
 #include <QPainter>
-#include <QPainterPath>
 #include <QTemporaryDir>
 #include <QWidget>
 
@@ -25,7 +23,7 @@ const Look LOOKS[] = {
     {
         .id = LookId::HORIZON,
         .name = "Horizon",
-        .about = "No evaluation bar: the better White stands, the higher the daylight",
+        .about = "Dark blue and warm orange, with round corners",
         .colors = {
             .dark = true,
             .window = QColor(0x13, 0x19, 0x28),
@@ -54,14 +52,12 @@ const Look LOOKS[] = {
         .bestArrow = QColor(222, 124, 72, 210),
         .otherArrow = QColor(222, 124, 72, 105),
         .boardCorners = 0.09,
-        .barWidth = 48,
         .goodTag = QColor(0x34, 0x80, 0x6a),
         .badTag = QColor(0xb9, 0x49, 0x3d),
         .corners = 14,
         .boardFont = "Segoe UI Variable Display",
         .pieces = { QColor(0xfd, 0xfb, 0xf7), QColor(0x4d, 0x59, 0x76), QColor(0x85, 0x91, 0xab),
                     QColor(0x25, 0x2d, 0x45), QColor(0x17, 0x1d, 0x2f), QColor(0xa9, 0xb4, 0xcf) },
-        .sky = { QColor(0x11, 0x17, 0x25), QColor(0x2f, 0x37, 0x53), QColor(0xa5, 0x7f, 0x70), QColor(0x7d, 0x77, 0x85), QColor(0xd9, 0xb7, 0x9c), 0.7 },
     },
     {
         .id = LookId::CLASSIC,
@@ -74,22 +70,15 @@ const Look LOOKS[] = {
         .bestArrow = QColor(30, 100, 200, 185),
         .otherArrow = QColor(30, 100, 200, 105),
         .boardCorners = 0.05,
-        .barWidth = 26,
         .goodTag = QColor(38, 120, 62),
         .badTag = QColor(176, 48, 40),
         .corners = 8,
         .boardFont = "",
         .pieces = {},
-        .sky = {},
     },
 };
 
 const Look* inUse = &LOOKS[0];
-
-QColor mix(const QColor& a, const QColor& b, double share) {
-    const auto part = [&](int x, int y) { return int(std::lround(x + (y - x) * share)); };
-    return QColor(part(a.red(), b.red()), part(a.green(), b.green()), part(a.blue(), b.blue()));
-}
 
 // Something flat that lies on the page.
 void soft_shadow(QPainter& painter, const QRectF& thing, double size, int alpha, double round) {
@@ -103,14 +92,6 @@ void soft_shadow(QPainter& painter, const QRectF& thing, double size, int alpha,
         painter.drawRoundedRect(thing.adjusted(-out, -out * 0.6, out, out).translated(0, size * 0.25), out + round, out + round);
     }
     painter.restore();
-}
-
-QFont board_font(double pixels, bool bold = true) {
-    QFont font;
-    if (*look().boardFont) font.setFamily(look().boardFont);
-    font.setPixelSize(std::max(8, int(pixels)));
-    font.setBold(bold);
-    return font;
 }
 
 }  // namespace
@@ -138,49 +119,10 @@ void color_title_bar([[maybe_unused]] QWidget* window) {
 #endif
 }
 
-// ---------------------------------------------------------------------------
-// The page
-// ---------------------------------------------------------------------------
-
-void paint_sky(QPainter& painter, const PagePlaces& places) {
-    const QRectF& page = places.page;
-    const Sky& sky = look().sky;
-    const double y = places.line, reach = page.height() * sky.fade;
-    painter.setRenderHint(QPainter::Antialiasing);
-    // Night on Black's side, day on White's.
-    const auto half = [&](const QRectF& part, bool isNight, double away) {
-        QLinearGradient shade(0, y, 0, y + away);
-        if (isNight) shade.setColorAt(0, sky.dusk), shade.setColorAt(0.5, mix(sky.dusk, sky.night, 0.75)), shade.setColorAt(1, sky.night);
-        else shade.setColorAt(0, sky.glow), shade.setColorAt(0.35, mix(sky.glow, sky.day, 0.7)), shade.setColorAt(1, sky.day);
-        painter.fillRect(part, shade);
-    };
-    half(QRectF(page.left(), page.top(), page.width(), y - page.top()), !places.flipped, -reach);
-    half(QRectF(page.left(), y, page.width(), page.bottom() - y), places.flipped, reach);
-    painter.fillRect(QRectF(page.left(), y - 1, page.width(), 2), sky.line);
-}
-
-void paint_shadows(QPainter& painter, const PagePlaces& places) {
+void paint_shadows(QPainter& painter, const QRectF& board, const QRectF& panel) {
     // As round as the thing itself, or its corners would stick out.
-    soft_shadow(painter, places.board, 10, 70, places.board.width() / 8 * look().boardCorners);
-    soft_shadow(painter, places.panel, 10, 70, 18);
-}
-
-void paint_score(QPainter& painter, const PagePlaces& places, const QString& score, double light) {
-    if (score.isEmpty()) return;  // nothing is known yet
-    constexpr double HIGH = 26;
-    const Colors& c = colors();
-    const QRectF box(places.score.left() + 1, places.line - HIGH / 2, places.score.width() - 4, HIGH);
-    painter.setRenderHint(QPainter::Antialiasing);
-    painter.setPen(QPen(mix(c.hover, look().sky.line, light), 1.2));
-    painter.setBrush(mix(c.panel, c.evalWhite, light));
-    painter.drawRoundedRect(box, HIGH / 2, HIGH / 2);
-    // Written as a shape: normal text can only stand on whole pixels, so it
-    // would tremble in its box while that glides.
-    const QFont font = board_font(13);
-    const QFontMetricsF size(font);
-    QPainterPath text;
-    text.addText(box.center().x() - size.horizontalAdvance(score) / 2, box.center().y() + size.capHeight() / 2, font, score);
-    painter.fillPath(text, mix(c.text, c.onAccent, light));
+    soft_shadow(painter, board, 10, 70, board.width() / 8 * look().boardCorners);
+    soft_shadow(painter, panel, 10, 70, 18);
 }
 
 // ---------------------------------------------------------------------------

@@ -13,9 +13,9 @@
 // changes its mind ten times a second.
 class Glide : public QAbstractAnimation {
 public:
-    // `quick` is how strong the spring is: it's (nearly) there after 6 / quick seconds.
-    Glide(double start, double quick) : at(start), goal(start), quick(quick) {}
+    Glide(double start, double quick) : quick(quick), at(start), goal(start) {}
 
+    double quick;  // how strong the spring is: it's (nearly) there after 6 / quick seconds
     double value() const { return at; }
     bool is_moving() const { return state() == Running; }
     std::function<void()> moved;  // called for every step
@@ -49,6 +49,6 @@ protected:
 
 private:
     static constexpr double NEAR = 0.0002;  // less than anyone can see: a fifth of a pixel on a big board
-    double at, goal, quick, speed = 0;
+    double at, goal, speed = 0;
     int last = 0;  // when the last step was, in ms since it started
 };

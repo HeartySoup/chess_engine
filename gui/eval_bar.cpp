@@ -17,6 +17,10 @@ double expected_points(const AnalysisLine& line) {
     return points_for_score(line.score);
 }
 
+EvalBar::EvalBar(QWidget* parent) : QWidget(parent) {
+    shown.moved = [this] { update(); };
+}
+
 void EvalBar::show_score(const AnalysisLine& line) {
     const double points = expected_points(line);
     const int size = std::abs(line.score);
@@ -34,31 +38,28 @@ void EvalBar::show_share(double whiteShare, const QString& text) {
     share = whiteShare;
     label = text;
     active = true;
+    if (isVisible()) shown.go_to(share);
+    else shown.jump_to(share);
     update();
-    if (changed) changed();
 }
 
 void EvalBar::clear() {
-    share = 0.5;
-    label.clear();
+    show_share(0.5, QString());
     active = false;
-    update();
-    if (changed) changed();
 }
 
 void EvalBar::flip() {
     flipped = !flipped;
     update();
-    if (changed) changed();
 }
 
 void EvalBar::paintEvent(QPaintEvent*) {
-    if (!is_look(LookId::CLASSIC)) return;  // there the page behind it shows it all
     QPainter painter(this);
     painter.setRenderHint(QPainter::Antialiasing);
     // Everything is drawn inside a rectangle with round corners.
     QPainterPath outline;
-    outline.addRoundedRect(QRectF(rect()), 4, 4);
+    const double round = is_look(LookId::CLASSIC) ? 4 : 8;
+    outline.addRoundedRect(QRectF(rect()), round, round);
     painter.setClipPath(outline);
 
     const Colors& c = colors();
@@ -68,13 +69,11 @@ void EvalBar::paintEvent(QPaintEvent*) {
     }
 
     // White's part is at the bottom, or at the top if the board is turned around.
-    const double whiteHeight = height() * share;
+    const double whiteHeight = height() * shown.value();
     painter.fillRect(rect(), c.evalBlack);
     painter.fillRect(QRectF(0, flipped ? 0 : height() - whiteHeight, width(), whiteHeight), c.evalWhite);
-    // A small mark in the middle, where the game is even.
-    painter.fillRect(QRectF(0, height() / 2.0 - 1, width() * 0.3, 2), QColor(128, 128, 128, 150));
 
-    const bool whiteBetter = share >= 0.5;
+    const bool whiteBetter = shown.value() >= 0.5;
     QFont font = painter.font();
     font.setPixelSize(std::max(9, std::min(12, width() * 2 / 5)));
     font.setBold(true);
