@@ -74,6 +74,7 @@ set(CORE_FILES
     src/dream.cpp
     src/dream_facts.cpp
     src/ways.cpp
+    src/clues.cpp
     src/vision.cpp
     src/meanings.cpp
 )
@@ -223,6 +224,7 @@ add_fast_program(small_facts_check tools/small_facts_check.cpp)
 add_fast_program(best_move_check tools/best_move_check.cpp)
 # ... what lies behind the next move (src/ways.h, src/dream.h).
 add_fast_program(ways_check tools/ways_check.cpp)
+add_fast_program(clue_check tools/clue_check.cpp)
 add_fast_program(dream_fit tools/dream_fit.cpp)
 add_fast_program(dream_check tools/dream_check.cpp)
 # ... and which patterns on the board (src/causes.h) go with which ideas.

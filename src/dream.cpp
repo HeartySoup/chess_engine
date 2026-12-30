@@ -1,7 +1,6 @@
 #include "dream.h"
 
 #include <algorithm>
-#include <cassert>
 #include <bit>
 #include <cmath>
 
@@ -40,7 +39,6 @@ std::optional<Board> placed(const Board& b, Square from, Square to, Color turn) 
 
 std::vector<Square> way_to(const Board& b, Square from, Square to, int most) {
     const Piece piece = b.piece_on(from);
-    assert(piece != NO_PIECE);
     if (piece == NO_PIECE) return {};
     const Color us = color_of(piece), them = opposite(us);
     const Bitboard gone = b.occupied() & ~square_bb(from), bad = pawn_attacks_of(b, them);

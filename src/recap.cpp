@@ -1861,7 +1861,8 @@ void Recapper::tell_others() {
         if (prey != preys.end()) {
             found.parts.back().answers = true;
             found.traps |= square_bb(prey->at);
-            ask_about(*prey, "it looks free, as " + who_protects(start, prey->at) + ".", false);
+            const std::string who = who_protects(start, prey->at);
+            ask_about(*prey, (starts(who, "nothing") ? "it looks free, as " : starts(who, "only ") ? "it looks easy to win: " : "it looks easy to win, even though ") + who + ".", false);
         }
         claimed.push_back({RecapClaim::WORSE, {m}});
         claimed.push_back({RecapClaim::ENDS, {m}, then});
@@ -2530,6 +2531,27 @@ Recap tell_recap(const Recap& recap, const BalanceStory* balance, const GamePlan
         // (Then nobody has to be told about that move once more.)
         std::erase_if(told.parts, [&](const Recap::Part& q) { return q.kind == Recap::Part::ALTERNATIVE && !q.answers && !q.moves.empty() && q.moves[0] == way.other; });
     }
+    // What on the board points to it. Two at most, each from another side, and
+    // nothing that has been said already.
+    if (vision && !told.score.mateIn) {
+        int clues = 0;
+        std::vector<std::string> names;
+        for (const Clue& clue : vision->clues) {
+            if (clue.best != told.line[0] || clues == 2) continue;
+            const bool mine = color_of(told.start.piece_on(clue.at)) == us;
+            const std::string name = mine ? "What holds it together" : "What makes it possible";
+            if (std::find(names.begin(), names.end(), name) != names.end()) continue;
+            const std::string thing = piece_on_text(told.start, clue.at);
+            const auto said = [&](const Recap::Part& p) {
+                return (p.kind == Recap::Part::MOVE || p.kind == Recap::Part::USE) && p.text.find(thing) != std::string::npos;
+            };
+            if (std::any_of(told.parts.begin(), told.parts.end(), said) || std::any_of(use.begin(), use.end(), said)) continue;
+            Recap::Part p{Recap::Part::USE, Recap::BEST, sentences(clue.text), clue.squares, {}};
+            p.name = name;
+            names.push_back(name);
+            use.insert(use.begin() + clues++, std::move(p));
+        }
+    }
     std::size_t rows = see.size();
     for (const Recap::Part& p : told.parts) if (p.kind == Recap::Part::NOTICE) ++rows, seen |= p.squares; else if (p.kind == Recap::Part::THREAT) seen |= p.squares;
     if (!told.score.mateIn && !told.start.in_check() && rows < 3)
@@ -2593,7 +2615,17 @@ bool shorten(Recap& recap) {
         return false;
     };
     if (drop_extra(1)) return true;
+    const auto clue = [](const Recap::Part& p) { return p.name == "What holds it together" || p.name == "What makes it possible"; };
     if (many(Recap::Part::USE) > 1) {
+        // What you have, and how the move uses it ("Up a rook -> ..."), stays longer
+        // than a clue, and a clue longer than what is done about a single thing.
+        const auto uses = [&](const Recap::Part& p) { return p.kind == Recap::Part::USE && !starts(p.name, "What ") && !starts(p.name, "Why "); };
+        const auto single = [&](const Recap::Part& p) { return uses(p) && std::any_of(recap.parts.begin(), recap.parts.end(), [&](const Recap::Part& q) { return q.kind == Recap::Part::NOTICE && about(p, q); }); };
+        const auto last_of = [&](const auto& which) { for (std::size_t i = recap.parts.size(); i-- > 0;) if (which(recap.parts[i])) return int(i); return -1; };
+        if (last_of(clue) >= 0) {
+            if (drop(last_of(single))) return true;
+            if (last_of(uses) >= 0) return drop(last_of(clue));
+        }
         // (What the line brings is the only reason that is told: that stays.)
         for (std::size_t i = recap.parts.size(); i-- > 0;) if (recap.parts[i].kind == Recap::Part::USE && !starts(recap.parts[i].name, "What ") && !starts(recap.parts[i].name, "Why ")) return drop(int(i));
         return drop(last(Recap::Part::USE));
@@ -2607,6 +2639,11 @@ bool shorten(Recap& recap) {
     // The moves alone say less than what the best one does about what was seen,
     // and the engine shows them, too.
     if (!recap.line.empty()) { recap.line.clear(); return true; }
+    // What explains the best move says more than a second thing that is only there.
+    if (const int at = last(Recap::Part::USE), seen = row(); at >= 0 && seen >= 0 && rows() > 1) {
+        const bool used = std::any_of(recap.parts.begin(), recap.parts.end(), [&](const Recap::Part& u) { return about(u, recap.parts[seen]); });
+        if ((clue(recap.parts[at]) || !used) && drop(seen)) return true;
+    }
     if (drop(last(Recap::Part::USE))) return true;
     if (rows() > 1 && drop(row())) return true;
     if (drop(row())) return true;

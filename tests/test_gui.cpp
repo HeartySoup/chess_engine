@@ -7,6 +7,7 @@
 //   test_gui --online     only fetches games from Chess.com and Lichess, over
 //                         the internet, from public accounts
 
+#include <QRegularExpression>
 #include <QAction>
 #include <QClipboard>
 #include <QKeyEvent>
@@ -409,7 +410,10 @@ static void plan_test(Ui& ui, bool first = true, bool second = true) {
     print("A rook up"); shown_whole("A rook up"); ui.picture("plan_rook_up");
     CHECK(headline() == "Stop the threat first: 19... Nxe3"); CHECK(stands("You're up a rook for two pawns, and you're completely winning."));
     CHECK(says("What White wants", "20. Rf1+")); CHECK(says("The best move now", "20. Rf1+")); CHECK(says("The best move now", "From there the knight covers f1")); CHECK(says("The best move now", "20... Nxf1"));
-    CHECK(!says("What's on the board", "trade pieces")); CHECK(says("The best move now", "Up a rook for two pawns \u2192 19... Nxe3 trades pieces, and that's what you want"));
+    CHECK(!says("What's on the board", "trade pieces")); 
+    // What follows from the rook. Or a longer plan with its reason, if one was found
+    // (two times out of six): then there isn't room for both in this window.
+    CHECK(says("The best move now", "Up a rook for two pawns \u2192 19... Nxe3 trades pieces, and that's what you want") || (says("The longer plan", "Once that's settled") && says("The longer plan", "Why here")));
     // The order to think in: the board, what they want, and then the move.
     {
         QStringList order;
@@ -796,6 +800,7 @@ int main(int argc, char* argv[]) {
     if (argc > 3 && std::string(argv[1]) == "--show") {
         ui.folder = argv[3];
         ui.button("Engine")->click();
+        if (argc > 5) ui.window.resize(std::atoi(argv[4]), std::atoi(argv[5]));  // (in a window of this size)
         auto* planner = ui.window.findChild<Planner*>();
         std::ifstream in(argv[2]);
         int n = 0;
@@ -804,6 +809,12 @@ int main(int argc, char* argv[]) {
             ui.button("Find the plan")->click();
             wait_until([&] { return !planner->running(); }, 120000); run_for(150);
             ui.picture(("show_" + std::to_string(n)).c_str());
+            // What was found about the best move, and whether there was room for it.
+            QString all;
+            for (QLabel* l : ui.window.findChildren<QLabel*>()) if (l->isVisible()) all += l->text().remove(QRegularExpression("<[^>]*>")) + "\n";
+            Board at;
+            at.set_fen(fen);
+            if (const Vision* v = planner->vision(at)) for (const Clue& c : v->clues) std::printf("%d: %s: %s\n", n, all.contains(QString::fromStdString(c.text.substr(0, c.text.find('.'))).remove("**")) ? "clue shown" : "clue LEFT OUT", c.text.c_str());
             for (QScrollArea* area : ui.window.findChild<QTabWidget*>()->currentWidget()->findChildren<QScrollArea*>()) std::printf("%d: too long by %d\n", n, area->verticalScrollBar()->maximum());
             for (QLabel* l : ui.window.findChildren<QLabel*>()) if (l->isVisible() && (l->objectName() == "planPart" || l->objectName() == "planLink" || l->objectName() == "planKind" || l->objectName() == "planHeadline")) std::printf("   %s\n", plain_text(l->text()).toStdString().c_str());
         }

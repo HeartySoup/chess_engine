@@ -5,6 +5,7 @@
 #include <vector>
 
 #include "board.h"
+#include "clues.h"
 #include "dream.h"
 #include "plan.h"
 #include "recap.h"
@@ -15,6 +16,8 @@
 // anybody sees that. The questions come after it:
 //
 //   way     Several moves do the job. Why this one (ways.h)?
+//   clues   What on the board makes it the best move? Tested by changing the
+//           board in one place (clues.h).
 //   later   Once everything forced is over, what is the longer plan? The same
 //           plan as for a quiet position (plan.h), only made for that later one.
 //   mine    What would the side love to have: a piece on another square, a
@@ -26,6 +29,7 @@
 // ---------------------------------------------------------------------------
 struct Vision {
     std::optional<Way> way;
+    std::vector<Clue> clues;
     // So many moves of the recap's line are forced; the rest is about the
     // position after them. -1: it never calms down in that line.
     int first = -1;
@@ -48,7 +52,8 @@ public:
     const Vision& result() const { return found; }
 
 private:
-    enum Stage { WAY, MINE, THEIRS, LATER, DONE };
+    enum Stage { WAY, LINES, CLUES, MINE, THEIRS, LATER, DONE };
+    static constexpr int OTHERS = 5, WIDE = 4000000;  // lines and nodes: the moves to compare with
     void make_later();
     void next();  // goes on to the next stage while the present one is over
 
@@ -59,6 +64,7 @@ private:
     Board start;
     std::vector<Move> line;
     std::optional<WayFinder> ways;
+    std::optional<ClueFinder> seeker;
     std::optional<Dreamer> dreamer;
     std::optional<PlanBuilder> builder;
     Vision found;

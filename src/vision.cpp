@@ -14,11 +14,19 @@ VisionMaker::VisionMaker(const Recap& recap) : start(recap.start), line(recap.li
     next();
     reached = now();
 }
-const Board& VisionMaker::position() const { return stage == WAY ? ways->position() : stage == LATER ? builder->position() : dreamer->position(); }
-int VisionMaker::line_count() const { return stage == LATER ? builder->line_count() : 1; }
-int VisionMaker::nodes() const { return stage == WAY ? ways->nodes() : stage == LATER ? builder->nodes() : dreamer->nodes(); }
+const Board& VisionMaker::position() const { return stage == WAY ? ways->position() : stage == LINES ? start : stage == CLUES ? seeker->position() : stage == LATER ? builder->position() : dreamer->position(); }
+int VisionMaker::line_count() const { return stage == LATER ? builder->line_count() : stage == LINES ? OTHERS : 1; }
+int VisionMaker::nodes() const { return stage == WAY ? ways->nodes() : stage == LINES ? WIDE : stage == CLUES ? seeker->nodes() : stage == LATER ? builder->nodes() : dreamer->nodes(); }
 void VisionMaker::answer(const std::vector<PlanLine>& lines) {
     if (stage == WAY) ways->answer(lines);
+    else if (stage == LINES) {
+        // The best move is the one that is told, whatever comes first here.
+        std::vector<Move> best{line[0]};
+        for (const PlanLine& l : lines) if (!l.moves.empty() && l.moves[0] != line[0]) best.push_back(l.moves[0]);
+        seeker.emplace(start, best);
+        stage = CLUES;
+    }
+    else if (stage == CLUES) seeker->answer(lines);
     else if (stage == LATER) builder->answer(lines);
     else if (stage != DONE) dreamer->answer(lines);
     next();
@@ -27,8 +35,10 @@ void VisionMaker::answer(const std::vector<PlanLine>& lines) {
 double VisionMaker::now() const {
     switch (stage) {
         case WAY: return 0.05;
-        case MINE: return 0.1 + 0.3 * dreamer->progress();
-        case THEIRS: return 0.4 + 0.3 * dreamer->progress();
+        case LINES: return 0.1;
+        case CLUES: return 0.1 + 0.2 * seeker->progress();
+        case MINE: return 0.3 + 0.2 * dreamer->progress();
+        case THEIRS: return 0.5 + 0.2 * dreamer->progress();
         case LATER: return 0.7 + 0.3 * builder->progress();
         default: return 1;
     }
@@ -48,6 +58,10 @@ void VisionMaker::next() {
     };
     if (stage == WAY && ways->done()) {
         found.way = ways->result();
+        stage = LINES;
+    }
+    if (stage == CLUES && seeker->done()) {
+        found.clues = seeker->result();
         dreamer.emplace(start, line);
         stage = MINE;
     }

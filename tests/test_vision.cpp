@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "bitboard.h"
+#include "clues.h"
 #include "line_words.h"
 #include "movegen.h"
 #include "notation.h"
@@ -82,6 +83,29 @@ int main() {
         const Board b = position("r4rk1/p5pp/1pp1p3/2n1N3/1B6/P3P3/5PPP/3RK2R w K - 0 19");
         CHECK(dream_of_castling(b, moves_of(b, {"Nxc6", "Rf7", "O-O", "Ne4"})));  // castling brings it there, too
         CHECK(way_to(b, H4, H6, 4).empty());  // nothing stands there
+    }
+
+    // ---- What on the board points to the best move ----
+    {
+        const auto clues = [](const char* fen, const std::vector<const char*>& names) {
+            const Board b = position(fen);
+            std::vector<Move> best;
+            for (const char* n : names) best.push_back(moves_of(b, {n})[0]);
+            ClueFinder f(b, best);
+            run(f);
+            for (const Clue& c : f.result()) {
+                CHECK(!c.text.empty()); CHECK(c.how != Clue::NONE); CHECK(c.lead <= -ClueFinder::TURNS && c.sure <= -ClueFinder::TURNS);
+                CHECK(c.best == best[0] && c.rival != best[0]); CHECK(c.squares & square_bb(c.at));
+                std::printf("%s\n", c.text.c_str());
+            }
+            return f.result();
+        };
+        const auto find = [](const std::vector<Clue>& all, Clue::How how, Square at) { return std::any_of(all.begin(), all.end(), [&](const Clue& c) { return c.how == how && c.at == at; }); };
+        // The knight goes to f5, as the pawn on e5 can't take there any more.
+        CHECK(find(clues("r1b1kb1r/p4ppp/1qp1p2n/2ppP3/8/P1NP1N2/1PP2PPP/R1BQK2R b KQkq - 0 8", {"Nf5", "Rb8", "Qc7"}), Clue::PAST, E5));
+        // About as good as the others: then there's nothing to explain.
+        CHECK(clues("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1", {"e4", "d4", "Nf3"}).empty());
+        CHECK(clues("4k3/8/8/8/8/8/4P3/4K3 w - - 0 1", {"e4"}).empty());  // nothing to compare it with
     }
 
     // ---- Which wishes are told ----

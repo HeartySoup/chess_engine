@@ -230,6 +230,23 @@ void PlanPanel::fit() {
         fill(recap);
         if (!fits()) recap.line.clear(), fill(recap);
     }
+    // The same for what the move does with what is there: a longer row may have
+    // gone after it. (Not if it's about something that isn't on the list any more.)
+    if (isVisible() && fits()) for (std::size_t i = 0; i < shown.parts.size(); ++i) {
+        const Recap::Part& part = shown.parts[i];
+        const auto in = [](const Recap& r, const Recap::Part& p) { return std::any_of(r.parts.begin(), r.parts.end(), [&](const Recap::Part& q) { return q.kind == p.kind && q.name == p.name && q.text == p.text; }); };
+        if (part.kind != Recap::Part::USE || in(recap, part)) continue;
+        if (std::any_of(shown.parts.begin(), shown.parts.end(), [&](const Recap::Part& q) { return (q.kind == Recap::Part::NOTICE || q.kind == Recap::Part::LINK) && q.name.substr(0, q.name.find(" (")) == part.name && !in(recap, q); })) continue;
+        Recap more = recap;
+        // Its place: after the last one of those before it that is still there.
+        std::size_t place = 0;
+        for (std::size_t k = 0; k < more.parts.size(); ++k)
+            for (std::size_t before = 0; before < i; ++before)
+                if (shown.parts[before].kind == more.parts[k].kind && shown.parts[before].name == more.parts[k].name && shown.parts[before].text == more.parts[k].text) place = k + 1;
+        more.parts.insert(more.parts.begin() + std::ptrdiff_t(place), part);
+        fill(more);
+        if (fits()) recap = more; else fill(recap);
+    }
     filled = true;
 }
 

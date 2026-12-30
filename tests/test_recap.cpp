@@ -161,6 +161,23 @@ int main() {
         check_words(told);
         const auto row = std::find_if(told.parts.begin(), told.parts.end(), [](const Recap::Part& p) { return p.name == "Why this way"; });
         CHECK(row != told.parts.end() && row->kind == Recap::Part::USE && row->heading == part(told, Recap::Part::MOVE)->heading);
+        // What on the board points to the best move: one row of each name, and only for that move.
+        const auto clue = [&](Clue::How how, Square at, const char* says) { Clue c; c.how = how, c.at = at, c.about = at, c.best = line[0], c.text = says; return c; };
+        const auto clues = [&](const Recap& t) { return std::count_if(t.parts.begin(), t.parts.end(), [](const Recap::Part& p) { return p.name == "What holds it together" || p.name == "What makes it possible"; }); };
+        v.clues = {clue(Clue::COVERS, C2, "Your pawn on c2 keeps Black's knight out of d3."), clue(Clue::GUARDS, B2, "Your pawn on b2 protects the queen on b3."), clue(Clue::BLOCKS, E5, "Black's own pawn on e5 is in the way of the queen on e7.")};
+        told = tell_recap(r, nullptr, nullptr, nullptr, &v);
+        check_words(told);
+        CHECK(clues(told) == 2); CHECK(has(text(told, Recap::Part::USE), "Your pawn on c2 keeps")); CHECK(!has(text(told, Recap::Part::USE), "Your pawn on b2 protects"));
+        // When there's little room: it goes after the rows that are only there.
+        const auto rows = [](const Recap& t) { return std::count_if(t.parts.begin(), t.parts.end(), [](const Recap::Part& p) { return p.kind == Recap::Part::NOTICE || p.kind == Recap::Part::LINK; }); };
+        for (Recap less = told;;) {
+            const auto had = clues(less), seen = rows(less);
+            if (!shorten(less)) break;
+            if (had == 1 && clues(less) == 0) CHECK(seen <= 1 || std::any_of(less.parts.begin(), less.parts.end(), [](const Recap::Part& p) { return p.answers; }));
+        }
+        for (Clue& c : v.clues) c.best = w.other;
+        CHECK(clues(tell_recap(r, nullptr, nullptr, nullptr, &v)) == 0);
+        v.clues.clear();
         // It never settles down: no plan.
         v.first = -1; CHECK(!part(tell_recap(r, nullptr, nullptr, nullptr, &v), Recap::Part::PLAN));
         // However short it gets, the longer plan is still there after the rest is gone.
@@ -188,6 +205,21 @@ int main() {
         CHECK(row && row->good); CHECK(!part(told, Recap::Part::LINK)); CHECK(has(text(told, Recap::Part::STAND), "You're up a rook for two pawns"));
         if (row) { SAME(row->name, "Up a rook for two pawns"); CHECK(row->leads); }
         CHECK(has(text(told, Recap::Part::USE), "**19... Nxe3** trades pieces, and that's what you want: the fewer White has left, the harder it is to fight back."));
+        // A clue never pushes that row out.
+        Vision v;
+        Clue c;
+        c.how = Clue::COVERS, c.at = c.about = B7, c.best = r.line[0], c.text = "Your bishop on b7 keeps White's rook out of e4.";
+        v.clues = {c};
+        Recap both = tell_recap(r, nullptr, nullptr, nullptr, &v);
+        const auto has_row = [](const Recap& t, const char* name) { return std::any_of(t.parts.begin(), t.parts.end(), [&](const Recap::Part& p) { return p.name == name; }); };
+        CHECK(has_row(both, "Up a rook for two pawns") && has_row(both, "What holds it together"));
+        do CHECK(has_row(both, "Up a rook for two pawns") || !has_row(both, "What holds it together")); while (shorten(both));
+        // Nor does something that is only there, and that nothing is said about later.
+        Recap more = told;
+        Recap::Part idle{Recap::Part::NOTICE, Recap::BOARD, "it would do much more on d2.", square_bb(E3), {}};
+        idle.name = "Misplaced bishop on e3";
+        more.parts.insert(std::find_if(more.parts.begin(), more.parts.end(), [](const Recap::Part& p) { return p.kind == Recap::Part::THREAT; }), idle);
+        do CHECK(has_row(more, "Up a rook for two pawns") || !has_row(more, "Misplaced bishop on e3") || std::count_if(more.parts.begin(), more.parts.end(), [](const Recap::Part& p) { return p.kind == Recap::Part::NOTICE; }) < 2); while (shorten(more));
         int steps = 0;
         while (shorten(told) && steps < 20) ++steps, check_words(told);
         CHECK(steps < 20); CHECK(part(told, Recap::Part::STAND) && part(told, Recap::Part::THREAT) && part(told, Recap::Part::MOVE)); CHECK(told.parts.size() == 3);
@@ -641,7 +673,7 @@ int main() {
         if (!r.traps) for (const Recap::Part& p : r.parts) std::printf("  [%s] %s: %s\n", p.heading.c_str(), p.name.c_str(), p.text.c_str());
         // First what is seen: their last move, and the bishop. It's a trap, and the recap says why.
         CHECK(r.parts.size() > 3 && r.parts[1].name == "White's last move" && has(r.parts[1].text, "**18. Bh6** "));
-        CHECK(r.parts.size() > 3 && r.parts[2].name == "White's bishop on h6 can be taken" && has(r.parts[2].text, "it looks free, as "));
+        CHECK(r.parts.size() > 3 && r.parts[2].name == "White's bishop on h6 can be taken" && (has(r.parts[2].text, "it looks free, as nothing") || has(r.parts[2].text, "it looks easy to win")));
         CHECK(r.traps == square_bb(square_from_string("h6")));
         const auto why = std::find_if(r.parts.begin(), r.parts.end(), [](const Recap::Part& p) { return p.answers; });
         CHECK(why != r.parts.end() && has(why->text, "**18... gxh6** grabs the bishop on h6") && has(why->text, "**19. Rxf7**"));
