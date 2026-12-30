@@ -237,27 +237,23 @@ void scores(const std::vector<std::string>& lines, int most) {
 }
 
 // The changes that take a pattern off the board, for what a move does about it.
-void remove(const Board& b, const Pattern& p, PatternUse::How how, Boards& r, Boards& c) {
+void remove(const Board& b, PatternUse::How how, Boards& r, Boards& c) {
     const Color us = b.side_to_move(), them = opposite(us);
     switch (how) {
         case PatternUse::WING_PAWN: case PatternUse::BREAK: return CHANGES[0].make(b, us, r, c);
-        case PatternUse::FREES: case PatternUse::LEAVES: case PatternUse::OUTSIDE: return CHANGES[1].make(b, us, r, c);
-        case PatternUse::SHUTS: case PatternUse::OUT_OF_REACH: case PatternUse::IN_ITS_WAY: return CHANGES[2].make(b, us, r, c);
-        case PatternUse::ENTERS: case PatternUse::AIMS: return CHANGES[7].make(b, us, r, c);
-        case PatternUse::OPENS: return CHANGES[p.wing == 0 ? 3 : 4].make(b, us, r, c);
-        case PatternUse::HITS:
-            each(b.pieces(them, PAWN) & ranks(them, 3, 5), [&](Square s) { if (const Square to = step(s, 0, them == WHITE ? -1 : 1); b.piece_on(to) == NO_PIECE) add(square_bb(s) & p.squares ? r : c, b, {{s, to}}); });
-            return;
-        case PatternUse::TO_CENTER:
-            for (int f = 0; f < 8; ++f) if (!(b.pieces(PAWN) & file_bb(f)))
-                for (int w = 2; w <= 3; ++w) add(f == 3 || f == 4 ? r : c, b, {}, {{Square(w * 8 + f), make_piece(WHITE, PAWN)}, {Square((w + 1) * 8 + f), make_piece(BLACK, PAWN)}});
-            return;
+        case PatternUse::FREES: case PatternUse::LEAVES: return CHANGES[1].make(b, us, r, c);
+        case PatternUse::OUT_OF_REACH: return CHANGES[2].make(b, us, r, c);
         default: return;
     }
 }
+// Up to six boards of each sort for one position; a position counts once, with
+// the share of its boards on which the move stays best, so t is over positions.
 void uses(const std::vector<std::string>& lines, int most) {
     constexpr int H = PatternUse::COUNT;
-    std::array<std::atomic<int>, H> count{}, same{}, sameControl{}, fine{}, fineControl{}, seen{};
+    struct Sum { int n = 0; double without = 0, control = 0, d = 0, dd = 0; };
+    std::array<Sum, H> sums{};
+    std::array<int, H> seen{};
+    std::mutex lock;
     std::atomic<std::size_t> next{0};
     std::vector<std::thread> pool;
     for (int t = 0; t < 12; ++t) pool.emplace_back([&] {
@@ -271,39 +267,43 @@ void uses(const std::vector<std::string>& lines, int most) {
             const Move best = parse_uci(b, w);
             if (best.is_null()) continue;
             for (const Pattern& p : patterns_of(b)) {
-                const auto use = use_of(b, {best}, p);
+                const auto use = use_of(b, best, p);
                 if (!use) continue;
-                ++seen[use->how];
-                if (count[use->how] >= most) continue;
+                {
+                    std::lock_guard<std::mutex> hold(lock);
+                    ++seen[use->how];
+                    if (sums[use->how].n >= most) continue;
+                }
                 Boards r, c;
-                remove(b, p, use->how, r, c);
-                if (r.empty() || c.empty()) continue;
+                remove(b, use->how, r, c);
                 std::mt19937 rng(unsigned(i) * 3 + 1);
-                // Is it still the best one, or as good as that (0.03 points)?
-                const auto ask = [&](const Boards& all, bool& first, bool& good) {
-                    const Board& x = all[rng() % all.size()];
-                    if (!is_legal(x, best)) return false;
-                    sf.forget();
-                    const auto l = sf.look(x, NODES);
-                    if (l.empty() || l[0].score.mateIn || std::abs(l[0].score.cp) > 500 || l[0].moves.empty()) return false;
-                    first = l[0].moves[0] == best;
-                    const Board after = played(x, {best});
-                    if (is_over(after)) return false;
-                    const auto a = sf.look(after, NODES);
-                    good = first || points(l[0].score) - (1 - points(a[0].score)) < 0.03;
-                    return true;
+                const auto share = [&](Boards& all) {
+                    std::shuffle(all.begin(), all.end(), rng);
+                    int n = 0, first = 0;
+                    for (const Board& x : all) {
+                        if (n == 6) break;
+                        if (!is_legal(x, best)) continue;
+                        sf.forget();
+                        const auto l = sf.look(x, NODES);
+                        if (l.empty() || l[0].score.mateIn || std::abs(l[0].score.cp) > 500 || l[0].moves.empty()) continue;
+                        ++n, first += l[0].moves[0] == best;
+                    }
+                    return n ? double(first) / n : -1.0;
                 };
-                bool f1, g1, f2, g2;
-                if (!ask(r, f1, g1) || !ask(c, f2, g2)) continue;
-                ++count[use->how], same[use->how] += f1, fine[use->how] += g1, sameControl[use->how] += f2, fineControl[use->how] += g2;
+                const double a = share(r), z = a < 0 ? -1 : share(c);
+                if (z < 0) continue;
+                std::lock_guard<std::mutex> hold(lock);
+                Sum& u = sums[use->how];
+                ++u.n, u.without += a, u.control += z, u.d += a - z, u.dd += (a - z) * (a - z);
             }
         }
     });
     for (auto& t : pool) t.join();
-    std::printf("%zu positions. Without the pattern, is the move still the best one? (or as good as that)\n", lines.size());
+    std::printf("%zu positions. Without the pattern, is the move still the best one?\n", lines.size());
     for (int h = 0; h < H; ++h) {
-        const double n = std::max(1, int(count[h])), a = same[h] / n, z = sameControl[h] / n;
-        std::printf("  %-14s told in %5.2f%%   %4d tested   still best %3.0f%%, control %3.0f%% (t %+.1f)   still good %3.0f%%, control %3.0f%%\n", use_name(PatternUse::How(h)), 100.0 * seen[h] / double(lines.size()), int(count[h]), 100 * a, 100 * z, (a - z) / std::sqrt((a * (1 - a) + z * (1 - z)) / n + 1e-9), 100 * fine[h] / n, 100 * fineControl[h] / n);
+        const Sum& u = sums[h];
+        const double n = std::max(1, u.n), m = u.d / n, var = std::max(0.0, u.dd / n - m * m);
+        std::printf("  %-14s told in %5.2f%%   %4d tested   still best %3.0f%%, control %3.0f%% (t %+.1f)\n", use_name(PatternUse::How(h)), 100.0 * seen[h] / double(lines.size()), u.n, 100 * u.without / n, 100 * u.control / n, u.n > 1 ? m / std::sqrt(var / n + 1e-9) : 0.0);
     }
 }
 }  // namespace

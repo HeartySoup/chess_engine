@@ -7,6 +7,7 @@
 #include "board.h"
 #include "clues.h"
 #include "dream.h"
+#include "finder.h"
 #include "teamwork.h"
 #include "plan.h"
 #include "recap.h"
@@ -17,6 +18,8 @@
 // anybody sees that. The questions come after it:
 //
 //   way     Several moves do the job. Why this one (ways.h)?
+//   finding Which moves does the board point to, and what decides between them
+//           (finder.h)? Only if there is nothing to answer first.
 //   clues   What on the board makes it the best move? Tested by changing the
 //           board in one place (clues.h).
 //   later   Once everything forced is over, what is the longer plan? The same
@@ -34,6 +37,7 @@
 struct Vision {
     std::optional<Way> way;
     std::vector<Clue> clues;
+    std::optional<Found> finding;
     // So many moves of the recap's line are forced; the rest is about the
     // position after them. -1: it never calms down in that line.
     int first = -1;
@@ -59,7 +63,7 @@ public:
     const Vision& result() const { return found; }
 
 private:
-    enum Stage { WAY, LINES, CLUES, ANSWER, THEN, TEAM, MINE, THEIRS, LATER, DONE };
+    enum Stage { WAY, FIND, LINES, CLUES, ANSWER, THEN, TEAM, MINE, THEIRS, LATER, DONE };
     static constexpr int OTHERS = 5, WIDE = 4000000;  // lines and nodes: the moves to compare with
     void make_later();
     void next();  // goes on to the next stage while the present one is over
@@ -68,9 +72,11 @@ private:
 
     Stage stage = WAY;
     double reached = 0;
+    bool urgent = false;  // there is a threat to answer
     Board start, next_one;  // next_one: after the best move, or two moves later (THEN)
     std::vector<Move> line;
     std::optional<WayFinder> ways;
+    std::optional<Finder> finder;
     std::optional<ClueFinder> seeker;
     std::optional<Waker> waker;
     std::optional<Dreamer> dreamer;

@@ -8,17 +8,18 @@
 #include "plan_why.h"
 #include "words.h"
 
-VisionMaker::VisionMaker(const Recap& recap) : start(recap.start), line(recap.line) {
+VisionMaker::VisionMaker(const Recap& recap) : urgent(!recap.threat.is_null()), start(recap.start), line(recap.line) {
     if (recap.over || line.empty() || recap.score.mateIn) { stage = DONE, reached = 1; return; }
     ways.emplace(start, line, recap.threat);
     next();
     reached = now();
 }
-const Board& VisionMaker::position() const { return stage == WAY ? ways->position() : stage == LINES ? start : stage == CLUES ? seeker->position() : stage == ANSWER || stage == THEN ? next_one : stage == TEAM ? waker->position() : stage == LATER ? builder->position() : dreamer->position(); }
+const Board& VisionMaker::position() const { return stage == WAY ? ways->position() : stage == FIND ? finder->position() : stage == LINES ? start : stage == CLUES ? seeker->position() : stage == ANSWER || stage == THEN ? next_one : stage == TEAM ? waker->position() : stage == LATER ? builder->position() : dreamer->position(); }
 int VisionMaker::line_count() const { return stage == LATER ? builder->line_count() : stage == LINES ? OTHERS : stage == ANSWER || stage == THEN ? ANSWERS : 1; }
-int VisionMaker::nodes() const { return stage == WAY ? ways->nodes() : stage == LINES ? WIDE : stage == CLUES ? seeker->nodes() : stage == ANSWER || stage == THEN ? ANSWER_NODES : stage == TEAM ? waker->nodes() : stage == LATER ? builder->nodes() : dreamer->nodes(); }
+int VisionMaker::nodes() const { return stage == WAY ? ways->nodes() : stage == FIND ? finder->nodes() : stage == LINES ? WIDE : stage == CLUES ? seeker->nodes() : stage == ANSWER || stage == THEN ? ANSWER_NODES : stage == TEAM ? waker->nodes() : stage == LATER ? builder->nodes() : dreamer->nodes(); }
 void VisionMaker::answer(const std::vector<PlanLine>& lines) {
     if (stage == WAY) ways->answer(lines);
+    else if (stage == FIND) finder->answer(lines);
     else if (stage == LINES) {
         // The best move is the one that is told, whatever comes first here.
         std::vector<Move> best{line[0]};
@@ -46,7 +47,8 @@ void VisionMaker::answer(const std::vector<PlanLine>& lines) {
 }
 double VisionMaker::now() const {
     switch (stage) {
-        case WAY: return 0.05;
+        case WAY: return 0.03;
+        case FIND: return 0.05 + 0.05 * finder->progress();
         case LINES: return 0.1;
         case CLUES: return 0.1 + 0.13 * seeker->progress();
         case ANSWER: return 0.23;
@@ -73,6 +75,11 @@ void VisionMaker::next() {
     };
     if (stage == WAY && ways->done()) {
         found.way = ways->result();
+        stage = LINES;
+        if (!urgent) finder.emplace(start, line), stage = FIND;
+    }
+    if (stage == FIND && finder->done()) {
+        found.finding = finder->result();
         stage = LINES;
     }
     if (stage == CLUES && seeker->done()) {

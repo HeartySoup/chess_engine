@@ -136,9 +136,7 @@ QPushButton#planFind { color: @onAccent; }
 #planBest { border-radius: 14px; border: none; }
 QLineEdit, QSpinBox, QComboBox, QPlainTextEdit { border-radius: 10px; }
 QTabWidget::pane { border: none; }
-QTabBar::tab { border: none; border-radius: 12px; padding: 6px 14px; margin: 3px 3px 5px 0; }
-QTabBar::tab:hover { background: @sunken; }
-QTabBar::tab:selected { background: @current; color: @accent; border: none; }
+QTabBar::tab, QTabBar::tab:selected { border: none; padding: 7px 10px; margin: 0 0 6px 0; } /* drawn in tab_strip.cpp */
 QLabel[chip="white"] { background: @evalWhite; color: @onAccent; border: none; border-radius: 8px; }
 QLabel[chip="black"] { background: @hover; color: @text; border: none; border-radius: 8px; }
 QLabel#accuracy { border-radius: 14px; }

@@ -13,6 +13,7 @@
 #include <QKeyEvent>
 #include <QPlainTextEdit>
 #include <QTabWidget>
+#include <QTabBar>
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDialog>
@@ -1587,6 +1588,23 @@ int main(int argc, char* argv[]) {
         ui.bar->show_result(0); run_for(1200); CHECK(whites() < 0.02);
         ui.bar->show_result(1); run_for(1200); CHECK(whites() > 0.95);  // (its corners are round)
         ui.button("Engine")->click();
+    }
+    {   // The tabs: one strip as wide as the panel, all equally wide, also after the window changes its size.
+        const QSize size = ui.window.size();
+        auto* tabs = ui.window.findChild<QTabWidget*>(); QTabBar* strip = tabs->tabBar();
+        for (const QSize& now : { QSize(900, 640), QSize(1700, 950), size }) {
+            ui.window.resize(now); run_for(80);
+            const int last = strip->count() - 1;
+            CHECK(strip->tabRect(0).left() == 0); CHECK(strip->tabRect(last).right() + 1 == tabs->width());
+            for (int i = 0; i <= last; ++i) {
+                CHECK(std::abs(strip->tabRect(i).width() - strip->tabRect(0).width()) <= 1);
+                const QPointF at = strip->tabRect(i).center(), onScreen = strip->mapToGlobal(at);
+                QMouseEvent down(QEvent::MouseButtonPress, at, onScreen, Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+                QMouseEvent up(QEvent::MouseButtonRelease, at, onScreen, Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
+                QApplication::sendEvent(strip, &down); QApplication::sendEvent(strip, &up); CHECK(tabs->currentIndex() == i);
+            }
+        }
+        tabs->setCurrentIndex(0);
     }
     {   // A ring spreads around a great or brilliant move, once, when its grade is known.
         // It only draws over the board, so without one the board looks the same all the time.

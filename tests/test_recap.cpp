@@ -281,6 +281,15 @@ int main() {
         idle.name = "Misplaced bishop on e3";
         more.parts.insert(std::find_if(more.parts.begin(), more.parts.end(), [](const Recap::Part& p) { return p.kind == Recap::Part::THREAT; }), idle);
         do CHECK(has_row(more, "Up a rook for two pawns") || !has_row(more, "Misplaced bishop on e3") || std::count_if(more.parts.begin(), more.parts.end(), [](const Recap::Part& p) { return p.kind == Recap::Part::NOTICE; }) < 2); while (shorten(more));
+        // A pattern of the whole board and what the move does about it: both or none.
+        Recap pair = told;
+        Recap::Part fact{Recap::Part::NOTICE, Recap::BOARD, "the pawns stand head to head.", 0, {}};
+        fact.name = "The center is locked", fact.needsUse = true;
+        Recap::Part does = fact;
+        does.kind = Recap::Part::USE, does.heading = Recap::BEST, does.text = "it goes forward.";
+        pair.parts.insert(std::find_if(pair.parts.begin(), pair.parts.end(), [](const Recap::Part& p) { return p.kind == Recap::Part::MOVE; }) + 1, does);
+        pair.parts.insert(std::find_if(pair.parts.begin(), pair.parts.end(), [](const Recap::Part& p) { return p.kind == Recap::Part::THREAT; }), fact);
+        do CHECK(std::count_if(pair.parts.begin(), pair.parts.end(), [](const Recap::Part& p) { return p.name == "The center is locked"; }) != 1); while (shorten(pair));
         int steps = 0;
         while (shorten(told) && steps < 20) ++steps, check_words(told);
         CHECK(steps < 20); CHECK(part(told, Recap::Part::STAND) && part(told, Recap::Part::THREAT) && part(told, Recap::Part::MOVE)); CHECK(told.parts.size() == 3);

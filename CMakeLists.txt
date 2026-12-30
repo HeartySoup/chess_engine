@@ -76,6 +76,7 @@ set(CORE_FILES
     src/ways.cpp
     src/clues.cpp
     src/teamwork.cpp
+    src/finder.cpp
     src/patterns.cpp
     src/vision.cpp
     src/meanings.cpp
@@ -181,6 +182,8 @@ add_fast_program(test_teamwork tests/test_teamwork.cpp)
 add_test(NAME teamwork COMMAND test_teamwork)
 add_fast_program(test_patterns tests/test_patterns.cpp)
 add_test(NAME patterns COMMAND test_patterns)
+add_fast_program(test_finder tests/test_finder.cpp)
+add_test(NAME finder COMMAND test_finder)
 add_executable(test_setup tests/test_setup.cpp)
 target_link_libraries(test_setup PRIVATE chess_core)
 add_test(NAME setup COMMAND test_setup)
@@ -233,6 +236,7 @@ add_fast_program(best_move_check tools/best_move_check.cpp)
 add_fast_program(ways_check tools/ways_check.cpp)
 add_fast_program(clue_check tools/clue_check.cpp)
 add_fast_program(team_check tools/team_check.cpp)
+add_fast_program(finder_check tools/finder_check.cpp)
 add_fast_program(pattern_study tools/pattern_study.cpp)
 add_fast_program(pattern_proof tools/pattern_proof.cpp)
 add_fast_program(dream_fit tools/dream_fit.cpp)
@@ -277,6 +281,7 @@ if(BUILD_GUI)
             gui/pieces.cpp gui/pieces.h
             gui/looks.cpp gui/looks.h
             gui/touches.cpp gui/touches.h
+            gui/tab_strip.cpp gui/tab_strip.h
             gui/moves_widget.cpp gui/moves_widget.h
             gui/eval_bar.cpp gui/eval_bar.h
             gui/engine.cpp gui/engine.h

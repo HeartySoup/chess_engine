@@ -123,7 +123,7 @@ struct Vision;
 
 struct Recap {
     struct Part {
-        enum Kind { STAND, THREAT, MOVE, NEXT, ALTERNATIVE, PLAN, LESSON, LINK, WISH, NOTICE, USE } kind;
+        enum Kind { STAND, THREAT, MOVE, NEXT, ALTERNATIVE, PLAN, LESSON, LINK, WISH, NOTICE, USE, IDEA } kind;
         std::string heading;       // "What White wants"
         std::string text;          // moves stand between two stars: "**19... Nxe3**"
         Bitboard squares = 0;      // to show on the board
@@ -134,15 +134,18 @@ struct Recap {
         // NOTICE: the same for what else there is to see; `text` says what
         // exactly is true about it.
         // USE: what the best move does about one of those two.
+        // IDEA: a move that the board points to, and how good it is (finder.h).
         // PLAN: with a name it's one part of the plan ("Why here"), or, if it
         // `leads`, what to do later on about something that was seen.
         std::string name = {};
         bool good = true;
         bool leads = false;        // the text follows from the name: an arrow goes between them
         bool answers = false;      // ALTERNATIVE: a question that a NOTICE asks
+        bool needsUse = false;     // NOTICE: only worth telling next to what the move does about it
     };
     static constexpr const char* GOES_ON = "How it could go";  // the heading of NEXT
     static constexpr const char* BOARD = "What's on the board";   // ... of STAND, NOTICE and LINK
+    static constexpr const char* IDEAS = "What you could think of";  // ... of IDEA
     static constexpr const char* BEST = "The best move now";      // ... of MOVE and USE
     Board start;
     std::string title;             // "Stop the threat first: 19... Nxe3"

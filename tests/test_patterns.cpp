@@ -1,6 +1,7 @@
 // Patterns of the whole position (src/patterns.h): are they there when they
 // should be, not there when they shouldn't, and the same for both colors?
 #include <algorithm>
+#include <bit>
 #include <cctype>
 #include <cstdio>
 #include <fstream>
@@ -27,7 +28,7 @@ std::optional<PatternUse> use(const Board& b, Pattern::Kind k, const std::string
     std::string error;
     const Move m = parse_san(b, san, error);
     CHECK(!m.is_null());
-    for (const Pattern& p : all) if (p.kind == k) if (const auto u = use_of(b, {m}, p)) return u;
+    for (const Pattern& p : all) if (p.kind == k) if (const auto u = use_of(b, m, p)) return u;
     return {};
 }
 // The same position with the colors changed.
@@ -74,14 +75,8 @@ int main() {
         CHECK(std::any_of(breaks.begin(), breaks.end(), [](Move m) { return square_to_string(m.to()) == "b4"; }));
         CHECK(std::any_of(breaks.begin(), breaks.end(), [](Move m) { return square_to_string(m.to()) == "f4"; }) == false);  // the knight on f3 is in its way
     }
-    {   // No pawns on the d- and e-file.
-        const Board b = board("r4rk1/ppp2ppp/2n2n2/8/8/2N2N2/PPP2PPP/R4RK1 w - - 0 12");
-        CHECK(find(patterns_of(b), Pattern::OPEN));
-        CHECK(lines_of(b) == Lines::OPEN);
-        const auto rook = use(b, Pattern::OPEN, "Rad1");
-        CHECK(rook && rook->how == PatternUse::TO_CENTER && has(rook->text, "d-file"));
-        CHECK(use(b, Pattern::OPEN, "Rfe1"));
-        CHECK(!use(b, Pattern::OPEN, "Rab1"));
+    {   // No pawns on the d- and e-file: the lines are open.
+        CHECK(lines_of(board("r4rk1/ppp2ppp/2n2n2/8/8/2N2N2/PPP2PPP/R4RK1 w - - 0 12")) == Lines::OPEN);
     }
     {   // A bishop behind its own pawns, and one in front of them.
         const Board in = board("r4rk1/3b1ppp/p3p3/1p1pP3/2p2P2/2P2N2/PP4PP/R4RK1 b - - 0 20");
@@ -91,6 +86,9 @@ int main() {
         CHECK(p && p->good == WHITE && has(p->name, "bishop on d7"));
         const Board out = board("r4rk1/5ppp/p3p3/1p1pPb2/2p2P2/2P2N2/PP4PP/R4RK1 b - - 0 20");
         CHECK(!find(patterns_of(out), Pattern::OWN_COLOR));
+        // A pawn makes way for a shut-in bishop, that had no square at all.
+        const auto way = use(board("r4rk1/1ppqbpp1/p1n4p/3pP3/3P1P2/4B2P/PPRN1RP1/3Q2K1 w - - 1 24"), Pattern::OWN_COLOR, "f5");
+        CHECK(way && way->how == PatternUse::FREES && has(way->text, "three squares now, before it had none"));
         // White's knight on squares that bishop can't reach.
         const auto away = use(board("r4rk1/3b1ppp/p3p3/1p1pP3/2p2P2/2P2N2/PP4PP/R4RK1 w - - 0 20"), Pattern::THEIR_BISHOP, "Nd4");
         CHECK(away && away->how == PatternUse::OUT_OF_REACH);
@@ -116,8 +114,10 @@ int main() {
             CHECK(std::any_of(two.begin(), two.end(), [&](const Pattern& q) { return q.kind == p.kind && (p.both || q.good == opposite(p.good)) && q.strength == p.strength; }));
         }
         CHECK(lines_of(b) == lines_of(f));
-        const Reach w = reach_of(b, WHITE), k = reach_of(f, BLACK);
-        CHECK(w.all == k.all && w.squares[0] == k.squares[0] && w.pieces[2] == k.pieces[2]);
+        for (const Color c : {WHITE, BLACK}) {
+            const int w = std::popcount(aimed_at(b, c)), k = std::popcount(aimed_at(f, opposite(c)));
+            CHECK(w == k);
+        }
     }
     std::printf(failures ? "%d checks failed\n" : "all checks passed\n", failures);
     return failures != 0;

@@ -56,6 +56,7 @@
 #include "plan_story.h"
 #include "planner.h"
 #include "eval_bar.h"
+#include "tab_strip.h"
 #include "touches.h"
 #include "account_dialog.h"
 #include "moves_widget.h"
@@ -623,7 +624,7 @@ MainWindow::MainWindow(const QString& engineProgram) {
     reviewScroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
 
     // ---- The panel: a title, the tabs, and buttons under them ----
-    tabs = new QTabWidget;
+    tabs = new Tabs;
     tabs->addTab(movesPage, "Moves");
     tabs->addTab(reviewScroll, "Review");
     auto* gamesPage = new QWidget;
