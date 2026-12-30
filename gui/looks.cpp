@@ -7,8 +7,6 @@
 #include <QTemporaryDir>
 #include <QWidget>
 
-#include <algorithm>
-
 #ifdef Q_OS_WIN
 #define NOMINMAX  // or windows.h makes macros out of min and max
 #include <windows.h>
@@ -18,67 +16,41 @@
 
 namespace {
 
-// The first one is what the app starts with.
-const Look LOOKS[] = {
-    {
-        .id = LookId::HORIZON,
-        .name = "Horizon",
-        .about = "Dark blue and warm orange, with round corners",
-        .colors = {
-            .dark = true,
-            .window = QColor(0x13, 0x19, 0x28),
-            .panel = QColor(0x1a, 0x21, 0x33),
-            .sunken = QColor(0x22, 0x2a, 0x3f),
-            .raised = QColor(0x2c, 0x35, 0x4d),
-            .hover = QColor(0x38, 0x43, 0x5e),
-            .border = QColor(0x2f, 0x38, 0x52),
-            .text = QColor(0xec, 0xe8, 0xe1),
-            .muted = QColor(0x97, 0xa0, 0xb6),
-            .accent = QColor(0xe9, 0xae, 0x7c),
-            .accentDark = QColor(0xcf, 0x8d, 0x57),
-            .current = QColor(0x46, 0x3f, 0x49),
-            .evalWhite = QColor(0xec, 0xdc, 0xc6),
-            .evalBlack = QColor(0x29, 0x32, 0x4b),
-            .buttonText = QColor(0xec, 0xe8, 0xe1),
-            .onAccent = QColor(0x24, 0x1a, 0x13),
-            .pageText = QColor(0xec, 0xe8, 0xe1),
-            .pageMuted = QColor(0x97, 0xa0, 0xb6),
-            .good = QColor(0x82, 0xc2, 0xa7),
-            .bad = QColor(0xe0, 0x74, 0x68),
-        },
-        .board = { "Horizon", QColor(0xd8, 0xd7, 0xd8), QColor(0x7b, 0x89, 0xa5) },
-        .lastMove = QColor(242, 196, 134, 165),
-        .selected = QColor(242, 196, 134, 215),
-        .bestArrow = QColor(222, 124, 72, 210),
-        .otherArrow = QColor(222, 124, 72, 105),
-        .boardCorners = 0.09,
-        .goodTag = QColor(0x34, 0x80, 0x6a),
-        .badTag = QColor(0xb9, 0x49, 0x3d),
-        .corners = 14,
-        .boardFont = "Segoe UI Variable Display",
-        .pieces = { QColor(0xfd, 0xfb, 0xf7), QColor(0x4d, 0x59, 0x76), QColor(0x85, 0x91, 0xab),
-                    QColor(0x25, 0x2d, 0x45), QColor(0x17, 0x1d, 0x2f), QColor(0xa9, 0xb4, 0xcf) },
+// Dark blue and warm orange, with round corners.
+const Look HORIZON = {
+    .colors = {
+        .window = QColor(0x13, 0x19, 0x28),
+        .panel = QColor(0x1a, 0x21, 0x33),
+        .sunken = QColor(0x22, 0x2a, 0x3f),
+        .raised = QColor(0x2c, 0x35, 0x4d),
+        .hover = QColor(0x38, 0x43, 0x5e),
+        .border = QColor(0x2f, 0x38, 0x52),
+        .text = QColor(0xec, 0xe8, 0xe1),
+        .muted = QColor(0x97, 0xa0, 0xb6),
+        .accent = QColor(0xe9, 0xae, 0x7c),
+        .accentDark = QColor(0xcf, 0x8d, 0x57),
+        .current = QColor(0x46, 0x3f, 0x49),
+        .evalWhite = QColor(0xec, 0xdc, 0xc6),
+        .evalBlack = QColor(0x29, 0x32, 0x4b),
+        .buttonText = QColor(0xec, 0xe8, 0xe1),
+        .onAccent = QColor(0x24, 0x1a, 0x13),
+        .pageText = QColor(0xec, 0xe8, 0xe1),
+        .pageMuted = QColor(0x97, 0xa0, 0xb6),
+        .good = QColor(0x82, 0xc2, 0xa7),
+        .bad = QColor(0xe0, 0x74, 0x68),
     },
-    {
-        .id = LookId::CLASSIC,
-        .name = "Classic",
-        .about = "The app as it always was, with the board and window colors from this menu",
-        .colors = {},
-        .board = board_themes()[0],
-        .lastMove = QColor(255, 255, 50, 120),
-        .selected = QColor(255, 255, 50, 150),
-        .bestArrow = QColor(30, 100, 200, 185),
-        .otherArrow = QColor(30, 100, 200, 105),
-        .boardCorners = 0.05,
-        .goodTag = QColor(38, 120, 62),
-        .badTag = QColor(176, 48, 40),
-        .corners = 8,
-        .boardFont = "",
-        .pieces = {},
-    },
+    .lightSquare = QColor(0xd8, 0xd7, 0xd8),
+    .darkSquare = QColor(0x7b, 0x89, 0xa5),
+    .lastMove = QColor(242, 196, 134, 165),
+    .selected = QColor(242, 196, 134, 215),
+    .boardCorners = 0.09,
+    .goodTag = QColor(0x34, 0x80, 0x6a),
+    .badTag = QColor(0xb9, 0x49, 0x3d),
+    .corners = 14,
+    .boardFont = "Segoe UI Variable Display",
+    .pieces = { QColor(0xfd, 0xfb, 0xf7), QColor(0x4d, 0x59, 0x76), QColor(0x85, 0x91, 0xab),
+                QColor(0x25, 0x2d, 0x45), QColor(0x17, 0x1d, 0x2f), QColor(0xa9, 0xb4, 0xcf) },
 };
-
-const Look* inUse = &LOOKS[0];
 
 // Something flat that lies on the page.
 void soft_shadow(QPainter& painter, const QRectF& thing, double size, int alpha, double round) {
@@ -96,23 +68,15 @@ void soft_shadow(QPainter& painter, const QRectF& thing, double size, int alpha,
 
 }  // namespace
 
-std::span<const Look> looks() { return LOOKS; }
-const Look& look() { return *inUse; }
-
-void use_look(LookId id, bool dark) {
-    for (const Look& each : LOOKS)
-        if (each.id == id) inUse = &each;
-    use_colors(dark);
-}
+const Look& look() { return HORIZON; }
 
 void color_title_bar([[maybe_unused]] QWidget* window) {
 #ifdef Q_OS_WIN
     // Windows 11 can do this. Older ones say no, and nothing happens.
     constexpr DWORD CAPTION = 35, TEXT_COLOR = 36;
     const auto number = [](const QColor& c) { return COLORREF(RGB(c.red(), c.green(), c.blue())); };
-    const bool own = !is_look(LookId::CLASSIC);
-    const COLORREF back = own ? number(colors().window) : 0xFFFFFFFF;  // all ones: Windows' own choice
-    const COLORREF text = own ? number(colors().pageText) : 0xFFFFFFFF;
+    const COLORREF back = number(colors().window);
+    const COLORREF text = number(colors().pageText);
     const HWND handle = HWND(window->winId());
     DwmSetWindowAttribute(handle, CAPTION, &back, sizeof(back));
     DwmSetWindowAttribute(handle, TEXT_COLOR, &text, sizeof(text));
@@ -156,8 +120,7 @@ QString arrow_picture(bool up, const QColor& color) {
 
 }  // namespace
 
-QString look_rules(LookId id) {
-    if (id == LookId::CLASSIC) return QString();
+QString look_rules() {
     QString rules = R"(
 #page { background: transparent; }
 QDialog#setup { background: @panel; }
@@ -189,6 +152,6 @@ QSpinBox::down-arrow { image: url(DOWN); width: 10px; height: 6px; border: none;
 QComboBox::drop-down { border: none; width: 26px; }
 QComboBox::down-arrow { image: url(DOWN); width: 10px; height: 6px; }
 )";
-    const QColor& muted = std::ranges::find(LOOKS, id, &Look::id)->colors.muted;
+    const QColor& muted = colors().muted;
     return rules.replace("UP", arrow_picture(true, muted)).replace("DOWN", arrow_picture(false, muted));
 }

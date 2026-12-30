@@ -1,7 +1,6 @@
 #include "pieces.h"
 
 #include <QColor>
-#include <QLinearGradient>
 #include <QPainter>
 #include <QPen>
 #include <QPointF>
@@ -80,8 +79,8 @@ const Picture& picture_of(PieceType type) {
     return PICTURES[type];
 }
 
-// How all looks but CLASSIC draw their pieces: quiet and flat, in their own colors.
-void draw_in_look(QPainter& painter, PieceType type, bool white) {
+// Quiet and flat, in the colors of looks.cpp.
+void draw_outline(QPainter& painter, PieceType type, bool white) {
     const Picture& picture = picture_of(type);
     const PieceColors& c = look().pieces;
     const QColor details = white ? c.whiteDetails : c.blackDetails;
@@ -138,52 +137,11 @@ void draw_piece_edge(QPainter& painter, Piece piece, const QRectF& square, const
 }
 
 void draw_piece(QPainter& painter, Piece piece, const QRectF& square) {
-    const PieceType type = type_of(piece);
-    const Picture& picture = picture_of(type);
-    const bool white = color_of(piece) == WHITE;
-
     // Instead of stretching the outlines, move and stretch the painter's
     // coordinates, so that 100 by 100 is exactly this square.
     painter.save();
     painter.translate(square.topLeft());
     painter.scale(square.width() / 100, square.height() / 100);
-
-    if (!is_look(LookId::CLASSIC)) {
-        draw_in_look(painter, type, white);
-        painter.restore();
-        return;
-    }
-
-    // A soft shadow first, a little to the right and down, so the piece
-    // seems to stand on the board instead of being printed on it.
-    painter.setPen(Qt::NoPen);
-    painter.setBrush(QColor(0, 0, 0, white ? 40 : 55));
-    painter.drawPath(picture.shape.translated(1.2, 2.2));
-
-    // Shaded from left to right, as if the light came from the left: that
-    // makes the flat shape look round. A gradient is a fill whose color
-    // changes along a line, here from x = 20 to x = 80.
-    QLinearGradient shading(20, 0, 80, 0);
-    if (white) {
-        shading.setColorAt(0, QColor(255, 255, 255));
-        shading.setColorAt(0.55, QColor(244, 242, 239));
-        shading.setColorAt(1, QColor(208, 204, 199));
-    } else {
-        shading.setColorAt(0, QColor(110, 106, 102));
-        shading.setColorAt(0.45, QColor(72, 69, 66));
-        shading.setColorAt(1, QColor(40, 38, 36));
-    }
-    const QColor edge = white ? QColor(60, 57, 54) : QColor(22, 21, 20);
-    painter.setBrush(shading);
-    painter.setPen(QPen(edge, 3.4, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
-    painter.drawPath(picture.shape);
-
-    // The details: dark lines on a white piece, light ones on a black piece.
-    const QColor detail = white ? edge : QColor(222, 218, 212, 230);
-    painter.setBrush(Qt::NoBrush);
-    painter.setPen(QPen(detail, white ? 2.8 : 2.4, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
-    painter.drawPath(picture.details);
-    static const QPainterPath knightEye = read_outline(KNIGHT_EYE);  // read once, the first time
-    if (type == KNIGHT) painter.fillPath(knightEye, detail);
+    draw_outline(painter, type_of(piece), color_of(piece) == WHITE);
     painter.restore();
 }

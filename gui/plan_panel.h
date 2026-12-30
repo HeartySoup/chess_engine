@@ -39,9 +39,7 @@ public:
     // `note`: a line above it all.
     void show_recap(const Recap& recap, bool planning = false, const QString& note = {});
     void show_planning(double done);   // 0 to 1: how far that is
-    void set_labels_on(bool on);
-    // The letters have another size now: does it still fit?
-    void refit() { if (filled) fit(); }       // the button for the signs on the board
+    void set_labels_on(bool on);      // the button for the signs on the board
 
 Q_SIGNALS:
     void plan_wanted();

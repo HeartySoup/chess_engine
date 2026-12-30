@@ -186,6 +186,67 @@ int main() {
         while (part(told, Recap::Part::ALTERNATIVE) || part(told, Recap::Part::LESSON) || part(told, Recap::Part::NEXT)) { CHECK(part(told, Recap::Part::PLAN)); if (!shorten(told)) break; }
     });
 
+    // ---- One plan for several pieces (teamwork.h) ----
+    jobs.emplace_back([] {
+        const Board b = position("rnq2rk1/pp1bb1pp/2pp4/5p2/2PPP1n1/1PN3PN/P3P1BP/R1BQ1RK1 w - - 1 13");
+        const auto line_of = [&](const std::vector<const char*>& names) {
+            std::vector<Move> line;
+            std::string error;
+            Board at = b;
+            for (const char* m : names) { line.push_back(parse_san(at, m, error)); CHECK(!line.back().is_null()); at.make_move(line.back()); }
+            return line;
+        };
+        const std::vector<Move> line = line_of({"exf5", "Rxf5", "Nf4", "Rf7", "e4", "Nf6", "h3", "g5", "Nd3"});
+        const std::vector<Move> stays = line_of({"exf5", "Rxf5", "Nf4", "Rf7", "Bb2", "Na6", "Qd2", "Qc7"});
+        Recap r;
+        r.title = "Play 13. exf5", r.start = b, r.line = line, r.quiet = true, r.score.cp = 180;
+        r.parts = {{Recap::Part::STAND, "What's on the board", "You're up a pawn, and you're winning.", 0, {}}, {Recap::Part::MOVE, Recap::BEST, "**13. exf5** trades pawns.", 0, {line[0]}}};
+        GamePlan plan;
+        plan.start = b, plan.side = WHITE, plan.played = std::vector<std::vector<Move>>(4, line);
+        Vision v;
+        v.first = 0, v.calm = b;
+        const auto rows = [](const Recap& told) { std::vector<Recap::Part> all; for (const Recap::Part& p : told.parts) if (p.kind == Recap::Part::PLAN) all.push_back(p); return all; };
+        // Nobody has looked at the answers: then it isn't told.
+        CHECK(rows(tell_recap(r, nullptr, &plan, nullptr, &v)).empty());
+        // It works against every good answer.
+        v.answers = {line};
+        Recap told = tell_recap(r, nullptr, &plan, nullptr, &v);
+        check_words(told);
+        std::vector<Recap::Part> all = rows(told);
+        CHECK(all.size() == 2);
+        if (all.size() == 2) {
+            SAME(all[0].text, "Drive the knight on g4 away. It's the only piece Black has that is aimed at your king.");
+            SAME(all[1].name, "Working together"); CHECK(has(all[1].text, "**14. Nf4** makes room for the pawn on h2")); CHECK(all[1].moves.size() == 3);
+        }
+        CHECK(told.planAims.size() == 1);
+        // Not against every one, but against the best one: that is said.
+        v.answers = {line, stays}, v.answersThen = {line};
+        told = tell_recap(r, nullptr, &plan, nullptr, &v);
+        check_words(told);
+        all = rows(told);
+        CHECK(all.size() == 2 && has(all[0].text, "That's the plan if Black answers **13... Rxf5**."));
+        v.answersThen = {stays}; CHECK(rows(tell_recap(r, nullptr, &plan, nullptr, &v)).empty());
+        // Who isn't playing yet: next to a plan it has a name, alone it's the plan.
+        Sleepers s;
+        s.side = BLACK, s.woken = {{A8, E8}, {B8, D7}}, s.moves = 3, s.gain = 150, s.points = 0.1;
+        v.theirsAsleep = s;
+        all = rows(tell_recap(r, nullptr, &plan, nullptr, &v));
+        CHECK(all.size() == 1 && all[0].name.empty() && has(all[0].text, "aren't playing yet"));
+        v.answers = {line};
+        all = rows(tell_recap(r, nullptr, &plan, nullptr, &v));
+        CHECK(all.size() == 3 && all[2].name == "Why now");
+        // A trade that is good or bad is no plan by itself.
+        v = {};
+        v.first = 0, v.calm = b;
+        Dream d;
+        d.kind = Dream::TRADE, d.piece = BISHOP, d.from = G2, d.to = G4, d.before = 180, d.after = 60, d.gain = -0.12, d.special = -0.12, d.steps = 1, d.reached = true;
+        v.mine = {d};
+        CHECK(is_sure(d)); CHECK(rows(tell_recap(r, nullptr, &plan, nullptr, &v)).empty());
+        v.answers = {line};
+        all = rows(tell_recap(r, nullptr, &plan, nullptr, &v));
+        CHECK(all.size() == 3 && all[2].name == "The trade to avoid");
+    });
+
     // ---- A rook up, with a threat to stop: the one that was told wrong before ----
     jobs.emplace_back([] {
         const Board b = position("r2r4/1bq1bkpQ/p3p3/1p1nP3/3N4/2P1B1N1/PP4PP/4R1K1 b - - 0 19");

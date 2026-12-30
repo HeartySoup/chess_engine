@@ -11,7 +11,6 @@
 #include "move.h"
 #include "movegen.h"
 #include "review.h"
-#include "themes.h"
 
 // ---------------------------------------------------------------------------
 // The chess board on screen: draws whatever position it was last given, and
@@ -46,18 +45,12 @@ public:
     explicit BoardWidget(QWidget* parent = nullptr);
 
     // Show this position from now on. The widget keeps its own copy. Any
-    // arrows go away: they belonged to the old position. If it is one move
+    // marks go away: they belonged to the old position. If it is one move
     // after the old one (or one before), the piece slides there.
     void set_position(const Board& position);
 
-    // Draws an arrow for each of these moves, instead of any earlier ones. The
-    // first is the most important, so it stands out the most.
-    void set_arrows(const std::vector<Move>& moves);
-
     // Marks these squares, and draws these moves as arrows in the same color,
-    // to show what a part of the game plan is about. Meanwhile the arrows
-    // from set_arrows are hidden. Empty: no marks. They go away with the
-    // position, like the arrows.
+    // to show what a part of the game plan is about. Empty: no marks.
     void set_marks(Bitboard squares, const std::vector<Move>& moves);
 
     // Puts these words on the board, instead of any earlier ones. They go away
@@ -69,9 +62,6 @@ public:
     // Turn the board around: Black at the bottom, or White again.
     void flip();
     bool is_flipped() const { return flipped; }
-
-    void set_theme(const BoardTheme& newTheme);
-    const BoardTheme& board_theme() const { return theme; }
 
     // Shows the review's icon for a move in the corner of this square, like
     // the websites do. NO_SQUARE (or Grade::NONE) for none.
@@ -153,7 +143,7 @@ private:
     void draw_highlights(QPainter& painter) const;
     void draw_coordinates(QPainter& painter) const;
     void draw_targets(QPainter& painter) const;
-    void draw_arrow(QPainter& painter, Move move, const QColor& color, bool thick) const;
+    void draw_arrow(QPainter& painter, Move move) const;
     void draw_promotion_choice(QPainter& painter) const;
     void draw_badge(QPainter& painter) const;
     void draw_tags(QPainter& painter) const;
@@ -162,8 +152,6 @@ private:
     MoveList legalMoves;  // in `board`
     bool flipped = false;
     bool locked = false;
-    BoardTheme theme;
-    std::vector<Move> arrows;  // most important first
     Bitboard marks = 0;        // squares
     std::vector<Move> markMoves;
     std::vector<BoardTag> tags;
@@ -172,7 +160,7 @@ private:
 
     QPixmap still;                 // everything but the moving piece
     QPixmap squaresPicture, lettersPicture;  // the parts of it that stay the same from move to move ...
-    QString picturesKey;           // ... for this size, these colors and this side up
+    QString picturesKey;           // ... for this size and this side up
     bool stillReady = false;       // ... and it shows what it should
     QPixmap pieceImages[PIECE_NB];
     int pieceImagesSize = 0;       // ... for squares this big (in pixels on the screen)

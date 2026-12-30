@@ -9,6 +9,7 @@
 #include "board_study.h"
 #include "plan.h"
 #include "sacrifice.h"
+#include "teamwork.h"
 
 // ---------------------------------------------------------------------------
 // A position, told the way a commentator would tell it in a recap of the game:
@@ -158,6 +159,7 @@ struct Recap {
     bool left = false;             // the best move uses what their last move left alone
     Bitboard traps = 0;            // pieces that look free, but taking them is bad
     std::vector<std::vector<Move>> planWins;  // what the longer plan says will be won: see plan_why.h
+    std::vector<Aim> planAims;     // what the plan wins or drives away (teamwork.h): for recap_check
     std::vector<Idea> planIdeas;   // what the longer plan is about if it has no target: for recap_check
     std::vector<Theme> planTheme;  // ... or its target
 };

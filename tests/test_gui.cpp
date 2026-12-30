@@ -26,6 +26,7 @@
 #include <QLineEdit>
 #include <QListWidget>
 #include <QMenu>
+#include <QMenuBar>
 #include <QMessageBox>
 #include <QMouseEvent>
 #include <QProcess>
@@ -72,7 +73,6 @@
 #include "quiet_explainer.h"
 #include "reviewer.h"
 #include "setup_dialog.h"
-#include "themes.h"
 
 static int failures = 0;
 #define CHECK(x) \
@@ -343,7 +343,7 @@ static void plan_test(Ui& ui, bool first = true, bool second = true) {
     // White forks the king and the queen with 1. Nd5+.
     ui.load("8/2q1k1pp/8/8/8/2N5/PP3PPP/6K1 w - - 0 1");
     CHECK(headline().isEmpty());
-    ui.button("Engine")->click();  // its arrows would change the picture meanwhile
+    ui.button("Engine")->click();
     QElapsedTimer timer; timer.start();
     CHECK(ui.label_text("planSide") == "Plan for White");
     ui.button("Find the plan")->click();
@@ -401,7 +401,7 @@ static void plan_test(Ui& ui, bool first = true, bool second = true) {
     ui.button("Find the plan")->click(); run_for(50); ui.button("Find the plan")->click(); CHECK(planned()); CHECK(!headline().isEmpty());
     }
     if (second) {
-    if (ui.button("Engine")->isChecked()) ui.button("Engine")->click();  // its arrows would change the pictures
+    if (ui.button("Engine")->isChecked()) ui.button("Engine")->click();
     // A rook up, but White threatens Rf1+. (This one was told wrong before there were recaps.)
     // In a window as big as a common screen.
     const QSize small = ui.window.size();
@@ -1155,13 +1155,11 @@ int main(int argc, char* argv[]) {
         };
         CHECK(keys("Back").contains("A") && keys("Forward").contains("D"));
         CHECK(keys("To the start").contains("W") && keys("To the end").contains("S"));
-        CHECK(ui.action("Show arrows")->shortcut().toString() == "Shift+A");
+        // There is no menu bar, so the keys only work for what belongs to the window itself.
+        CHECK(!ui.window.findChild<QMenuBar*>());
+        for (const char* name : { "New game", "Open...", "Save", "Save as...", "Copy game", "Paste game or position", "Back", "Make a game plan", "Delete from here on" })
+            CHECK(!keys(name).isEmpty() && ui.window.actions().contains(ui.action(name)));
     }
-
-    // ---- 12b. Arrows on and off: the button and the menu say the same ----
-    CHECK(ui.button("Arrows")->isChecked() && ui.action("Show arrows")->isChecked());
-    ui.action("Show arrows")->trigger(); CHECK(!ui.button("Arrows")->isChecked() && !ui.action("Show arrows")->isChecked());
-    ui.button("Arrows")->click(); CHECK(ui.button("Arrows")->isChecked() && ui.action("Show arrows")->isChecked());
 
     // ---- 13. The move list ----
     ui.window.resize(1100, 860);
@@ -1572,11 +1570,10 @@ int main(int argc, char* argv[]) {
         layout_test(ui);
     }
 
-    // ---- 19. Looks ----
+    // ---- 19. How it looks ----
     const auto corner = [](Ui& of) { return of.board->grab().toImage().pixelColor(of.center("d4").toPoint() - QPoint(0, of.board->height() / 8 * 3 / 8)); };
     ui.button("Starting position")->click(); if (ui.board->is_flipped()) ui.button("Flip board")->click(); ui.flipped = false;
-    // It starts with Horizon.
-    CHECK(is_look(LookId::HORIZON)); CHECK(corner(ui) == look().board.dark);
+    CHECK(corner(ui) == look().darkSquare);
     {   // The evaluation bar glides to a new evaluation, and turns around on the way if that changes.
         ui.button("Engine")->click();
         const auto whites = [&] {  // how much of it is white (or lit up, near where it meets black)
@@ -1593,7 +1590,7 @@ int main(int argc, char* argv[]) {
     }
     {   // A ring spreads around a great or brilliant move, once, when its grade is known.
         // It only draws over the board, so without one the board looks the same all the time.
-        BoardWidget board; board.resize(480, 480); board.set_theme(look().board); board.setAttribute(Qt::WA_DontShowOnScreen); board.show();
+        BoardWidget board; board.resize(480, 480); board.setAttribute(Qt::WA_DontShowOnScreen); board.show();
         const auto rings = [&](Grade grade, bool back = false) {
             Board position; board.set_position(position);
             std::string error; const Move e4 = parse_san(position, "e4", error); position.make_move(e4);
@@ -1609,14 +1606,9 @@ int main(int argc, char* argv[]) {
         rings(Grade::GREAT); const QImage after = board.grab().toImage();
         board.set_badge(E4, Grade::GREAT); run_for(200); CHECK(board.grab().toImage() == after);  // it had its ring
     }
-    ui.action("Classic")->trigger(); CHECK(corner(ui) == board_themes()[0].dark);
-    ui.action("Ocean")->trigger(); CHECK(corner(ui) == board_themes()[1].dark);
     ui.drag("e2", "e4"); ui.drag("e7", "e5"); ui.drag("g1", "f3"); ui.drag("b8", "c6"); CHECK(ui.wait_for_depth(8));
-    ui.action("Light")->trigger(); run_for(50); ui.picture("light");
-    ui.action("Dark")->trigger(); run_for(50); ui.picture("dark");
     lineCount->setValue(2);
-    { Ui second(engineProgram); CHECK(corner(second) == board_themes()[1].dark); CHECK(second.action("Dark")->isChecked());
-      CHECK(second.window.findChild<QSpinBox*>()->value() == 2); CHECK(!second.action("Wood")->isChecked()); }
+    { Ui second(engineProgram); CHECK(second.window.findChild<QSpinBox*>()->value() == 2); }  // it's remembered
 
     CHECK(ui.window.open_text(longer)); reviewButton()->click();  // closing must end all the engines
 

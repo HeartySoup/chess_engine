@@ -11,6 +11,7 @@
 #include "line_words.h"
 #include "move_facts.h"
 #include "movegen.h"
+#include "patterns.h"
 #include "plan_story.h"
 #include "plan_why.h"
 #include "squares.h"
@@ -2127,7 +2128,15 @@ std::optional<Link> king_link(const Recap& r) {
     const Trade trade = trade_in(r.start, r.line, 4);
     if (own && trade.when >= 0 && trade.queens) return {};
     Link l{{Recap::Part::LINK, Recap::BOARD, "", v.squares, {}}, {}};
-    l.see.name = to_you(v.name(), us) + (v.cover.empty() ? "" : " (" + to_you(v.cover, us) + ")");
+    // An open king is one thing, somebody there to use it another: together they
+    // count most (aimed_at in patterns.h).
+    std::string cover = v.cover;
+    if (const Bitboard aimed = aimed_at(r.start, v.side); !cover.empty()) {
+        const int n = count_of(aimed);
+        if (n >= 2) cover += "; " + number_text(n) + (own ? " of your pieces look at the king" : " of " + name_of(opposite(us)) + "'s pieces look at the king");
+        else if (!n) cover += own ? "; but none of your pieces looks at the king yet" : "; but none of " + name_of(opposite(us)) + "'s pieces looks at the king yet";
+    }
+    l.see.name = to_you(v.name(), us) + (cover.empty() ? "" : " (" + to_you(cover, us) + ")");
     l.see.good = own;
     l.todo = to_you(own ? attack_plan(r.start, v) : defence_plan(r.start, v), us) + ".";
     const auto friends = [&](const Board& b, Square s) { return b.attackers_to(s) & b.pieces(us) & ~b.pieces(KING); };
@@ -2230,6 +2239,21 @@ std::vector<Link> links_of(const Recap& r, const BalanceStory* balance, const Ga
             if (!own && use.find("more to do") != std::string::npos) todo = i.kind == Imbalance::BETTER_ROOKS ? "get your own rooks working, too" : "get your own pieces working, too";
             all.push_back({p, used(p, bold_moves(use) + ".", reason.moves), against ? "" : todo + "."});
         }
+    // Patterns of the whole board (patterns.h), if the line does something about
+    // them. One is enough: two of them at once say the same thing twice.
+    for (const Pattern& p : patterns_of(r.start)) {
+        if (all.size() >= 4) break;
+        const std::optional<PatternUse> use = use_of(r.start, r.line, p);
+        if (!use) continue;
+        // (Is the same bishop, or the same space, told about already?)
+        if (std::any_of(all.begin(), all.end(), [&](const Link& l) { return l.see.squares && (l.see.squares & p.squares) == p.squares && p.squares; })) continue;
+        Recap::Part seen{Recap::Part::NOTICE, Recap::BOARD, with_dot(to_you(p.detail, us)), p.squares, {}};
+        seen.name = to_you(p.name, us);
+        seen.good = p.both || p.good == us;
+        const Move m = r.line[std::size_t(use->when)];
+        all.push_back({seen, used(seen, (use->when ? "then " : "") + bold(played(r.start, first_of(r.line, std::size_t(use->when))), m) + " " + to_you(use->text, us) + ".", {m})});
+        break;
+    }
     // Signs on the pieces, if the line does something about them. (A pawn break is
     // the move itself: that would say it twice.)
     if (plan && study && !plan->line.empty()) {
@@ -2410,6 +2434,76 @@ Recap tell_recap(const Recap& recap, const BalanceStory* balance, const GamePlan
         // (What the engine's own games from here had most in common, if there's no
         // single plan, isn't told: it was right half the time.)
     }
+    // What the engine's own games from here bring every time, and how the moves of
+    // the line work together for it (teamwork.h). It's about the board as it is
+    // now, so it matters more than anything that is far away, and comes first.
+    bool team = false;
+    if (quietly && vision && !told.score.mateIn) {
+        const auto row = [&](const std::string& name, const std::string& text, Bitboard squares, std::vector<Move> moves) {
+            Recap::Part p{Recap::Part::PLAN, "The longer plan", sentences(text), squares, std::move(moves)};
+            p.name = name;
+            return p;
+        };
+        std::vector<Recap::Part> rows;
+        const std::vector<Aim> aims = find_aims(told.start, quietly->played);
+        auto plan = team_plan(told.start, told.line, holding(told.start, aims, vision->answers));
+        // Only against the best answer? Then that has to be said.
+        if (!plan && told.line.size() >= 3) {
+            plan = team_plan(told.start, told.line, holding(told.start, aims, vision->answersThen));
+            if (plan) plan->why += (plan->why.empty() ? "" : " ") + std::string("That's the plan if ") + they + " answers " + bold(played(told.start, {told.line[0]}), told.line[1]) + ".";
+        }
+        if (plan) {
+            team = true;
+            told.planAims = plan->aims;
+            const std::vector<Move> arrows = told.line[0] == plan->moves[0] ? plan->moves : std::vector<Move>();
+            const std::string goal = plan->goal + (plan->why.empty() ? "" : " " + plan->why);
+            if (plan->moves.size() == 1) rows.push_back(row("", goal + " " + plan->together, plan->squares, arrows));
+            else {
+                rows.push_back(row("", goal, plan->squares, {}));
+                rows.push_back(row("Working together", plan->together, plan->squares, arrows));
+            }
+        }
+        // Most of what the engine does in its own games goes at their king.
+        else if (theme.empty() && first_moves == 0 && king_share(told.start, quietly->played) >= KING_SHARE) {
+            if (const PlanWhy king = why_king(told.start, told.line); !king.goal.empty()) {
+                team = true;
+                rows.push_back(row("", king.goal + (king.how.empty() ? "" : " " + king.how), king.whySquares, king.steps));
+                if (!king.why.empty()) rows.push_back(row("Why here", king.why, king.whySquares, {}));
+                if (!king.gain.empty()) rows.push_back(row("Working together", king.gain, king.gainSquares, {}));
+            }
+        }
+        const int cp = told.score.cp;
+        if (const auto& s = vision->theirsAsleep) {
+            Bitboard who = 0;
+            for (const auto& [from, to] : s->woken) who |= square_bb(from);
+            rows.push_back(row("Why now", sleepers_text(told.start, *s, us, cp), who, {}));
+        }
+        // (Is getting the pieces out the plan already?)
+        const auto homely = [&] {
+            for (const Theme& t : told.planTheme) if (t.kind == Theme::DEVELOP) return true;
+            for (const Idea& i : told.planIdeas) if (i.kind == IdeaKind::DEVELOP || i.kind == IdeaKind::CASTLE) return true;
+            return false;
+        };
+        const bool home = homely();
+        if (home && team && vision->oursAsleep) theme.clear();
+        if (const auto& s = vision->oursAsleep; s && (team || !home)) {
+            Bitboard who = 0;
+            for (const auto& [from, to] : s->woken) who |= square_bb(from);
+            const std::string joins = joining_text(told.start, told.line, who);
+            rows.push_back(row("Not playing yet", sleepers_text(told.start, *s, us, cp) + (joins.empty() ? "" : " " + joins), who, {}));
+        }
+        // The plan that was found another way goes on after it. But its goal comes
+        // first if there's no aim: the reasons for it follow.
+        const std::ptrdiff_t first = team ? 0 : std::ptrdiff_t(theme.size());
+        if (team && !theme.empty()) {
+            // Only what to do, and why: the rest would be a second whole plan.
+            theme[0].name = "And also";
+            theme.erase(std::remove_if(theme.begin() + 1, theme.end(), [](const Recap::Part& p) { return p.name == "What it changes"; }), theme.end());
+        }
+        // (Alone, a row needs no name: "Why now" what?)
+        if (theme.empty() && !team && !rows.empty()) rows[0].name.clear();
+        theme.insert(theme.begin() + first, rows.begin(), rows.end());
+    }
     // What the side would love to have, if it could wish for something: tested, so
     // it's worth something and can be reached. Without another plan it is the plan.
     if (vision && vision->first == std::max(0, first_moves) && !told.score.mateIn) {
@@ -2419,7 +2513,7 @@ Recap tell_recap(const Recap& recap, const BalanceStory* balance, const GamePlan
             p.name = name;
             theme.push_back(std::move(p));
         };
-        int extra = 0;
+        int extra = team ? 1 : 0;  // (that one says enough)
         const bool planned = !theme.empty();
         std::string known;
         for (const Recap::Part& p : theme) known += p.text + " ";
@@ -2435,7 +2529,8 @@ Recap tell_recap(const Recap& recap, const BalanceStory* balance, const GamePlan
             const DreamWords w = dream_words(vision->calm, d, us);
             if (w.goal.empty()) continue;
             if (d.kind == Dream::TRADE) {
-                if (extra++ < 2) row(w.name, w.goal + " " + w.why + " " + w.gain, w.squares), trade = true;
+                // (No plan by itself: next to one it's a useful hint.)
+                if (planned && extra++ < 2) row(w.name, w.goal + " " + w.why + " " + w.gain, w.squares), trade = true;
                 continue;
             }
             place = true;

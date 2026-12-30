@@ -25,8 +25,6 @@
 
 namespace {
 
-const QColor COMMENT(95, 150, 95);  // readable on a light and on a dark background
-
 constexpr int ICON = 16;     // a grade's icon in front of a move, in pixels
 constexpr int PADDING = 5;   // room around the text of a row
 
@@ -152,7 +150,7 @@ void MovesWidget::write() {
     mainMove.setForeground(c.text);
     mainMove.setFontWeight(QFont::DemiBold);
     move.setForeground(c.muted);
-    comment.setForeground(is_look(LookId::CLASSIC) ? COMMENT : c.good);
+    comment.setForeground(c.good);
     comment.setFontItalic(true);
 
     // Room above and below each row, and on the left of a row of moves. A
@@ -332,8 +330,7 @@ void MovesWidget::paintEvent(QPaintEvent* event) {
         const QAbstractTextDocumentLayout* layout = document()->documentLayout();
         const int scrolled = verticalScrollBar()->value();
         const QRect visible = event->rect();
-        const double round = is_look(LookId::CLASSIC) ? 0 : 8;
-        painter.setRenderHint(QPainter::Antialiasing, round > 0);
+        painter.setRenderHint(QPainter::Antialiasing);
         painter.setPen(Qt::NoPen);
         painter.setBrush(colors().sunken);
         for (const int number : shadedRows) {
@@ -344,8 +341,7 @@ void MovesWidget::paintEvent(QPaintEvent* event) {
             const QRect band(0, int(std::floor(r.top() - PADDING)) - scrolled, viewport()->width(), int(std::ceil(r.height() + 2 * PADDING)));
             if (band.top() > visible.bottom()) break;  // the rows come in order
             if (!band.intersects(visible)) continue;
-            if (round > 0) painter.drawRoundedRect(QRectF(band), round, round);
-            else painter.fillRect(band, colors().sunken);
+            painter.drawRoundedRect(QRectF(band), 8, 8);
         }
     }
     QTextEdit::paintEvent(event);

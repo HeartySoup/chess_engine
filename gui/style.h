@@ -12,7 +12,7 @@ class QPainter;
 class QWidget;
 
 // ---------------------------------------------------------------------------
-// How the app looks: its colors, dark or light, and the small pictures it
+// How the app looks: its colors, and the small pictures it
 // draws itself (the review's icons, the arrows on the buttons).
 //
 // Most of the look comes from a "style sheet": rules like CSS on a web page,
@@ -22,7 +22,6 @@ class QWidget;
 // ---------------------------------------------------------------------------
 
 struct Colors {
-    bool dark;
     QColor window;    // behind everything
     QColor panel;     // the panel on the right
     QColor sunken;    // text boxes, every other row of moves
@@ -31,27 +30,26 @@ struct Colors {
     QColor border;
     QColor text;
     QColor muted;     // less important text
-    QColor accent;    // the green of the main buttons
+    QColor accent;    // the orange of the main buttons
     QColor accentDark;
     QColor current;   // the move on the board, in the list of moves
     QColor evalWhite, evalBlack;  // the two sides of the evaluation bar and the graph
     QColor buttonText;    // on `raised`
     QColor onAccent;      // text on `accent`
-    QColor pageText, pageMuted;   // text on `window`: the menus and the players' names
+    QColor pageText, pageMuted;   // text on `window`: the players' names
     QColor good, bad;     // the marks in the plan
 };
 
-// The colors in use now.
+// The colors (they are in looks.cpp).
 const Colors& colors();
 
-// Puts on the colors and the style sheet of the look in use (looks.h). `dark`
-// chooses between the two sets that the classic look has.
-void use_colors(bool dark);
+// Puts on the colors and the style sheet, for the whole app.
+void use_colors();
 
 // What a grade looks like: its color, its name ("Best"), and a round icon
 // with a symbol in it ("??" for a blunder).
 QColor grade_color(Grade grade);
-// ... for words in that color: darker, if it couldn't be read on this look's panel.
+// ... for words in that color: darker, if it couldn't be read on the panel.
 QColor grade_text_color(Grade grade);
 QString grade_name(Grade grade);
 void draw_grade(QPainter& painter, Grade grade, const QRectF& circle);

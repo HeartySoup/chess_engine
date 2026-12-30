@@ -38,6 +38,10 @@ struct PlanWhy {
 // `line`: the one that is told, as only its moves should be named.
 PlanWhy why_plan(const GamePlan& plan, const PlanStory& story, const std::vector<Move>& line);
 
+// The attack on their king, as the line carries it out. Empty if fewer than two
+// of its moves have to do with the king.
+PlanWhy why_king(const Board& b, const std::vector<Move>& line);
+
 // "the knight on f3 and the pawns on c4 and e4"
 std::string whats_on(const Board& b, Bitboard pieces);
 // "your knight on f3 and pawns on c4 and e4", made from that

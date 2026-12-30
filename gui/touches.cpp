@@ -34,7 +34,7 @@ void fade_out(QGradient& gradient, const QColor& near, const QColor& far, double
     }
 }
 
-// The menu above the page and the status line under it have the plain color.
+// The title bar above the page and the status line under it have the plain color.
 // So the page gets back to it at those edges, or there would be a hard line.
 void soften_edges(QPainter& painter, const QRectF& page) {
     constexpr double HIGH = 34;

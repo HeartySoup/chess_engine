@@ -3,7 +3,6 @@
 #include <QElapsedTimer>
 #include <QMainWindow>
 
-#include <functional>
 #include <optional>
 #include <string>
 #include <unordered_map>
@@ -46,7 +45,6 @@ class QTimer;
 class ReviewGraph;
 class Reviewer;
 class Studier;
-struct BoardTheme;
 
 // ---------------------------------------------------------------------------
 // The program's window, laid out like the chess websites: on the left the
@@ -152,11 +150,8 @@ private:
 
     // --- Looks ---
     void flip_board();
-    void use_theme(const BoardTheme& theme);
-    // Dark or light colors, as chosen in the menu (or as Windows has them).
-    void use_window_colors(const QString& choice);
-    // One of the looks in looks.h, for the whole window.
-    void wear_look(LookId id);
+    // Puts on the colors, and the pictures on the buttons that are drawn in them.
+    void use_colors_and_pictures();
     // The names and the pieces taken, above and below the board.
     void show_players();
 
@@ -226,10 +221,8 @@ private:
     // The engine found out more: remember it for the grades, and show it
     // (a moment later, if it was shown only just now).
     void show_analysis(const Analysis& analysis);
-    // Shows `waitingLines`: the bar, the rows, the arrows.
+    // Shows `waitingLines`: the bar and the rows.
     void show_lines();
-    // Arrows on the board for the engine's best moves, or none.
-    void show_arrows(bool shown);
     // Shows as many rows as there are lines to look for, and tells the engine.
     void change_line_count();
     // A move in one of the engine's rows was clicked: plays that row's moves
@@ -251,10 +244,6 @@ private:
     // The file that's open: all its games as text. Only the one on the board
     // is ever read in full. Without a file there is just one, the board's.
     QString filePath;
-    QString windowColors;  // the choice in the menu
-    LookId wantedLook = LookId::HORIZON;  // ... and the look
-    QMenu* classicMenus[2] = {};          // the menus that only the classic look needs
-    std::function<void()> lookChanged;    // puts the board and the panel where the look wants them
     // The games came from this account, not a file. "" if they didn't.
     QString accountName, accountSite;
     std::vector<std::string> games = { "" };
@@ -295,9 +284,6 @@ private:
     QPushButton* flipButton;
     QPushButton* engineButton;  // stays down while the engine is on
     QPushButton *startButton, *setupButton;
-    QPushButton* arrowsButton;  // ... while the arrows are on
-    bool arrowsShown = true;
-    std::vector<Move> engineArrows;  // what the engine would draw, shown or not
     QSpinBox* lineCountBox;     // how many lines to look for
     QLabel* depthLabel;         // how deep and how fast it searches
     // One row for each line: its score, and the moves the engine expects.
@@ -306,8 +292,8 @@ private:
     LineLabel* moveLabels[MAX_LINES];
     std::vector<std::vector<Move>> engineLines;  // the moves of each row ...
     int engineLinesAt = Game::ROOT;              // ... in the position after this move
-    // The engine answers many times a second, and each time the rows, the
-    // bar and the arrows are drawn again. Faster than the eye can follow, it
+    // The engine answers many times a second, and each time the rows and
+    // the bar are drawn again. Faster than the eye can follow, it
     // only slows the window down (while stepping through a game most of all),
     // so they are shown at most every LINES_EVERY ms. An answer that comes
     // sooner waits here for the timer.
@@ -358,8 +344,7 @@ private:
     QPushButton* reviewButton;
 
     // Things you can do. An action has a name, its keys, and whether it's
-    // possible now; menus and buttons both show the same ones.
-    QAction* arrowsAction;
+    // possible now; the menu and buttons both show the same ones.
     QAction *backAction, *forwardAction, *startAction, *endAction, *mainLineAction, *deleteAction;
-    QMenu* movesMenu;
+    QMenu* movesMenu;  // for the right mouse button, in the list of moves
 };

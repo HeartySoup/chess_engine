@@ -965,6 +965,14 @@ private:
 
 }  // namespace
 
+PlanWhy why_king(const Board& b, const std::vector<Move>& line) {
+    Explaining e(b, line);
+    std::vector<Move> own;
+    for (std::size_t i = 0; i < line.size() && i <= 6; i += 2) own.push_back(line[i]);
+    e.king(own, "");
+    return e.out.steps.size() < 2 ? PlanWhy{} : e.out;
+}
+
 PlanWhy why_plan(const GamePlan& plan, const PlanStory& story, const std::vector<Move>& line) {
     const Board& b = plan.start;
     const Color us = plan.side, them = opposite(us);

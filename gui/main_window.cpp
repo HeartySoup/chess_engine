@@ -1,7 +1,6 @@
 #include "main_window.h"
 
 #include <QAction>
-#include <QActionGroup>
 #include <QClipboard>
 #include <QCloseEvent>
 #include <QFile>
@@ -15,7 +14,7 @@
 #include <QLineEdit>
 #include <QMouseEvent>
 #include <QListWidget>
-#include <QMenuBar>
+#include <QMenu>
 #include <QMessageBox>
 #include <QPainter>
 #include <QPlainTextEdit>
@@ -26,7 +25,6 @@
 #include <QThread>
 #include <QTimer>
 #include <QSettings>
-#include <QSignalBlocker>
 #include <QSpinBox>
 #include <QStatusBar>
 #include <QStringDecoder>
@@ -40,7 +38,6 @@
 #include <algorithm>
 #include <cmath>
 
-#include <functional>
 #include <map>
 #include <optional>
 #include <unordered_map>
@@ -73,7 +70,6 @@
 #include "setup.h"
 #include "setup_dialog.h"
 #include "style.h"
-#include "themes.h"
 
 namespace {
 
@@ -112,7 +108,7 @@ private:
     PlayerBar *upper, *lower;
 };
 
-// The whole window under the menus: the board area and the panel side by
+// The whole window: the board area and the panel side by
 // side, like on the websites. The board is as big as the height allows, the
 // panel gets the width that is left (within limits), and if there is still
 // some left, the two stay together in the middle instead of drifting apart.
@@ -121,16 +117,6 @@ public:
     Page(QWidget* boardArea, QWidget* sidePanel) : area(boardArea), panel(sidePanel) {
         area->setParent(this);
         panel->setParent(this);
-    }
-    // Another look: everything goes to its new place.
-    void look_changed() {
-        shadows = QPixmap();
-        for (QWidget* each : { (QWidget*)this, area }) {
-            QResizeEvent event(each->size(), each->size());
-            QApplication::sendEvent(each, &event);
-        }
-        updateGeometry();
-        update();
     }
     QSize minimumSizeHint() const override {
         const QSize a = area->minimumSizeHint(), p = panel->minimumSizeHint();
@@ -155,7 +141,6 @@ protected:
         panel->setGeometry(left + areaWidth + GAP, inside.top(), panelWidth, inside.height());
     }
     void paintEvent(QPaintEvent*) override {
-        if (is_look(LookId::CLASSIC)) return;  // the style sheet's color is enough
         const auto* widget = area->findChild<BoardWidget*>();
         const QRectF board = QRectF(widget->geometry()).translated(area->pos());
         const double dots = devicePixelRatio();
@@ -377,9 +362,6 @@ MainWindow::MainWindow(const QString& engineProgram) {
     engineButton->setCheckable(true);
     engineButton->setChecked(true);
     engineButton->setToolTip("The engine thinks along (E)");
-    arrowsButton = new QPushButton("Arrows");
-    arrowsButton->setCheckable(true);
-    arrowsButton->setToolTip("Arrows for the engine's best moves (Shift+A)");
     lineCountBox = new QSpinBox;
     lineCountBox->setRange(1, MAX_LINES);
     lineCountBox->setValue(QSettings().value("lines", 3).toInt());
@@ -508,7 +490,6 @@ MainWindow::MainWindow(const QString& engineProgram) {
     // ---- The engine: a row of settings, and a row for each line ----
     auto* engineRow = new QHBoxLayout;
     engineRow->addWidget(engineButton);
-    engineRow->addWidget(arrowsButton);
     engineRow->addSpacing(6);
     engineRow->addWidget(named_label("muted", "Lines"));
     engineRow->addWidget(lineCountBox);
@@ -714,7 +695,6 @@ MainWindow::MainWindow(const QString& engineProgram) {
     auto* page = new Page(new BoardArea(evalBar, boardWidget, topBar, bottomBar), panel);
     page->setObjectName("page");
     setCentralWidget(page);
-    lookChanged = [page] { page->look_changed(); };
 
     // Signals and slots, Qt's way to react to things: "when this object sends
     // this signal, call that function on that object".
@@ -744,7 +724,6 @@ MainWindow::MainWindow(const QString& engineProgram) {
 
     connect(engineButton, &QPushButton::toggled, this, &MainWindow::update_engine);
     connect(engineButton, &QPushButton::toggled, this, &MainWindow::update_actions);  // forward may need the engine
-    connect(arrowsButton, &QPushButton::toggled, this, &MainWindow::show_arrows);
     connect(lineCountBox, &QSpinBox::valueChanged, this, &MainWindow::change_line_count);
     connect(lineCountBox, &QSpinBox::valueChanged, this, &MainWindow::update_engine);  // after the one above
     connect(engine, &Engine::analysis_ready, this, &MainWindow::show_analysis);
@@ -765,11 +744,6 @@ MainWindow::MainWindow(const QString& engineProgram) {
         clear_review();
         statusBar()->showMessage("No review. " + reason);
     });
-    // "Like Windows" follows Windows when it switches between light and dark.
-    connect(QGuiApplication::styleHints(), &QStyleHints::colorSchemeChanged, this, [this] {
-        if (windowColors == "Like Windows") use_window_colors(windowColors);
-    });
-
     // Keys for the buttons. While you type in the FEN box they go to the box
     // instead (the arrow keys move the cursor there), so the board starts with
     // the keyboard focus, and clicking it takes the focus back.
@@ -779,159 +753,70 @@ MainWindow::MainWindow(const QString& engineProgram) {
     boardWidget->setFocus();
 
     change_line_count();
-    show_arrows(QSettings().value("arrows", true).toBool());
     set_labels_shown(QSettings().value("labels", true).toBool());
     resize(1280, 820);  // the first time; after that, where the window was last time
     restoreGeometry(QSettings().value("window").toByteArray());
-    wear_look(wantedLook);  // now that all widgets are there
+    use_colors_and_pictures();  // now that all widgets are there
     new_game(Board());
 }
 
-// Everything in the menus.
+// Everything that has a key. The window has no menu bar: these work anywhere in
+// it, and those about the moves are also in the menu that the right mouse button
+// opens in the list of moves.
 void MainWindow::make_actions() {
-    const auto add = [this](QMenu* menu, const char* name, const QList<QKeySequence>& keys, auto what) {
-        QAction* action = menu->addAction(name);
+    const auto add = [this](const char* name, const QList<QKeySequence>& keys, auto what) {
+        auto* action = new QAction(name, this);
         action->setShortcuts(keys);
         connect(action, &QAction::triggered, this, what);
+        addAction(action);  // or its keys would do nothing
         return action;
     };
-    QMenu* file = menuBar()->addMenu("&File");  // &: Alt+F opens it
-    add(file, "&New game", { QKeySequence("Ctrl+N") }, &MainWindow::load_start_position);
-    add(file, "Set &up position...", { QKeySequence("Ctrl+E") }, &MainWindow::set_up_position);
-    add(file, "&Open...", { QKeySequence("Ctrl+O") }, &MainWindow::open);
-    add(file, "&Save", { QKeySequence("Ctrl+S") }, &MainWindow::save);
-    add(file, "Save &as...", { QKeySequence("Ctrl+Shift+S") }, &MainWindow::save_as);
-    file->addSeparator();
-    add(file, "&Copy game", { QKeySequence("Ctrl+C") },
+    add("&New game", { QKeySequence("Ctrl+N") }, &MainWindow::load_start_position);
+    add("Set &up position...", { QKeySequence("Ctrl+E") }, &MainWindow::set_up_position);
+    add("&Open...", { QKeySequence("Ctrl+O") }, &MainWindow::open);
+    QAction* save = add("&Save", { QKeySequence("Ctrl+S") }, &MainWindow::save);
+    QAction* saveAs = add("Save &as...", { QKeySequence("Ctrl+Shift+S") }, &MainWindow::save_as);
+    QAction* copy = add("&Copy game", { QKeySequence("Ctrl+C") },
         [this] { QGuiApplication::clipboard()->setText(QString::fromStdString(write_pgn(game))); });
-    add(file, "&Paste game or position", { QKeySequence("Ctrl+V") }, &MainWindow::paste_game);
-    file->addSeparator();
-    add(file, "Games from Chess.com or &Lichess...", { QKeySequence("Ctrl+L") }, &MainWindow::load_account);
+    add("&Paste game or position", { QKeySequence("Ctrl+V") }, &MainWindow::paste_game);
+    add("Games from Chess.com or &Lichess...", { QKeySequence("Ctrl+L") }, &MainWindow::load_account);
 
-    movesMenu = menuBar()->addMenu("&Moves");
     // Also with W A S D, the keys games use for the arrow keys: A and D step,
     // W and S jump to the start and the end. (Not Up and Down themselves: the
     // list of games and the Lines box need those.)
-    startAction = add(movesMenu, "To the &start", { QKeySequence("Home"), QKeySequence("W") }, [this] { go_to(line.front()); });
-    backAction = add(movesMenu, "&Back", { QKeySequence("Left"), QKeySequence("A"), QKeySequence("Ctrl+Z") }, &MainWindow::back);
-    forwardAction = add(movesMenu, "&Forward", { QKeySequence("Right"), QKeySequence("D"), QKeySequence("Ctrl+Y") }, &MainWindow::forward);
-    endAction = add(movesMenu, "To the &end", { QKeySequence("End"), QKeySequence("S") }, [this] { go_to(line.back()); });
-    movesMenu->addSeparator();
-    add(movesMenu, "Make a game &plan", { QKeySequence("P") }, [this] { make_plan(); });
+    startAction = add("To the &start", { QKeySequence("Home"), QKeySequence("W") }, [this] { go_to(line.front()); });
+    backAction = add("&Back", { QKeySequence("Left"), QKeySequence("A"), QKeySequence("Ctrl+Z") }, &MainWindow::back);
+    forwardAction = add("&Forward", { QKeySequence("Right"), QKeySequence("D"), QKeySequence("Ctrl+Y") }, &MainWindow::forward);
+    endAction = add("To the &end", { QKeySequence("End"), QKeySequence("S") }, [this] { go_to(line.back()); });
     startAction->setIconText("|<");  // what the buttons say
     backAction->setIconText("<");
     forwardAction->setIconText(">");
     endAction->setIconText(">|");
+    QAction* plan = add("Make a game &plan", { QKeySequence("P") }, [this] { make_plan(); });
+    mainLineAction = add("&Make this the main line", {}, &MainWindow::make_main_line);
+    deleteAction = add("&Delete from here on", { QKeySequence("Delete") }, &MainWindow::delete_move);
+
+    movesMenu = new QMenu("&Moves", this);
+    movesMenu->addActions({ startAction, backAction, forwardAction, endAction });
     movesMenu->addSeparator();
-    mainLineAction = add(movesMenu, "&Make this the main line", {}, &MainWindow::make_main_line);
-    deleteAction = add(movesMenu, "&Delete from here on", { QKeySequence("Delete") }, &MainWindow::delete_move);
-
-    // How it looks. In a group only one action can be checked, like the
-    // buttons of an old radio. What you choose is remembered by QSettings.
-    QMenu* view = menuBar()->addMenu("&View");
-    const auto choice = [this](QMenu* menu, QActionGroup* group, const QString& name, bool checked, auto what) {
-        QAction* action = menu->addAction(name);
-        action->setCheckable(true);
-        group->addAction(action);
-        connect(action, &QAction::triggered, this, what);
-        if (checked) {
-            action->setChecked(true);
-            what();
-        }
-    };
-    // The arrows: on or off, in the menu and with the button by the engine.
-    arrowsAction = view->addAction("Show &arrows");
-    arrowsAction->setCheckable(true);
-    arrowsAction->setShortcut(QKeySequence("Shift+A"));  // A alone steps back
-    connect(arrowsAction, &QAction::toggled, this, &MainWindow::show_arrows);
-    view->addSeparator();
-    // Everything at once: the board, the pieces, the fonts, the page.
-    QMenu* lookMenu = view->addMenu("&Look");
-    lookMenu->setToolTipsVisible(true);
-    auto* lookGroup = new QActionGroup(this);
-    QString usedLook = QSettings().value("look", looks()[0].name).toString();
-    // A look that isn't there any more: back to the first.
-    if (std::ranges::none_of(looks(), [&](const Look& each) { return usedLook == each.name; })) usedLook = looks()[0].name;
-    int lookNumber = 1;
-    for (const Look& each : looks()) {
-        QAction* action = lookMenu->addAction(QString(each.name).replace("&", "&&"));  // one & alone would underline a letter
-        action->setCheckable(true);
-        action->setToolTip(each.about);
-        action->setShortcut(QKeySequence(QString("Ctrl+%1").arg(lookNumber++)));
-        lookGroup->addAction(action);
-        connect(action, &QAction::triggered, this, [this, id = each.id, name = each.name] {
-            QSettings().setValue("look", name);
-            wear_look(id);
-        });
-        if (usedLook == each.name) {
-            action->setChecked(true);
-            wantedLook = each.id;
-        }
-    }
-    QMenu* colors = view->addMenu("&Board colors");
-    auto* colorGroup = new QActionGroup(this);
-    // (Saved as "boardTheme": the old "boardColors" had Wood in it for everyone.)
-    const QString usedColors = QSettings().value("boardTheme", board_themes()[0].name).toString();
-    for (const BoardTheme& theme : board_themes())
-        choice(colors, colorGroup, theme.name, usedColors == theme.name, [this, &theme] { use_theme(theme); });
-
-    QMenu* window = view->addMenu("&Window colors");
-    classicMenus[0] = colors, classicMenus[1] = window;  // the other looks bring their own
-    auto* windowGroup = new QActionGroup(this);
-    windowColors = QSettings().value("windowColors", "Dark").toString();
-    for (const char* name : { "Dark", "Light", "Like Windows" }) {
-        QAction* action = window->addAction(name);
-        action->setCheckable(true);
-        action->setChecked(windowColors == name);
-        windowGroup->addAction(action);
-        connect(action, &QAction::triggered, this, [this, name] {
-            use_window_colors(name);
-            QSettings().setValue("windowColors", name);
-        });
-    }
+    movesMenu->addAction(plan);
+    movesMenu->addSeparator();
+    movesMenu->addActions({ mainLineAction, deleteAction });
+    movesMenu->addSeparator();
+    movesMenu->addActions({ copy, save, saveAs });
 }
 
-void MainWindow::use_window_colors(const QString& choice) {
-    windowColors = choice;
+void MainWindow::use_colors_and_pictures() {
+    use_colors();
     // Windows draws the window's title bar dark or light by this.
-    const auto& own = std::find_if(looks().begin(), looks().end(), [&](const Look& each) { return each.id == wantedLook; })->colors;
-    const bool classic = wantedLook == LookId::CLASSIC;
-    QGuiApplication::styleHints()->setColorScheme((classic ? choice == "Dark" : own.dark) ? Qt::ColorScheme::Dark
-                                                  : !classic || choice == "Light" ? Qt::ColorScheme::Light : Qt::ColorScheme::Unknown);
-    use_look(wantedLook, QGuiApplication::styleHints()->colorScheme() == Qt::ColorScheme::Dark);
+    QGuiApplication::styleHints()->setColorScheme(Qt::ColorScheme::Dark);
     color_title_bar(this);
-
-    // The pictures are drawn in the colors of the moment, so draw them again.
     startAction->setIcon(button_icon(ButtonIcon::FIRST));
     backAction->setIcon(button_icon(ButtonIcon::BACK));
     forwardAction->setIcon(button_icon(ButtonIcon::FORWARD));
     endAction->setIcon(button_icon(ButtonIcon::LAST));
     flipButton->setIcon(button_icon(ButtonIcon::FLIP));
     for (int g = 0; g < GRADES; ++g) gradeIcons[g]->setPixmap(grade_pixmap(GRADE_ORDER[g], 18, this));
-    movesWidget->set_game(game);  // its text has colors too
-    movesWidget->set_current(current);
-    show_review();
-    update();
-}
-
-void MainWindow::wear_look(LookId id) {
-    wantedLook = id;
-    use_window_colors(windowColors);
-    // The board colors of the menu are the classic look's.
-    const QString chosen = QSettings().value("boardTheme", board_themes()[0].name).toString();
-    const BoardTheme* theme = &board_themes()[0];
-    for (const BoardTheme& each : board_themes()) if (chosen == each.name) theme = &each;
-    boardWidget->set_theme(id == LookId::CLASSIC ? *theme : look().board);
-    for (QMenu* menu : classicMenus) menu->setEnabled(id == LookId::CLASSIC);
-    if (lookChanged) lookChanged();
-    planPanel->refit();
-    // Once everything has its new size: the move on the board stays in sight.
-    QTimer::singleShot(0, movesWidget, [this] { movesWidget->set_current(current); });
-}
-
-void MainWindow::use_theme(const BoardTheme& theme) {
-    boardWidget->set_theme(theme);
-    QSettings().setValue("boardTheme", theme.name);
 }
 
 void MainWindow::flip_board() {
@@ -974,7 +859,7 @@ void MainWindow::load_start_position() {
 }
 
 void MainWindow::set_up_position() {
-    SetupDialog dialog(board, boardWidget->is_flipped(), boardWidget->board_theme(), this);
+    SetupDialog dialog(board, boardWidget->is_flipped(), this);
     // exec waits here until the editor is closed. Analyze can only be pressed
     // once the position is a legal one.
     if (dialog.exec() != QDialog::Accepted) return;
@@ -1605,7 +1490,7 @@ void MainWindow::show_review_part() {
     const bool onGames = tabs->currentIndex() == 2, onPlan = tabs->currentWidget() == planPanel || tabs->currentWidget() == habitPanel;
     cardScroll->setVisible(!reviewCard->isHidden());
     reviewPart->setVisible(!onGames && !onPlan && (!cardScroll->isHidden() || !reviewGraph->isHidden()));
-    // The plan needs the room too. (The File menu has both of these.)
+    // The plan needs the room too. (Both of these have keys.)
     startButton->setVisible(!onPlan);
     setupButton->setVisible(!onPlan);
     reviewButton->setVisible(!onPlan || reviewer->running());  // (it says how far the review is)
@@ -1911,8 +1796,6 @@ void MainWindow::update_engine() {
         return;
     }
     engine->stop();
-    engineArrows.clear();
-    boardWidget->set_arrows({});
     clear_lines();
     depthLabel->clear();
     if (result) evalBar->show_result(*result);
@@ -1956,7 +1839,6 @@ void MainWindow::show_lines() {
     depthLabel->setText(QString(u"Depth %1 \u00B7 %2M/s")
                             .arg(best.depth).arg(double(a.nodesPerSecond) / 1e6, 0, 'f', 1));
 
-    std::vector<Move> arrows;
     const int count = std::min(int(a.lines.size()), MAX_LINES);
     engineLines.assign(count, {});
     engineLinesAt = current;
@@ -1966,25 +1848,8 @@ void MainWindow::show_lines() {
         set_chip(scoreLabels[i], next.score > 0 || (!next.mate && next.score == 0) ? "white" : "black");
         moveLabels[i]->setText(QString::fromStdString(line_to_san(board, next.moves)));
         engineLines[i] = next.moves;
-        // An arrow says "this is a good move", so only draw it for moves that
-        // are nearly as good as the best: at most 0.05 points worse, which is
-        // about half a pawn in an even game.
-        if (std::abs(expected_points(next) - expected_points(best)) <= 0.05) arrows.push_back(next.moves[0]);
     }
     clear_lines(count);  // the position may have fewer moves than there are rows
-    engineArrows = arrows;
-    boardWidget->set_arrows(arrowsShown ? arrows : std::vector<Move>());
-}
-
-void MainWindow::show_arrows(bool shown) {
-    arrowsShown = shown;
-    QSettings().setValue("arrows", shown);
-    // The button and the menu say the same. (setChecked would call this
-    // again; the blockers keep them quiet meanwhile.)
-    const QSignalBlocker quietButton(arrowsButton), quietAction(arrowsAction);
-    arrowsButton->setChecked(shown);
-    arrowsAction->setChecked(shown);
-    boardWidget->set_arrows(shown ? engineArrows : std::vector<Move>());
 }
 
 void MainWindow::change_line_count() {

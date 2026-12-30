@@ -7,8 +7,8 @@
 class QPainter;
 
 // ---------------------------------------------------------------------------
-// The small things that make HORIZON a bit more interesting without standing
-// out. (CLASSIC has none of them.) Each is one function that draws it.
+// The small things that make the app a bit more interesting without standing
+// out. Each is one function that draws it.
 // ---------------------------------------------------------------------------
 
 // The board's squares go on over the page around it, very faintly.

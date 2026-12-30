@@ -33,7 +33,7 @@ struct Dream {
     Square from = NO_SQUARE, to = NO_SQUARE;  // TRADE: the own piece, and theirs
     int before = 0, after = 0;     // the score for the side, as it is and as it would be (centipawns)
     double gain = 0;               // the same in points (0 to 1)
-    int steps = 0;                 // moves it takes, if nobody is in the way
+    int steps = 0;                 // moves it takes, if nobody is in the way (TRADE: until one of them attacks the other)
     // Played for, against the best answers (from the start of the search).
     std::vector<Move> line;
     std::vector<Move> moves;       // those of the plan
@@ -81,6 +81,10 @@ public:
     // some tactic comes with it, and that's no plan.
     static constexpr int TACTIC = 150;
     static constexpr double WORTH = 0.05, FAIR = 0.04, TRADED = 0.08, TRADE_WANTED = 0.1, SPECIAL = 0.03;
+    // Two pieces that need more moves than that until one attacks the other are no
+    // trade to think about now. In 3,319 positions of games between people they met
+    // within six moves in 33% of the cases (one move), 18% (two), 8% (four or more).
+    static constexpr int MEETS = 1;
     static constexpr double STEP = 0.025;           // points that a move for the plan may cost
     static constexpr int FORCED = 12;               // half-moves
     static constexpr double URGENT = 0.09;          // points: if doing nothing costs more, there's something to do first
@@ -136,4 +140,6 @@ std::optional<Board> dreamed(const Board& b, const Dream& d);
 
 // The shortest way of a piece over squares where it isn't lost: the squares it
 // stops on, without the first. Empty if there is none within `most` moves.
+// In how many moves one of the two pieces attacks the other: 0, 1, or 2 for more.
+int meet_in(const Board& b, Square a, Square z);
 std::vector<Square> way_to(const Board& b, Square from, Square to, int most);

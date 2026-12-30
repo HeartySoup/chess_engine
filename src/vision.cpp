@@ -14,9 +14,9 @@ VisionMaker::VisionMaker(const Recap& recap) : start(recap.start), line(recap.li
     next();
     reached = now();
 }
-const Board& VisionMaker::position() const { return stage == WAY ? ways->position() : stage == LINES ? start : stage == CLUES ? seeker->position() : stage == LATER ? builder->position() : dreamer->position(); }
-int VisionMaker::line_count() const { return stage == LATER ? builder->line_count() : stage == LINES ? OTHERS : 1; }
-int VisionMaker::nodes() const { return stage == WAY ? ways->nodes() : stage == LINES ? WIDE : stage == CLUES ? seeker->nodes() : stage == LATER ? builder->nodes() : dreamer->nodes(); }
+const Board& VisionMaker::position() const { return stage == WAY ? ways->position() : stage == LINES ? start : stage == CLUES ? seeker->position() : stage == ANSWER || stage == THEN ? next_one : stage == TEAM ? waker->position() : stage == LATER ? builder->position() : dreamer->position(); }
+int VisionMaker::line_count() const { return stage == LATER ? builder->line_count() : stage == LINES ? OTHERS : stage == ANSWER || stage == THEN ? ANSWERS : 1; }
+int VisionMaker::nodes() const { return stage == WAY ? ways->nodes() : stage == LINES ? WIDE : stage == CLUES ? seeker->nodes() : stage == ANSWER || stage == THEN ? ANSWER_NODES : stage == TEAM ? waker->nodes() : stage == LATER ? builder->nodes() : dreamer->nodes(); }
 void VisionMaker::answer(const std::vector<PlanLine>& lines) {
     if (stage == WAY) ways->answer(lines);
     else if (stage == LINES) {
@@ -27,6 +27,18 @@ void VisionMaker::answer(const std::vector<PlanLine>& lines) {
         stage = CLUES;
     }
     else if (stage == CLUES) seeker->answer(lines);
+    else if (stage == ANSWER) {
+        found.answers = good_answers({line[0]}, lines);
+        stage = THEN;
+        if (line.size() >= 3) next_one = played(start, {line.begin(), line.begin() + 3});
+        if (line.size() < 3 || is_over(next_one)) waker.emplace(start), stage = TEAM;
+    }
+    else if (stage == THEN) {
+        found.answersThen = good_answers({line.begin(), line.begin() + 3}, lines);
+        waker.emplace(start);
+        stage = TEAM;
+    }
+    else if (stage == TEAM) waker->answer(lines);
     else if (stage == LATER) builder->answer(lines);
     else if (stage != DONE) dreamer->answer(lines);
     next();
@@ -36,7 +48,10 @@ double VisionMaker::now() const {
     switch (stage) {
         case WAY: return 0.05;
         case LINES: return 0.1;
-        case CLUES: return 0.1 + 0.2 * seeker->progress();
+        case CLUES: return 0.1 + 0.13 * seeker->progress();
+        case ANSWER: return 0.23;
+        case THEN: return 0.24;
+        case TEAM: return 0.25 + 0.05 * waker->progress();
         case MINE: return 0.3 + 0.2 * dreamer->progress();
         case THEIRS: return 0.5 + 0.2 * dreamer->progress();
         case LATER: return 0.7 + 0.3 * builder->progress();
@@ -62,6 +77,12 @@ void VisionMaker::next() {
     }
     if (stage == CLUES && seeker->done()) {
         found.clues = seeker->result();
+        next_one = played(start, {line[0]});
+        stage = ANSWER;
+        if (is_over(next_one)) waker.emplace(start), stage = TEAM;
+    }
+    if (stage == TEAM && waker->done()) {
+        found.theirsAsleep = waker->theirs(), found.oursAsleep = waker->ours();
         dreamer.emplace(start, line);
         stage = MINE;
     }

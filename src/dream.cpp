@@ -37,6 +37,18 @@ std::optional<Board> placed(const Board& b, Square from, Square to, Color turn) 
 }
 }  // namespace
 
+int meet_in(const Board& b, Square a, Square z) {
+    const auto hits = [](const Board& at, Square from, Square to) { return bool(piece_attacks(at.piece_on(from), from, at.occupied()) & square_bb(to)); };
+    if (hits(b, a, z) || hits(b, z, a)) return 0;
+    for (const auto& [from, to] : {std::pair{a, z}, std::pair{z, a}}) {
+        const Bitboard gone = b.occupied() & ~square_bb(from);
+        for (Bitboard t = piece_attacks(b.piece_on(from), from, b.occupied()) & ~b.occupied(); t;) {
+            const Square q = pop_lsb(t);
+            if ((piece_attacks(b.piece_on(from), q, gone | square_bb(q)) & square_bb(to)) && !way_to(b, from, q, 1).empty()) return 1;
+        }
+    }
+    return 2;
+}
 std::vector<Square> way_to(const Board& b, Square from, Square to, int most) {
     const Piece piece = b.piece_on(from);
     if (piece == NO_PIECE) return {};
@@ -69,7 +81,7 @@ std::vector<Square> way_to(const Board& b, Square from, Square to, int most) {
 }
 
 bool is_sure(const Dream& d) {
-    if (d.kind == Dream::TRADE) return std::abs(d.after - d.before) <= Dreamer::TACTIC && (d.gain > 0 ? d.gain >= Dreamer::TRADE_WANTED : -d.gain >= Dreamer::TRADED) && d.gain * d.special > 0 && std::abs(d.special) >= Dreamer::SPECIAL;
+    if (d.kind == Dream::TRADE) return d.steps <= Dreamer::MEETS && std::abs(d.after - d.before) <= Dreamer::TACTIC && (d.gain > 0 ? d.gain >= Dreamer::TRADE_WANTED : -d.gain >= Dreamer::TRADED) && d.gain * d.special > 0 && std::abs(d.special) >= Dreamer::SPECIAL;
     return d.reached && std::min(d.gain, d.confirmed) >= Dreamer::WORTH && d.cost <= 0.03;
 }
 
@@ -156,7 +168,7 @@ void Dreamer::make_wishes() {
                         const auto b = board_of(s, us);
                         if (!b || !calm(start, *b, 0)) continue;
                         Dream d;
-                        d.kind = Dream::TRADE, d.piece = a, d.from = from, d.to = to;
+                        d.kind = Dream::TRADE, d.piece = a, d.from = from, d.to = to, d.steps = meet_in(start, from, to);
                         wish(d, b);
                     }
                 }
@@ -208,7 +220,7 @@ void Dreamer::dream() {
         std::vector<Dream> best;
         std::map<Square, int> same;  // not only one piece
         for (const auto& [d, b] : all) {
-            if (d.kind != kind || int(best.size()) == LONGER || (kind != Dream::TRADE && same[d.from]++ >= 2)) continue;
+            if (d.kind != kind || (kind == Dream::TRADE && d.steps > MEETS) || int(best.size()) == LONGER || (kind != Dream::TRADE && same[d.from]++ >= 2)) continue;
             Dream longer = d;
             longer.before = nows[kind == Dream::TRADE], longer.after = worth(*b, LOOK), longer.gain = points_of(longer.after) - points_of(longer.before);
             best.push_back(longer);
@@ -218,12 +230,13 @@ void Dreamer::dream() {
             // are worth here in general.
             std::vector<std::pair<Dream, const Board*>> trades;
             for (const auto& t : all) if (t.first.kind == kind) trades.push_back(t);
+            const double usual = trades[trades.size() / 2].first.gain;
+            std::erase_if(trades, [](const auto& t) { return t.first.steps > MEETS; });
             if (int(trades.size()) > LONGER) {
                 Dream worst = trades.back().first;
                 worst.before = nows[1], worst.after = worth(*trades.back().second, LOOK), worst.gain = points_of(worst.after) - points_of(worst.before);
                 best.push_back(worst);
             }
-            const double usual = trades[trades.size() / 2].first.gain;
             for (Dream& t : best) t.special = t.gain - usual;
         }
         std::stable_sort(best.begin(), best.end(), [](const Dream& a, const Dream& b) { return a.gain > b.gain; });

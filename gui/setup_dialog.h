@@ -10,7 +10,6 @@
 
 #include "board.h"
 #include "setup.h"
-#include "themes.h"
 
 class QCheckBox;
 class QComboBox;
@@ -49,7 +48,6 @@ public:
     void set_pieces(const Setup& setup);
     void flip();
     bool is_flipped() const { return flipped; }
-    void set_theme(const BoardTheme& newTheme);
 
     // What a click on the board does: move pieces, put down this piece, or
     // take pieces away.
@@ -106,7 +104,6 @@ private:
 
     Setup pieces;
     bool flipped = false;
-    BoardTheme theme;
     int chosen = MOVE;
 
     // A piece in your hand, following the mouse.
@@ -137,7 +134,7 @@ class SetupDialog : public QDialog {
     Q_OBJECT
 
 public:
-    SetupDialog(const Board& start, bool flipped, const BoardTheme& theme, QWidget* parent = nullptr);
+    SetupDialog(const Board& start, bool flipped, QWidget* parent = nullptr);
 
     // The position as set up, as a FEN that Board::set_fen takes once
     // problem() is empty.

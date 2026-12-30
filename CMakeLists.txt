@@ -75,6 +75,8 @@ set(CORE_FILES
     src/dream_facts.cpp
     src/ways.cpp
     src/clues.cpp
+    src/teamwork.cpp
+    src/patterns.cpp
     src/vision.cpp
     src/meanings.cpp
 )
@@ -174,6 +176,11 @@ add_fast_program(test_recap tests/test_recap.cpp)
 add_test(NAME recap COMMAND test_recap)
 add_fast_program(test_vision tests/test_vision.cpp)
 add_test(NAME vision COMMAND test_vision)
+# Several pieces, one plan: what every game brings, and who isn't playing yet
+add_fast_program(test_teamwork tests/test_teamwork.cpp)
+add_test(NAME teamwork COMMAND test_teamwork)
+add_fast_program(test_patterns tests/test_patterns.cpp)
+add_test(NAME patterns COMMAND test_patterns)
 add_executable(test_setup tests/test_setup.cpp)
 target_link_libraries(test_setup PRIVATE chess_core)
 add_test(NAME setup COMMAND test_setup)
@@ -225,6 +232,9 @@ add_fast_program(best_move_check tools/best_move_check.cpp)
 # ... what lies behind the next move (src/ways.h, src/dream.h).
 add_fast_program(ways_check tools/ways_check.cpp)
 add_fast_program(clue_check tools/clue_check.cpp)
+add_fast_program(team_check tools/team_check.cpp)
+add_fast_program(pattern_study tools/pattern_study.cpp)
+add_fast_program(pattern_proof tools/pattern_proof.cpp)
 add_fast_program(dream_fit tools/dream_fit.cpp)
 add_fast_program(dream_check tools/dream_check.cpp)
 # ... and which patterns on the board (src/causes.h) go with which ideas.
@@ -265,7 +275,6 @@ if(BUILD_GUI)
             gui/main_window.cpp gui/main_window.h
             gui/board_widget.cpp gui/board_widget.h
             gui/pieces.cpp gui/pieces.h
-            gui/themes.h
             gui/looks.cpp gui/looks.h
             gui/touches.cpp gui/touches.h
             gui/moves_widget.cpp gui/moves_widget.h

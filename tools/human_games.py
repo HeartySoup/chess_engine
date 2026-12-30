@@ -1,7 +1,7 @@
 """Picks games between people for quiet_check --human, from a month of the
 Lichess open database (database.lichess.org, CC0).
 
-    python tools/human_games.py data/lichess_2013_01/FILE.pgn.zst data/human_games.txt [batch]
+    python tools/human_games.py data/lichess_2013_01/FILE.pgn.zst data/human_games.txt [batch, or first-last]
 
 A batch (1, 2, ...) never has games of the ones before it, so there are always
 fresh ones to check on.
@@ -39,8 +39,10 @@ with zstd.open(sys.argv[1]) as raw:
             if low <= (white + black) / 2 < high: found[level].append((white, black, moves))
 print(f"{games} games, of these fit:", ", ".join(f"{len(f)} rated {a}-{b}" for f, (a, b) in zip(found, LEVELS)))
 random.seed(2013)
-for batch in range(int(sys.argv[3]) if len(sys.argv) > 3 else 1):
-    picked = []
+batches = [int(n) for n in (sys.argv[3] if len(sys.argv) > 3 else "1").split("-")]
+picked = []
+for batch in range(1, batches[-1] + 1):
+    if batch <= batches[0]: picked = []
     for f in found:
         chosen = set(random.sample(range(len(f)), min(EACH, len(f))))
         picked += [f[i] for i in chosen]

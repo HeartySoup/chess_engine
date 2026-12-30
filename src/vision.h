@@ -7,6 +7,7 @@
 #include "board.h"
 #include "clues.h"
 #include "dream.h"
+#include "teamwork.h"
 #include "plan.h"
 #include "recap.h"
 #include "ways.h"
@@ -23,6 +24,9 @@
 //   mine    What would the side love to have: a piece on another square, a
 //           trade? Bold wishes, of which only the tested ones are left (dream.h).
 //   theirs  And what does the other side dream of?
+//   answers What are the other side's good answers to the best move? A plan has to
+//           work against all of them (teamwork.h).
+//   asleep  Who isn't playing yet, on both sides, and does it matter? (teamwork.h)
 //
 // Used like PlanBuilder: search position() with line_count() lines and nodes()
 // nodes, and give the lines to answer(), until done().
@@ -37,6 +41,9 @@ struct Vision {
     Board calm;
     std::vector<Dream> mine, theirs;  // the sure ones, the best first
     std::optional<GamePlan> later;    // only if `first` isn't 0
+    std::vector<std::vector<Move>> answers;  // the best move, and each good answer to it (teamwork.h)
+    std::vector<std::vector<Move>> answersThen;  // the same after the best answer and the next move
+    std::optional<Sleepers> theirsAsleep, oursAsleep;  // at the start: who isn't playing yet, and it matters
 };
 
 class VisionMaker {
@@ -52,7 +59,7 @@ public:
     const Vision& result() const { return found; }
 
 private:
-    enum Stage { WAY, LINES, CLUES, MINE, THEIRS, LATER, DONE };
+    enum Stage { WAY, LINES, CLUES, ANSWER, THEN, TEAM, MINE, THEIRS, LATER, DONE };
     static constexpr int OTHERS = 5, WIDE = 4000000;  // lines and nodes: the moves to compare with
     void make_later();
     void next();  // goes on to the next stage while the present one is over
@@ -61,10 +68,11 @@ private:
 
     Stage stage = WAY;
     double reached = 0;
-    Board start;
+    Board start, next_one;  // next_one: after the best move, or two moves later (THEN)
     std::vector<Move> line;
     std::optional<WayFinder> ways;
     std::optional<ClueFinder> seeker;
+    std::optional<Waker> waker;
     std::optional<Dreamer> dreamer;
     std::optional<PlanBuilder> builder;
     Vision found;

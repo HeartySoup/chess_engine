@@ -37,7 +37,7 @@ bool is_dark(Square s) { return (file_of(s) + rank_of(s)) % 2 == 0; }
 
 }  // namespace
 
-BoardWidget::BoardWidget(QWidget* parent) : QWidget(parent), theme(board_themes()[0]) {
+BoardWidget::BoardWidget(QWidget* parent) : QWidget(parent) {
     setMouseTracking(true);  // mouse moves without a button too: for the hand over a piece
     // An animation is a number that goes from 0 to 1 in this time, and says
     // each time it changed. Slow at the end ("ease out"), like a piece put down.
@@ -68,7 +68,7 @@ BoardWidget::BoardWidget(QWidget* parent) : QWidget(parent), theme(board_themes(
 
 void BoardWidget::ring_if_strong() {
     const bool strong = badge == Grade::BRILLIANT || badge == Grade::GREAT;
-    if (!strong || landed == NO_SQUARE || badgeSquare != landed || is_look(LookId::CLASSIC) || !isVisible()) return;
+    if (!strong || landed == NO_SQUARE || badgeSquare != landed || !isVisible()) return;
     if (slideTo != NO_SQUARE || ring->state() == QAbstractAnimation::Running) return;  // it's still on its way, or has its ring
     ringGrade = badge;  // (the engine can change its mind about it on the way)
     ring->setDuration(badge == Grade::BRILLIANT ? 900 : 620);  // that one has two
@@ -101,7 +101,6 @@ void BoardWidget::set_position(const Board& position) {
     board = position;
     legalMoves = {};
     generate_legal_moves(board, legalMoves);
-    arrows.clear();
     marks = 0;
     markMoves.clear();
     tags.clear();
@@ -114,12 +113,6 @@ void BoardWidget::set_position(const Board& position) {
     } else {
         slideFrom = slideTo = NO_SQUARE;
     }
-}
-
-void BoardWidget::set_arrows(const std::vector<Move>& moves) {
-    if (moves == arrows) return;  // nothing to draw again
-    arrows = moves;
-    redraw();
 }
 
 void BoardWidget::set_marks(Bitboard squares, const std::vector<Move>& moves) {
@@ -154,12 +147,6 @@ bool BoardWidget::event(QEvent* event) {
 
 void BoardWidget::flip() {
     flipped = !flipped;
-    redraw();
-}
-
-void BoardWidget::set_theme(const BoardTheme& newTheme) {
-    theme = newTheme;
-    pieceImagesSize = 0;  // another look has other pieces
     redraw();
 }
 
@@ -431,8 +418,7 @@ void BoardWidget::draw_still() {
     // The squares and the letters at the edge are the same after every move:
     // they are drawn once into pictures of their own, and copied from there.
     // (Drawing them is more than half the work, in a Debug build.)
-    const QString key = QString("%1 %2 %3 %4 %5 %6").arg(int(look().id)).arg(width()).arg(height()).arg(ratio)
-                            .arg(theme.light.rgba() ^ (quint64(theme.dark.rgba()) << 1)).arg(flipped);
+    const QString key = QString("%1 %2 %3 %4").arg(width()).arg(height()).arg(ratio).arg(flipped);
     if (key != picturesKey) draw_pictures(key);
     QPainter painter(&still);
 
@@ -468,12 +454,7 @@ void BoardWidget::draw_still() {
         if (piece == NO_PIECE || s == moving) continue;
         painter.drawPixmap(square_rect(Square(s)).topLeft(), piece_image(piece));
     }
-    // The most important arrow last, so it lies on top where they cross.
-    if (marks || !markMoves.empty()) {
-        for (Move m : markMoves) draw_arrow(painter, m, PLAN_ARROW, false);
-    } else {
-        for (int i = int(arrows.size()) - 1; i >= 0; --i) draw_arrow(painter, arrows[i], i == 0 ? look().bestArrow : look().otherArrow, i == 0);
-    }
+    for (Move m : markMoves) draw_arrow(painter, m);
     if (slideTo == NO_SQUARE) draw_tags(painter), draw_badge(painter);  // after the piece has arrived
     stillReady = true;
 }
@@ -497,7 +478,7 @@ void BoardWidget::draw_pictures(const QString& key) {
 }
 
 void BoardWidget::draw_squares(QPainter& painter) const {
-    for (int s = 0; s < SQUARE_NB; ++s) painter.fillRect(square_rect(Square(s)), is_dark(Square(s)) ? theme.dark : theme.light);
+    for (int s = 0; s < SQUARE_NB; ++s) painter.fillRect(square_rect(Square(s)), is_dark(Square(s)) ? look().darkSquare : look().lightSquare);
 }
 
 // Colors on squares that matter now: the last move, a king in check, and the
@@ -524,7 +505,7 @@ void BoardWidget::draw_highlights(QPainter& painter) const {
 void BoardWidget::draw_coordinates(QPainter& painter) const {
     const double size = board_rect().width() / 8;
     QFont font = painter.font();
-    if (*look().boardFont) font.setFamily(look().boardFont);
+    font.setFamily(look().boardFont);
     font.setPixelSize(std::max(9, int(size * 0.17)));
     font.setBold(true);
     painter.setFont(font);
@@ -533,12 +514,12 @@ void BoardWidget::draw_coordinates(QPainter& painter) const {
     const int bottomRank = flipped ? 7 : 0, leftFile = flipped ? 7 : 0;
     for (int i = 0; i < 8; ++i) {
         const Square bottom = make_square(i, bottomRank);
-        painter.setPen(is_dark(bottom) ? theme.light : theme.dark);
+        painter.setPen(is_dark(bottom) ? look().lightSquare : look().darkSquare);
         painter.drawText(square_rect(bottom).adjusted(margin, margin, -margin, -margin),
                          Qt::AlignRight | Qt::AlignBottom, QString(QChar('a' + i)));
 
         const Square left = make_square(leftFile, i);
-        painter.setPen(is_dark(left) ? theme.light : theme.dark);
+        painter.setPen(is_dark(left) ? look().lightSquare : look().darkSquare);
         painter.drawText(square_rect(left).adjusted(margin, margin, -margin, -margin),
                          Qt::AlignLeft | Qt::AlignTop, QString(QChar('1' + i)));
     }
@@ -571,12 +552,12 @@ void BoardWidget::draw_targets(QPainter& painter) const {
 
 // From the middle of one square to the middle of another. It's one shape, not
 // a line and a triangle: where two see-through shapes overlap, it gets darker.
-void BoardWidget::draw_arrow(QPainter& painter, Move move, const QColor& color, bool thick) const {
+void BoardWidget::draw_arrow(QPainter& painter, Move move) const {
     const QPointF from = square_rect(move.from()).center(), to = square_rect(move.to()).center();
     const double size = board_rect().width() / 8;
     const QLineF line(from, to);
     const double length = line.length(), neck = length - size * 0.38;  // where the head begins
-    const double start = size * 0.1, half = size * (thick ? 0.08 : 0.045), headHalf = size * (thick ? 0.2 : 0.15);
+    const double start = size * 0.1, half = size * 0.045, headHalf = size * 0.15;
 
     // Draw it as if it pointed to the right from (0, 0), and let the painter
     // turn it. (Qt counts a line's angle the other way around.)
@@ -584,7 +565,7 @@ void BoardWidget::draw_arrow(QPainter& painter, Move move, const QColor& color, 
     painter.translate(from);
     painter.rotate(-line.angle());
     painter.setPen(Qt::NoPen);
-    painter.setBrush(color);
+    painter.setBrush(PLAN_ARROW);
     painter.drawPolygon(QPolygonF({ { start, -half }, { neck, -half }, { neck, -headHalf }, { length, 0 },
                                     { neck, headHalf }, { neck, half }, { start, half } }));
     painter.restore();
@@ -632,7 +613,7 @@ void BoardWidget::draw_promotion_choice(QPainter& painter) const {
     painter.fillRect(board_rect(), DIMMED);
     for (int i = 0; i < int(promotions.size()); ++i) {
         const QRectF square = square_rect(promotion_square(i));
-        painter.fillRect(square, theme.light);
+        painter.fillRect(square, look().lightSquare);
         draw_piece(painter, make_piece(board.side_to_move(), promotions[i].promotion_type()), square);
     }
 }

@@ -16,55 +16,6 @@
 
 namespace {
 
-// Warm greys like chess.com's, and its green.
-const Colors DARK = {
-    .dark = true,
-    .window = QColor(0x30, 0x2e, 0x2b),
-    .panel = QColor(0x26, 0x25, 0x22),
-    .sunken = QColor(0x2b, 0x29, 0x27),
-    .raised = QColor(0x3c, 0x3a, 0x37),
-    .hover = QColor(0x4a, 0x47, 0x44),
-    .border = QColor(0x3f, 0x3c, 0x39),
-    .text = QColor(0xf0, 0xef, 0xed),
-    .muted = QColor(0x9e, 0x9b, 0x98),
-    .accent = QColor(0x81, 0xb6, 0x4c),
-    .accentDark = QColor(0x5d, 0x8c, 0x32),
-    .current = QColor(0x48, 0x46, 0x44),
-    .evalWhite = QColor(0xf5, 0xf5, 0xf5),
-    .evalBlack = QColor(0x40, 0x3d, 0x39),
-    .buttonText = QColor(0xf0, 0xef, 0xed),
-    .onAccent = QColor(0xff, 0xff, 0xff),
-    .pageText = QColor(0xf0, 0xef, 0xed),
-    .pageMuted = QColor(0x9e, 0x9b, 0x98),
-    .good = QColor(0x81, 0xb6, 0x4c),
-    .bad = QColor(0xb0, 0x30, 0x28),
-};
-
-const Colors LIGHT = {
-    .dark = false,
-    .window = QColor(0xe9, 0xe7, 0xe4),
-    .panel = QColor(0xff, 0xff, 0xff),
-    .sunken = QColor(0xf4, 0xf3, 0xf1),
-    .raised = QColor(0xe3, 0xe1, 0xde),
-    .hover = QColor(0xd6, 0xd3, 0xcf),
-    .border = QColor(0xd9, 0xd6, 0xd2),
-    .text = QColor(0x26, 0x24, 0x21),
-    .muted = QColor(0x76, 0x72, 0x6e),
-    .accent = QColor(0x81, 0xb6, 0x4c),
-    .accentDark = QColor(0x5d, 0x8c, 0x32),
-    .current = QColor(0xdd, 0xe6, 0xd3),
-    .evalWhite = QColor(0xff, 0xff, 0xff),
-    .evalBlack = QColor(0x40, 0x3d, 0x39),
-    .buttonText = QColor(0x26, 0x24, 0x21),
-    .onAccent = QColor(0xff, 0xff, 0xff),
-    .pageText = QColor(0x26, 0x24, 0x21),
-    .pageMuted = QColor(0x76, 0x72, 0x6e),
-    .good = QColor(0x81, 0xb6, 0x4c),
-    .bad = QColor(0xb0, 0x30, 0x28),
-};
-
-const Colors* inUse = &DARK;
-
 // The rules for all widgets. @text, @panel, ... are filled in with the colors.
 // A name after # is a widget's objectName: those rules are for that one only.
 QString style_sheet(const Colors& c) {
@@ -172,9 +123,6 @@ QScrollBar::handle:horizontal { background: @raised; border-radius: 3px; min-wid
 QScrollBar::add-line, QScrollBar::sub-line { width: 0; height: 0; }
 QScrollBar::add-page, QScrollBar::sub-page { background: transparent; }
 
-QMenuBar { background: @window; }
-QMenuBar::item { color: @pageText; padding: 5px 10px; background: transparent; border-radius: 4px; }
-QMenuBar::item:selected { background: @raised; color: @buttonText; }
 QMenu { background: @panel; border: 1px solid @border; padding: 4px; }
 QMenu::item { padding: 6px 24px 6px 24px; border-radius: 4px; }
 QMenu::item:selected { background: @current; }
@@ -190,7 +138,7 @@ QComboBox { background: @sunken; border: 1px solid @border; border-radius: 5px; 
 QComboBox QAbstractItemView { background: @panel; border: 1px solid @border; selection-background-color: @current; }
 QRadioButton, QCheckBox { spacing: 6px; }
 )";
-    QString sheet = rules + look_rules(look().id);
+    QString sheet = rules + look_rules();
     // Longer names first: @accentDark before @accent.
     const std::pair<const char*, QColor> names[] = {
         { "@evalBlack", c.evalBlack }, { "@evalWhite", c.evalWhite }, { "@buttonText", c.buttonText }, { "@onAccent", c.onAccent },
@@ -205,11 +153,10 @@ QRadioButton, QCheckBox { spacing: 6px; }
 
 }  // namespace
 
-const Colors& colors() { return *inUse; }
+const Colors& colors() { return look().colors; }
 
-void use_colors(bool dark) {
-    inUse = !is_look(LookId::CLASSIC) ? &look().colors : dark ? &DARK : &LIGHT;
-    const Colors& c = *inUse;
+void use_colors() {
+    const Colors& c = colors();
 
     // Qt's "Fusion" style draws the same on every system, and follows the
     // style sheet best. The palette is for what the style sheet doesn't say.
@@ -256,7 +203,6 @@ QColor grade_color(Grade grade) {
 
 QColor grade_text_color(Grade grade) {
     QColor color = grade_color(grade);
-    if (is_look(LookId::CLASSIC)) return color;
     // How bright a color looks, and the contrast between two, as the rules for
     // readable web pages work it out. 4.5 is what those ask for.
     const auto brightness = [](const QColor& c) {
@@ -408,5 +354,5 @@ void set_chip(QWidget* label, const char* kind) {
     // The style sheet only looks at properties again when asked to.
     label->style()->unpolish(label);
     label->style()->polish(label);
-    if (!is_look(LookId::CLASSIC)) label->updateGeometry();  // other fonts, another height
+    label->updateGeometry();  // other fonts, another height
 }

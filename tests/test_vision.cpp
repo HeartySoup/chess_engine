@@ -49,7 +49,7 @@ static void run(Q& q, int part = 1) {
 }
 static Dream wish(Dream::Kind kind, PieceType piece, Square from, Square to, int before, int after, double gain) {
     Dream d;
-    d.kind = kind, d.piece = piece, d.from = from, d.to = to, d.before = before, d.after = after, d.gain = gain, d.reached = true, d.steps = 2, d.special = gain;
+    d.kind = kind, d.piece = piece, d.from = from, d.to = to, d.before = before, d.after = after, d.gain = gain, d.reached = true, d.steps = kind == Dream::TRADE ? 1 : 2, d.special = gain;
     return d;
 }
 
@@ -120,6 +120,7 @@ int main() {
         d.cost = 0.1; CHECK(!is_sure(d)); CHECK(!is_fair(d));     // it can be done, but it's bad
         Dream t = wish(Dream::TRADE, BISHOP, C1, F6, 0, 90, 0.12);
         CHECK(is_sure(t));
+        t.steps = 2; CHECK(!is_sure(t)); t.steps = 0; CHECK(is_sure(t));  // they won't meet for a long time
         t.gain = 0.09; CHECK(!is_sure(t));                         // too little: often wrong
         t.gain = 0.12, t.special = 0; CHECK(!is_sure(t));                         // any trade would do
         t.special = -0.12; CHECK(!is_sure(t));

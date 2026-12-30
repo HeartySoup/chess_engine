@@ -78,7 +78,7 @@ void draw_bin(QPainter& painter, const QRectF& cell, const QColor& color) {
 // The board
 // ---------------------------------------------------------------------------
 
-SetupBoard::SetupBoard(QWidget* parent) : QWidget(parent), theme(board_themes()[0]) {
+SetupBoard::SetupBoard(QWidget* parent) : QWidget(parent) {
     setMouseTracking(true);  // for the highlight under the mouse
     setFocusPolicy(Qt::StrongFocus);  // for Esc
 }
@@ -90,11 +90,6 @@ void SetupBoard::set_pieces(const Setup& setup) {
 
 void SetupBoard::flip() {
     flipped = !flipped;
-    update();
-}
-
-void SetupBoard::set_theme(const BoardTheme& newTheme) {
-    theme = newTheme;
     update();
 }
 
@@ -337,7 +332,7 @@ void SetupBoard::paintEvent(QPaintEvent*) {
 
     // The squares, and in the corners the letters and numbers, as on the main board.
     for (int s = 0; s < SQUARE_NB; ++s)
-        painter.fillRect(square_rect(Square(s)), is_dark(Square(s)) ? theme.dark : theme.light);
+        painter.fillRect(square_rect(Square(s)), is_dark(Square(s)) ? look().darkSquare : look().lightSquare);
     painter.setRenderHint(QPainter::Antialiasing);
     QFont font = painter.font();
     font.setPixelSize(std::max(9, int(size * 0.17)));
@@ -346,9 +341,9 @@ void SetupBoard::paintEvent(QPaintEvent*) {
     const double margin = size * 0.05;
     for (int i = 0; i < 8; ++i) {
         const Square bottom = make_square(i, flipped ? 7 : 0), left = make_square(flipped ? 7 : 0, i);
-        painter.setPen(is_dark(bottom) ? theme.light : theme.dark);
+        painter.setPen(is_dark(bottom) ? look().lightSquare : look().darkSquare);
         painter.drawText(square_rect(bottom).adjusted(margin, margin, -margin, -margin), Qt::AlignRight | Qt::AlignBottom, QString(QChar('a' + i)));
-        painter.setPen(is_dark(left) ? theme.light : theme.dark);
+        painter.setPen(is_dark(left) ? look().lightSquare : look().darkSquare);
         painter.drawText(square_rect(left).adjusted(margin, margin, -margin, -margin), Qt::AlignLeft | Qt::AlignTop, QString(QChar('1' + i)));
     }
 
@@ -397,7 +392,7 @@ void SetupBoard::draw_tray(QPainter& painter, Color color) {
     const QRectF all = cell_rect(color, 0).united(cell_rect(color, 7));
     const double radius = all.height() * 0.12;
     painter.setPen(Qt::NoPen);
-    painter.setBrush(!is_look(LookId::CLASSIC) && c.dark ? theme.dark : c.sunken);  // (black pieces can't be seen on a dark panel)
+    painter.setBrush(look().darkSquare);  // (black pieces can't be seen on a dark panel)
     painter.drawRoundedRect(all, radius, radius);
     const int hoveredTool = held == NO_PIECE ? tool_at(hoverAt) : NONE;
     for (int cell = 0; cell < 8; ++cell) {
@@ -434,11 +429,10 @@ constexpr CastlingRight RIGHTS[4] = { WHITE_OO, WHITE_OOO, BLACK_OO, BLACK_OOO }
 
 }  // namespace
 
-SetupDialog::SetupDialog(const Board& start, bool flipped, const BoardTheme& theme, QWidget* parent) : QDialog(parent) {
+SetupDialog::SetupDialog(const Board& start, bool flipped, QWidget* parent) : QDialog(parent) {
     setWindowTitle("Set up a position");
     setObjectName("setup");  // the style sheet gives it the window's color, and the panel stands out on it
     board = new SetupBoard;
-    board->set_theme(theme);
     if (flipped) board->flip();
 
     sideBox = new QComboBox;
