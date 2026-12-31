@@ -143,10 +143,17 @@ struct Recap {
         bool leads = false;        // the text follows from the name: an arrow goes between them
         bool answers = false;      // ALTERNATIVE: a question that a NOTICE asks
         bool key = false;          // SIGHT, NOTICE, LINK: the best line does something about it
+        // LINK: how it's called in the list of who has what (it stands under "You
+        // have" or "White has"): "Two bishops", "White has only one".
+        std::string has = {}, detail = {};
+        bool strength = false;     // PLAN: how to use what you have, or to hold back what they have
+        bool material = false;     // more pieces: of what a side has, the last to go
+        bool tested = false;       // NOTICE: what matters most here, and that was tested (key_pieces.h): it stays longer
         bool needsUse = false;     // NOTICE: only worth telling next to what the move does about it
     };
     static constexpr const char* GOES_ON = "How it could go";  // the heading of NEXT
     static constexpr const char* BOARD = "What's on the board";   // ... of STAND, NOTICE, LINK and SIGHT
+    static constexpr const char* STRENGTHS = "Play to your strengths";  // ... of PLAN with `strength`
     static constexpr const char* IDEAS = "What you could think of";  // ... of IDEA
     static constexpr const char* BEST = "The best move now";      // ... of MOVE and USE
     Board start;

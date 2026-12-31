@@ -55,6 +55,7 @@ struct BalanceStory {
     std::string verdict;          // one sentence: who is better, and what makes it so
     std::string counted;          // "after 14. Bxf6 gxf6": when the exchange comes first. Or empty
     std::vector<Reason> reasons;  // those in the verdict, the ones that decide it first
+    std::vector<Imbalance> idle;  // tried as well: it is there, but nothing changes without it
     bool explained = false;       // what stands on the board accounts for the score
     std::vector<Move> first;      // there's an exchange to finish first: the reasons are for after it
     // Nothing on the board speaks for the better side yet: this is what the best

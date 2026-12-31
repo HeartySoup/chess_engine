@@ -443,7 +443,9 @@ static void plan_test(Ui& ui, bool first = true, bool second = true) {
     CHECK(!says("What's on the board", "trade pieces")); 
     // What follows from the rook. Or a longer plan with its reason, if one was found
     // (two times out of six): then there isn't room for both in this window.
-    CHECK(says("The best move now", "Up a rook for two pawns \u2192 19... Nxe3 trades pieces, and that's what you want") || (says("The longer plan", "Once that's settled") && (says("The longer plan", "Why here") || says("The longer plan", "What it changes"))));
+    // The rook itself always stands among what each side has.
+    CHECK(says("What's on the board", "a rook for two pawns"));
+    CHECK(says("The best move now", "Up a rook for two pawns \u2192 19... Nxe3 trades pieces, and that's what you want") || says("The longer plan", "Once that's settled"));
     // The order to think in: the board, what they want, and then the move.
     {
         QStringList order;
@@ -672,6 +674,8 @@ static void cards_test(Ui& ui) {
         for (int n = int(random() % 5); n > 0; --n) {
             recap.parts.push_back({random() % 2 ? Recap::Part::LINK : Recap::Part::NOTICE, Recap::BOARD, random() % 5 ? "open the position up: two bishops love long diagonals." : "", square_bb(Square(27)), recap.line});
             recap.parts.back().leads = random() % 2;
+            recap.parts.back().tested = recap.parts.back().kind == Recap::Part::NOTICE && random() % 3 == 0;
+            if (recap.parts.back().kind == Recap::Part::LINK && random() % 4) recap.parts.back().has = random() % 2 ? "Two bishops" : "Lead in development", recap.parts.back().detail = random() % 3 ? "Black's bishop on c8, bishop on f8 and knight on g8 are still at home" : "";
             recap.parts.back().name = random() % 2 ? "Your two bishops (Black has only one)" : "Up a rook & <two> pawns"; recap.parts.back().good = random() % 2;
         }
         if (random() % 2) some(Recap::Part::WISH, "What Black wants", 1, "Nothing you have to stop right now. With a free move, Black would play **6... O-O**, which brings the king to safety.");
@@ -680,6 +684,10 @@ static void cards_test(Ui& ui) {
         for (int n = int(random() % 3); n > 0; --n) {
             recap.parts.push_back({Recap::Part::USE, Recap::BEST, "**6. d4** opens lines for the bishops.", square_bb(Square(27)), recap.line});
             recap.parts.back().name = "Your two bishops";
+        }
+        if (random() % 2) {
+            recap.parts.push_back({Recap::Part::PLAN, Recap::STRENGTHS, "your king is the weaker one, and without the queen Black can't attack it so easily. And Black has more pieces in play, and each trade takes one of them off.", square_bb(Square(27)), {}});
+            recap.parts.back().name = "Trade queens", recap.parts.back().strength = true, recap.parts.back().leads = random() % 2;
         }
         if (random() % 2) {
             const char* ROWS[][2] = {{"", "Push your pawn to d5, against White's pawn on c4. First **6. d4**, then **7. d5**."}, {"Why here", "The pawn on c4 is doubled, and no other pawn can protect it, so White's pieces have to. Right now only the queen on d3 protects it."},
@@ -692,7 +700,7 @@ static void cards_test(Ui& ui) {
         for (int n = int(random() % 3); n > 0; --n) { panel->show_progress(0.5); for (int k = int(random() % 3); k > 0; --k) QCoreApplication::processEvents(); }
         if (random() % 4 == 0) { ui.window.resize(1000 + int(random() % 900), 700 + int(random() % 300)); QCoreApplication::processEvents(); }
         const int needed = int(std::count_if(recap.parts.begin(), recap.parts.end(), [](const Recap::Part& p) { return p.kind == Recap::Part::THREAT || (p.kind == Recap::Part::PLAN && p.name.empty()) || p.kind == Recap::Part::MOVE; }));
-        const int reasons = int(std::count_if(recap.parts.begin(), recap.parts.end(), [](const Recap::Part& p) { return p.kind == Recap::Part::PLAN && !p.name.empty(); }));
+        const int reasons = int(std::count_if(recap.parts.begin(), recap.parts.end(), [](const Recap::Part& p) { return p.kind == Recap::Part::PLAN && !p.name.empty() && !p.strength; }));
         panel->show_recap(recap, random() % 3 == 0, random() % 4 ? "" : "The engine likes 6. Re1 better now. Thinking it through again...");
         panel->show_planning(0.5);
         for (int k = int(random() % 3); k > 0; --k) QCoreApplication::processEvents();
@@ -707,7 +715,17 @@ static void cards_test(Ui& ui) {
         CHECK(told >= needed);
         // The plan's reasons only go once the wish and all that the best move uses are gone.
         const auto on_show = [&](const char* what) { for (QLabel* l : panel->findChildren<QLabel*>()) if (l->isVisible() && (l->objectName() == "planPart" || l->objectName() == "planLink") && l->text().contains(what)) return true; return false; };
-        if (reasons && !on_show("What it changes")) { ++without; CHECK(!on_show("With a free move") && !on_show("Remember") && !on_show("opens lines for the bishops")); }
+        if (reasons && !on_show("What it changes")) { ++without; CHECK(!on_show("With a free move") && !on_show("Remember"));
+            // A short row may use the room that is left, if the reason needs more than that.
+            for (QLabel* l : panel->findChildren<QLabel*>("planLink")) if (l->isVisible() && l->text().contains("opens lines for the bishops")) {
+                const auto* area = panel->findChild<QScrollArea*>();
+                const int left = area->viewport()->height() - area->widget()->layout()->heightForWidth(area->widget()->width());
+                std::string longest;
+                for (const Recap::Part& p : recap.parts) if (p.name == "What it changes") longest = p.name + ": " + p.text;
+                const int more = l->fontMetrics().boundingRect(QRect(0, 0, l->width(), 9999), Qt::TextWordWrap, QString::fromStdString(longest)).height();
+                CHECK(left + l->height() < more);
+            }
+        }
         ++shown;
     }
     ui.window.resize(size); run_for(50);
@@ -858,6 +876,10 @@ int main(int argc, char* argv[]) {
             for (QLabel* l : ui.window.findChildren<QLabel*>()) if (l->isVisible()) all += l->text().remove(QRegularExpression("<[^>]*>")) + "\n";
             Board at;
             at.set_fen(fen);
+            if (const Vision* v = planner->vision(at)) for (const KeyPiece& k : v->keys) {
+                const KeyWords w = key_words(at, k, {});
+                std::printf("%d: key piece %s: %s (%d)\n", n, all.contains(QString::fromStdString(w.name)) ? "shown" : "LEFT OUT", w.name.c_str(), k.worth);
+            }
             if (const Vision* v = planner->vision(at)) for (const Clue& c : v->clues) std::printf("%d: %s: %s\n", n, all.contains(QString::fromStdString(c.text.substr(0, c.text.find('.'))).remove("**")) ? "clue shown" : "clue LEFT OUT", c.text.c_str());
             for (QScrollArea* area : ui.window.findChild<QTabWidget*>()->currentWidget()->findChildren<QScrollArea*>()) std::printf("%d: too long by %d\n", n, area->verticalScrollBar()->maximum());
             for (QLabel* l : ui.window.findChildren<QLabel*>()) if (l->isVisible() && (l->objectName() == "planPart" || l->objectName() == "planLink" || l->objectName() == "planKind" || l->objectName() == "planHeadline")) std::printf("   %s\n", plain_text(l->text()).toStdString().c_str());

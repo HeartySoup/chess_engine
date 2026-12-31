@@ -8,6 +8,8 @@
 #include "clues.h"
 #include "dream.h"
 #include "finder.h"
+#include "key_pieces.h"
+#include "swaps.h"
 #include "teamwork.h"
 #include "plan.h"
 #include "recap.h"
@@ -36,6 +38,8 @@
 // ---------------------------------------------------------------------------
 struct Vision {
     std::optional<Way> way;
+    std::vector<KeyPiece> keys;  // pieces and pawns that matter more, or less, than they usually do (key_pieces.h)
+    std::vector<Swap> swaps;  // the trades that change something, at the start (swaps.h)
     std::vector<Clue> clues;
     std::optional<Found> finding;
     // So many moves of the recap's line are forced; the rest is about the
@@ -63,7 +67,7 @@ public:
     const Vision& result() const { return found; }
 
 private:
-    enum Stage { WAY, FIND, LINES, CLUES, ANSWER, THEN, TEAM, MINE, THEIRS, LATER, DONE };
+    enum Stage { WAY, SWAPS, KEYS, FIND, LINES, CLUES, ANSWER, THEN, TEAM, MINE, THEIRS, LATER, DONE };
     static constexpr int OTHERS = 5, WIDE = 4000000;  // lines and nodes: the moves to compare with
     void make_later();
     void next();  // goes on to the next stage while the present one is over
@@ -76,6 +80,8 @@ private:
     Board start, next_one;  // next_one: after the best move, or two moves later (THEN)
     std::vector<Move> line;
     std::optional<WayFinder> ways;
+    std::optional<SwapStudent> swapper;
+    std::optional<KeyFinder> weigher;
     std::optional<Finder> finder;
     std::optional<ClueFinder> seeker;
     std::optional<Waker> waker;

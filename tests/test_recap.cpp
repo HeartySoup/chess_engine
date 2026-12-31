@@ -19,6 +19,7 @@
 #include "plan_why.h"
 #include "recap.h"
 #include "setup.h"
+#include "swaps.h"
 #include "vision.h"
 #include "words.h"
 #include "../tools/play_out.h"
@@ -70,7 +71,12 @@ static void check_words(const Recap& r) {
         // (What you're up or down is said in the first sentence.)
         if (p.kind == P::USE && p.name.rfind("Up ", 0) && p.name.rfind("Down ", 0) && p.name.rfind("What ", 0) && p.name.rfind("Why ", 0)) CHECK(std::any_of(r.parts.begin(), r.parts.end(), [&](const P& q) { return (q.kind == P::LINK || q.kind == P::NOTICE || q.kind == P::SIGHT) && q.name.rfind(p.name, 0) == 0; }));
         // The board only has what is there: no move, and nothing to do about it.
-        if (p.kind == P::LINK) CHECK(p.text.empty());
+        if (p.kind == P::LINK) {
+            CHECK(p.text.empty());
+            // In the list of who has what it has another name, and that has no owner.
+            const bool words = !p.has.empty() && !has(p.has, "'s ") && !has(p.has, "Your") && !has(p.has, "(") && p.has.size() < 40 && (p.detail.empty() || (p.detail.back() != '.' && p.detail.size() < 130)) && !has(p.detail, "**") && std::count(p.detail.begin(), p.detail.end(), '(') == std::count(p.detail.begin(), p.detail.end(), ')');
+            if (!words) { std::printf("FAIL has: %s: %s\n   in %s\n", p.has.c_str(), p.detail.c_str(), r.start.fen().c_str()); ++failures; }
+        }
         // A short row is short, and what is important has a reason: the best line does something about it.
         if (p.kind == P::SIGHT) { CHECK(!has(p.text, "**") && p.name.size() + p.text.size() < 120); CHECK(!p.leads && p.squares); }
         if (p.kind == P::NOTICE && !p.leads && p.name.find("last move") == std::string::npos) { if (has(p.text, "**") || has(p.text, "look for") || has(p.text, "always ")) { std::printf("FAIL board: %s: %s\n", p.name.c_str(), p.text.c_str()); ++failures; } }
@@ -207,7 +213,7 @@ int main() {
         plan.start = b, plan.side = WHITE, plan.played = std::vector<std::vector<Move>>(4, line);
         Vision v;
         v.first = 0, v.calm = b;
-        const auto rows = [](const Recap& told) { std::vector<Recap::Part> all; for (const Recap::Part& p : told.parts) if (p.kind == Recap::Part::PLAN) all.push_back(p); return all; };
+        const auto rows = [](const Recap& told) { std::vector<Recap::Part> all; for (const Recap::Part& p : told.parts) if (p.kind == Recap::Part::PLAN && !p.strength) all.push_back(p); return all; };
         // Nobody has looked at the answers: then it isn't told.
         CHECK(rows(tell_recap(r, nullptr, &plan, nullptr, &v)).empty());
         // It works against every good answer.
@@ -246,7 +252,52 @@ int main() {
         CHECK(is_sure(d)); CHECK(rows(tell_recap(r, nullptr, &plan, nullptr, &v)).empty());
         v.answers = {line};
         all = rows(tell_recap(r, nullptr, &plan, nullptr, &v));
-        CHECK(all.size() == 3 && all[2].name == "The trade to avoid");
+        CHECK(all.size() == 2);
+        // Trades from the start have their own rows (swaps.h), with the reason, and not
+        // if the line does the opposite. And what they draw on is marked.
+        std::vector<Swap> pairs = swaps_of(b);
+        CHECK(!pairs.empty());
+        const auto trades = [](const Recap& t) { std::vector<Recap::Part> found; for (const Recap::Part& p : t.parts) if (p.kind == Recap::Part::PLAN && p.strength && !p.leads) found.push_back(p); return found; };
+        int seen = 0;
+        for (Swap s : pairs) for (const double gain : {0.1, -0.1}) {
+            s.gain = gain, s.now = r.score, s.then.cp = r.score.cp + int(900 * gain);
+            v.swaps = {s};
+            told = tell_recap(r, nullptr, &plan, nullptr, &v);
+            check_words(told);
+            const auto found = trades(told);
+            CHECK(found.size() <= 1);
+            if (found.empty()) continue;
+            ++seen;
+            CHECK(found[0].name == swap_words(b, s).name); CHECK(found[0].heading == Recap::STRENGTHS && found[0].good);
+        }
+        CHECK(seen);
+    });
+
+    // ---- A pawn that matters more than others (key_pieces.h) ----
+    jobs.emplace_back([] {
+        const Board b = position("r3r1k1/pp3pbp/1q1ppnpB/2p5/2P1P3/1PP1Q2P/P2N1PP1/R3R1K1 b - - 1 15");
+        const Recap r = recap(b, 1);
+        Vision v;
+        KeyPiece k;
+        k.kind = KeyPiece::KEY_PAWN, k.why = KeyPiece::KEEPS_OUT, k.square = H3, k.piece = F6, k.about = G4, k.worth = 320, k.alone = 60;
+        KeyPiece second = k;
+        second.square = C4, second.piece = F6, second.about = D5;
+        v.keys = {k, second};
+        Recap told = tell_recap(r, nullptr, nullptr, nullptr, &v);
+        check_words(told);
+        const auto tested = [](const Recap& t) { return std::count_if(t.parts.begin(), t.parts.end(), [](const Recap::Part& p) { return p.kind == Recap::Part::NOTICE && p.tested; }); };
+        CHECK(tested(told) == 1);  // (one at most)
+        for (const Recap::Part& p : told.parts) if (p.tested && p.kind == Recap::Part::NOTICE) { CHECK(p.heading == Recap::BOARD && !p.good && has(p.name, "White's key pawn on ")); CHECK(has(p.text, "your knight on f6")); }
+        // It stays longer than what is only seen, but not for ever.
+        while (tested(told)) {
+            const auto seen = std::count_if(told.parts.begin(), told.parts.end(), [](const Recap::Part& p) { return p.kind == Recap::Part::NOTICE && !p.tested; });
+            const auto before = tested(told);
+            if (!shorten(told)) break;
+            if (tested(told) < before) CHECK(seen == 0);
+        }
+        CHECK(!tested(told));
+        // Nothing without the finder.
+        v.keys.clear(); CHECK(!tested(tell_recap(r, nullptr, nullptr, nullptr, &v)));
     });
 
     // ---- A rook up, with a threat to stop: the one that was told wrong before ----
@@ -265,7 +316,7 @@ int main() {
         // What follows from having more, and that the move does it.
         CHECK(!has(text(told, Recap::Part::LESSON), "trade pieces"));  // (the row says it already)
         const Recap::Part* row = part(told, Recap::Part::USE);
-        CHECK(row && row->good); CHECK(!part(told, Recap::Part::LINK)); CHECK(has(text(told, Recap::Part::STAND), "You're up a rook for two pawns"));
+        CHECK(row && row->good); { const Recap::Part* rook = part(told, Recap::Part::LINK); CHECK(rook && rook->good && !rook->has.empty()); } CHECK(has(text(told, Recap::Part::STAND), "You're up a rook for two pawns"));
         if (row) { SAME(row->name, "Up a rook for two pawns"); CHECK(row->leads); }
         CHECK(has(text(told, Recap::Part::USE), "**19... Nxe3** trades pieces, and that's what you want: the fewer White has left, the harder it is to fight back."));
         // A clue never pushes that row out.
@@ -428,7 +479,7 @@ int main() {
         SAME(told.title, r.title);
         // A piece that goes somewhere else in the line isn't told about, and without any there's no plan.
         plan.themes[0].roles[0].moves = {Move(r.line[0].from(), Square(r.line[0].to() ^ 7))};
-        { const Recap other = tell_recap(r, &why, &plan); CHECK(part(other, Recap::Part::PLAN) && part(other, Recap::Part::PLAN)->heading == "The plan"); }
+        { const Recap other = tell_recap(r, &why, &plan); CHECK(part(other, Recap::Part::PLAN) && part(other, Recap::Part::PLAN)->heading == Recap::STRENGTHS); }
         {
             const auto first = std::find_if(told.parts.begin(), told.parts.end(), [](const Recap::Part& p) { return p.kind == Recap::Part::LINK; });
             CHECK(told.parts.end() - first > 2);
@@ -437,7 +488,7 @@ int main() {
             CHECK(!has(text(told, Recap::Part::PLAN), "two bishops love"));
             const Recap without = tell_recap(r, &why, nullptr);
             const Recap::Part* todo = part(without, Recap::Part::PLAN);
-            CHECK(todo && todo->leads); if (todo) { SAME(todo->name, "Your two bishops"); SAME(todo->text, "open the position up: the pawns on c4 and d5 can take each other, and each trade gives your bishops longer diagonals."); SAME(todo->heading, "The plan"); }
+            CHECK(todo && todo->leads); if (todo) { SAME(todo->name, "Your two bishops"); SAME(todo->text, "open the position up: the pawns on c4 and d5 can take each other, and each trade gives your bishops longer diagonals."); SAME(todo->heading, Recap::STRENGTHS); CHECK(todo->strength); }
         }
         r.quiet = false;
         CHECK(!part(tell_recap(r, nullptr, &plan), Recap::Part::PLAN));
@@ -626,8 +677,9 @@ int main() {
         const Recap told = tell_recap(r, nullptr, &plan, &study);
         check_words(told);
         const Recap::Part* use = part(told, Recap::Part::USE);
-        CHECK(use && told.parts[0].kind == Recap::Part::NOTICE); if (use) { SAME(use->name, "Target pawn on e5"); CHECK(has(use->text, "**6. d4** attacks it")); }
-        SAME(told.parts[0].name, "Target pawn on e5"); CHECK(told.parts[0].good); CHECK(!has(told.parts[0].text, "d4")); CHECK(told.parts[0].squares & square_bb(square_from_string("e5")));
+        const Recap::Part* seen = part(told, Recap::Part::NOTICE);
+        CHECK(use && seen); if (use) { SAME(use->name, "Target pawn on e5"); CHECK(has(use->text, "**6. d4** attacks it")); }
+        if (seen) { SAME(seen->name, "Target pawn on e5"); CHECK(seen->good); CHECK(!has(seen->text, "d4")); CHECK(seen->squares & square_bb(square_from_string("e5"))); }
     }
 
     // ---- Nothing to stop: then what they would like to do is told, and more about a quiet move ----

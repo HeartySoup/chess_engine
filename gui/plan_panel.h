@@ -68,6 +68,7 @@ private:
     void clear();
     void add_text(const QString& text, const char* name);
     void add_part(const Recap::Part& part);
+    void add_columns(const Recap& recap);  // who has what: "You have" next to "White has"
     void fill(const Recap& recap);
     void fit();          // fills it in again, with as much as there is room for
     bool fits() const;

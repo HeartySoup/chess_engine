@@ -102,7 +102,10 @@ private:
     }
     void write() {
         QString html;
-        if (!part.name.empty()) {
+        if (!part.has.empty()) {
+            html = "<b>" + QString::fromStdString(part.has).toHtmlEscaped() + "</b>";
+            if (!part.detail.empty()) html += ": " + QString::fromStdString(part.detail).toHtmlEscaped();
+        } else if (!part.name.empty()) {
             const std::size_t more = part.name.find(" (");
             html = move_html(part.name.substr(0, more), int(ways.size()) - 1);
             // Bold is what matters: the best line does something about it.
@@ -136,6 +139,13 @@ QVBoxLayout* rows_in(QWidget* box, int side, int above) {
     rows->setSpacing(2);
     return rows;
 }
+// Who has what stands in two columns, or in one if only one side has something.
+bool in_column(const Recap::Part& part) { return part.kind == Recap::Part::LINK && !part.has.empty(); }
+bool has_any(const Recap& recap, bool good) { return std::any_of(recap.parts.begin(), recap.parts.end(), [&](const Recap::Part& p) { return in_column(p) && p.good == good; }); }
+// What else is on the board comes after them, under its own small caption.
+bool also_there(const Recap::Part& part) { return part.heading == Recap::BOARD && part.kind != Recap::Part::STAND && !in_column(part); }
+constexpr int BETWEEN = 8;  // the two columns
+constexpr int CAPTION = 18;  // about what "You have" takes
 constexpr int GAP = 8;  // between two sections
 constexpr int HEADING = 32;  // about what the name of a section takes, with the gap above it
 constexpr int NEARLY = 12;   // if it may fit, look
@@ -309,9 +319,31 @@ void PlanPanel::add_part(const Recap::Part& part) {
     label->show();
 }
 
+void PlanPanel::add_columns(const Recap& recap) {
+    beside = nullptr;
+    auto* const before = into;
+    auto* box = new QWidget;
+    auto* columns = new QHBoxLayout(box);
+    columns->setContentsMargins(0, 2, 0, 2);
+    columns->setSpacing(BETWEEN);
+    before->addWidget(box);
+    for (const bool good : {true, false}) {
+        if (!has_any(recap, good)) continue;
+        auto* column = new QVBoxLayout;
+        column->setSpacing(rows->spacing());
+        columns->addLayout(column, 1);
+        into = column;
+        add_text(good ? "You have" : recap.start.side_to_move() == WHITE ? "Black has" : "White has", "planHas");
+        for (const Recap::Part& part : recap.parts) if (in_column(part) && part.good == good) add_part(part);
+        column->addStretch();
+    }
+    into = before;
+    box->show();
+}
+
 void PlanPanel::show_recap(const Recap& recap, bool planning, const QString& above) {
     // The same again (something else got ready): leave what is chosen alone.
-    const auto text = [](const Recap& r) { std::string all = r.title; for (const Recap::Part& p : r.parts) all += "|" + p.name + p.text; return all; };
+    const auto text = [](const Recap& r) { std::string all = r.title; for (const Recap::Part& p : r.parts) all += "|" + p.name + p.text + p.has + p.detail + (p.key ? "*" : ""); return all; };
     if (filled && waiting == planning && note == above && text(shown) == text(recap)) return;
     shown = recap;
     waiting = planning;
@@ -338,8 +370,23 @@ int PlanPanel::about(const Recap& recap) {
     std::vector<const Recap::Part*> parts;
     for (const Recap::Part& p : recap.parts) if (p.kind != Recap::Part::NEXT) parts.push_back(&p);
     for (const Recap::Part& p : recap.parts) if (p.kind == Recap::Part::NEXT) parts.push_back(&p);
+    const int sides = int(has_any(recap, true)) + int(has_any(recap, false));
+    int column[2] = {};
     for (const Recap::Part* each : parts) {
         const Recap::Part& part = *each;
+        if (in_column(part)) {
+            section(part.heading);
+            const std::string key = std::string(sides == 2 ? "half" : "whole") + part.has + "|" + part.detail;
+            auto size = sizes.find(key);
+            if (size == sizes.end()) {
+                RecapPart label(part, shown);
+                label.setParent(inside);
+                size = sizes.emplace(key, std::pair{label.heightForWidth(sides == 2 ? (width - BETWEEN) / 2 : width), false}).first;
+            }
+            column[part.good] += size->second.first + between;
+            open = false;
+            continue;
+        }
         section(part.kind == Recap::Part::NEXT ? Recap::GOES_ON : part.heading);
         const std::string key = std::to_string(int(part.kind)) + (part.key ? "*" : "") + part.name + "|" + part.text;
         auto size = sizes.find(key);
@@ -353,6 +400,8 @@ int PlanPanel::about(const Recap& recap) {
         open = narrow;
         all += height + between;
     }
+    if (sides) all += std::max(column[0], column[1]) + CAPTION + between + 4;
+    if (sides && std::any_of(recap.parts.begin(), recap.parts.end(), also_there)) all += CAPTION + between;
     if (!recap.line.empty()) section(Recap::GOES_ON), all += HEADING;
     return all;
 }
@@ -373,29 +422,55 @@ void PlanPanel::fit() {
         fill(recap);
         more_than = needs() - about(recap);
     }
-    // The moves go early. If something longer went after them, there may be room again.
-    if (isVisible() && fits() && recap.line.empty() && !shown.line.empty()) {
-        recap.line = shown.line;
-        if (!room(recap)) recap.line.clear();
-        else if (fill(recap); !fits()) recap.line.clear(), fill(recap);
-    }
-    // The same for what the move does with what is there: a longer row may have
-    // gone after it. (Not if it's about something that isn't on the list any more.)
-    if (isVisible() && fits()) for (std::size_t i = 0; i < shown.parts.size(); ++i) {
-        const Recap::Part& part = shown.parts[i];
-        const auto in = [](const Recap& r, const Recap::Part& p) { return std::any_of(r.parts.begin(), r.parts.end(), [&](const Recap::Part& q) { return q.kind == p.kind && q.name == p.name && q.text == p.text; }); };
-        if (part.kind != Recap::Part::USE || in(recap, part)) continue;
-        if (std::any_of(shown.parts.begin(), shown.parts.end(), [&](const Recap::Part& q) { return (q.kind == Recap::Part::NOTICE || q.kind == Recap::Part::LINK) && q.name.substr(0, q.name.find(" (")) == part.name && !in(recap, q); })) continue;
+    const auto in = [](const Recap& r, const Recap::Part& p) { return std::any_of(r.parts.begin(), r.parts.end(), [&](const Recap::Part& q) { return q.kind == p.kind && q.name == p.name && q.text == p.text; }); };
+    // One part again, if there is room: after the last one of those before it that
+    // is still there.
+    const auto put_back = [&](std::size_t i) {
         Recap more = recap;
-        // Its place: after the last one of those before it that is still there.
         std::size_t place = 0;
         for (std::size_t k = 0; k < more.parts.size(); ++k)
             for (std::size_t before = 0; before < i; ++before)
                 if (shown.parts[before].kind == more.parts[k].kind && shown.parts[before].name == more.parts[k].name && shown.parts[before].text == more.parts[k].text) place = k + 1;
-        more.parts.insert(more.parts.begin() + std::ptrdiff_t(place), part);
-        if (!room(more)) continue;
+        more.parts.insert(more.parts.begin() + std::ptrdiff_t(place), shown.parts[i]);
+        if (!room(more)) return;
         fill(more);
         if (fits()) recap = more; else fill(recap);
+    };
+    // Every part of one sort that fits. What matters most comes first.
+    using P = Recap::Part;
+    const auto put_all = [&](const auto& wanted) {
+        for (std::size_t i = 0; i < shown.parts.size(); ++i) if (wanted(shown.parts[i]) && !in(recap, shown.parts[i])) put_back(i);
+    };
+    if (isVisible() && fits()) {
+        // Who has what: it's what the plan is built on. One on each side.
+        const auto one_each = [&] { put_all([&](const P& p) { return in_column(p) && !has_any(recap, p.good); }); };
+        one_each();
+        if (!has_any(recap, true) && !has_any(recap, false) && (has_any(shown, true) || has_any(shown, false))) {
+            // Still none? What looks good but fails can be told without first
+            // saying on the board that it looks good.
+            const Recap before = recap;
+            std::erase_if(recap.parts, [&](const P& p) { return p.kind == P::NOTICE && !p.moves.empty() && std::any_of(before.parts.begin(), before.parts.end(), [&](const P& q) { return q.kind == P::ALTERNATIVE && !q.moves.empty() && q.moves[0] == p.moves[0]; }); });
+            one_each();
+            if (!has_any(recap, true) && !has_any(recap, false)) fill(recap = before);
+        }
+        // The reasons for the plan.
+        put_all([](const P& p) { return p.kind == P::PLAN && !p.strength; });
+        // What the move does with what is there. (Not if it's about something that
+        // isn't on the list any more.)
+        put_all([&](const P& p) { return p.kind == P::USE && std::none_of(shown.parts.begin(), shown.parts.end(), [&](const P& q) { return (q.kind == P::NOTICE || q.kind == P::LINK) && !in_column(q) && q.name.substr(0, q.name.find(" (")) == p.name && !in(recap, q); }); });
+        // The pawn or piece that matters most here (key_pieces.h).
+        put_all([](const P& p) { return p.kind == P::NOTICE && p.tested; });
+        // Trades that were tested, what else each side has, and what is generally
+        // good with it.
+        put_all([](const P& p) { return p.kind == P::PLAN && p.strength && !p.leads; });
+        put_all(in_column);
+        put_all([](const P& p) { return p.kind == P::PLAN && p.strength; });
+        // And the moves: they go early, but there may be room again.
+        if (recap.line.empty() && !shown.line.empty()) {
+            recap.line = shown.line;
+            if (!room(recap)) recap.line.clear();
+            else if (fill(recap); !fits()) recap.line.clear(), fill(recap);
+        }
     }
     filled = true;
 }
@@ -442,9 +517,16 @@ void PlanPanel::fill(const Recap& recap) {
     if (std::none_of(all.begin(), all.end(), [](const Recap::Part& p) { return p.kind == Recap::Part::MOVE; })) add_text(QString::fromStdString(recap.title), "planHeadline");
     // The next moves come last, together with the line to click through.
     const Recap::Part* next = nullptr;
+    bool columns = false, listed = false;
     for (const Recap::Part& part : all) {
         if (part.kind == Recap::Part::NEXT) { next = &part; continue; }
         head(part);
+        if (in_column(part)) {
+            if (!listed) add_columns(recap);
+            columns = listed = true;
+            continue;
+        }
+        if (columns && also_there(part)) add_text("Also there", "planHas"), columns = false;
         if (part.kind == Recap::Part::STAND) add_text(QString::fromStdString(part.text), "planKind");
         else add_part(part);
     }

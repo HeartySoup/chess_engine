@@ -103,6 +103,7 @@ QLabel#planPart { padding: 4px 9px; }
 #planInside QLabel#planHeadline { font-weight: 700; padding: 0 8px; }
 #planInside QLabel#planKind, #planInside QLabel#planBalance { padding: 0 8px; }
 #planInside QLabel#planBalance { color: @muted; }
+#planInside QLabel#planHas { color: @muted; padding: 0 8px; }
 #planInside QLabel#planNote { color: #e1781a; padding: 0 8px; }
 #planInside QLabel#planPart { background: transparent; border: 1px solid transparent; border-radius: 6px; padding: 1px 7px; }
 #planInside QLabel#planLink { background: transparent; border: 1px solid transparent; border-left: 3px solid @bad; border-radius: 0; padding: 1px 7px; margin-left: 8px; }

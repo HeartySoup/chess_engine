@@ -453,6 +453,7 @@ void BalanceStudent::study() {
         if (i.worth < LEAST || has[i.good].size() == 2 || tried[i.good] == 4) continue;
         ++tried[i.good];
         if (is_reason(at, i)) has[i.good].push_back(i);
+        else found.idle.push_back(i);
     }
     std::vector<Imbalance>&mine = has[better], &theirs = has[other];
     const auto weight = [](const std::vector<Imbalance>& all) { double w = 0; for (const Imbalance& i : all) w += i.worth; return w; };
