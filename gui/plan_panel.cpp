@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 
+#include <QAbstractTextDocumentLayout>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QPushButton>
@@ -13,51 +14,119 @@
 
 #include "cards.h"
 #include "line_label.h"
+#include "move_paths.h"
 #include "notation.h"
 #include "style.h"
 
 namespace {
 
 // A paragraph, or a row: what is on the board, an arrow, and what to do about it.
+// The moves in it can be clicked, if there is a way to them (move_paths.h).
 class RecapPart : public PartLabel {
 public:
     std::function<void(bool)> pointed;
+    std::function<void(const std::vector<Move>&)> played;
 
-    explicit RecapPart(const Recap::Part& part) : PartLabel("") {
-        const bool row = !part.name.empty();
-        if (row) setObjectName("planLink"), setProperty("good", part.good);
+    RecapPart(const Recap::Part& of, const Recap& recap) : PartLabel(""), part(of) {
+        if (!part.name.empty()) setObjectName("planLink"), setProperty("good", part.good), setProperty("key", part.key);
+        if (part.key) setToolTip("The best line does something about this.");
         setTextFormat(Qt::RichText);
         setIndent(0);  // or Qt adds one, because of the border
-        setText((row ? "<b>" + QString::fromStdString(part.name).toHtmlEscaped().replace(" (", "</b> (") + (part.name.find(" (") == std::string::npos ? "</b>" : "") + (part.text.empty() ? QString() : part.leads ? QString::fromUtf8(" \u2192 ") : QString(": ")) : QString()) + moves_in_bold(part.text));
+        const MovePaths paths = move_paths(recap, part);
+        ways = paths.text;
+        ways.push_back(paths.name);
+        setMouseTracking(true);  // to know the move under the mouse
+        write();
+    }
+    // The board has got to this place: the move in the text stands out.
+    void set_place(const std::vector<Move>& moves) {
+        place = moves;
+        write();
     }
 
     // Qt takes the room at the sides off twice, and then leaves an empty row.
     int heightForWidth(int width) const override {
         ensurePolished();
-        QTextDocument words;
-        words.setDefaultFont(font());
-        words.setDocumentMargin(0);
-        words.setHtml(text());
         const QSize sides = size() - contentsRect().size();
-        words.setTextWidth(std::max(1, width - sides.width()));
+        QTextDocument words;
+        lay_out(words, width - sides.width());
         return int(std::ceil(words.size().height())) + sides.height();
     }
-
-    // "**19... Nxe3** trades": what stands between two stars becomes bold. A
-    // number stays with its move, also at the end of a row.
-    static QString moves_in_bold(const std::string& text) {
-        QString html;
-        const QStringList pieces = QString::fromStdString(text).split("**");
-        for (int i = 0; i < pieces.size(); ++i) {
-            const QString piece = pieces[i].toHtmlEscaped();
-            html += i % 2 ? "<b>" + QString(piece).replace(". ", ".&nbsp;") + "</b>" : piece;
-        }
-        return html;
+    // Does it fit into one row this wide?
+    bool short_enough(int width) const {
+        ensurePolished();
+        QTextDocument words;
+        lay_out(words, 10000);
+        return words.idealWidth() + 24 <= width;  // (with the room at its sides)
+    }
+    // Which of its moves is there; -1 for none.
+    int move_at(QPointF at) const {
+        QTextDocument words;
+        lay_out(words, contentsRect().width());
+        const QString link = words.documentLayout()->anchorAt(at - contentsRect().topLeft());
+        return link.isEmpty() ? -1 : link.toInt();
     }
 
 protected:
     void enterEvent(QEnterEvent*) override { if (pointed) pointed(true); }
-    void leaveEvent(QEvent*) override { if (pointed) pointed(false); }
+    void leaveEvent(QEvent*) override { set_over(-1); if (pointed) pointed(false); }
+    void mouseMoveEvent(QMouseEvent* event) override { set_over(move_at(event->position())); }
+    void mousePressEvent(QMouseEvent* event) override {
+        const int at = event->button() == Qt::LeftButton ? move_at(event->position()) : -1;
+        if (at < 0 || !played) return PartLabel::mousePressEvent(event);
+        const std::vector<Move> way = ways[at];  // (the click may be the end of this row)
+        played(way);
+    }
+
+private:
+    void lay_out(QTextDocument& words, int width) const {
+        words.setDefaultFont(font());
+        words.setDocumentMargin(0);
+        words.setHtml(text());
+        words.setTextWidth(std::max(1, width));
+    }
+    void set_over(int at) {
+        if (at == over) return;
+        over = at;
+        write();
+    }
+    // "**19... Nxe3** trades": what stands between two stars becomes bold. A
+    // number stays with its move, also at the end of a row.
+    QString move_html(const std::string& text, int index) const {
+        const QString words = "<b>" + QString::fromStdString(text).toHtmlEscaped().replace(". ", ".&nbsp;").replace("-", QChar(0x2011)) + "</b>";  // (a move stays on one line, "O-O" too)
+        const std::vector<Move>& way = ways[index];
+        if (way.empty()) return words;
+        const Colors& c = colors();
+        const QString look = way == place ? "color:" + c.onAccent.name() + ";background-color:" + c.accent.name() : index == over ? "color:" + c.text.name() + ";text-decoration:underline" : "color:" + c.text.name() + ";text-decoration:none";
+        return QString("<a href=\"%1\" style=\"%2\">%3</a>").arg(index).arg(look, words);
+    }
+    void write() {
+        QString html;
+        if (!part.name.empty()) {
+            const std::size_t more = part.name.find(" (");
+            html = move_html(part.name.substr(0, more), int(ways.size()) - 1);
+            // Bold is what matters: the best line does something about it.
+            if (part.kind == Recap::Part::SIGHT && !part.key) html = QString::fromStdString(part.name).toHtmlEscaped();
+            if (more != std::string::npos) html += QString::fromStdString(part.name.substr(more)).toHtmlEscaped();
+            if (!part.text.empty()) html += part.leads ? QString::fromUtf8(" \u2192 ") : QString(": ");
+        }
+        bool move = false;
+        int index = 0;
+        for (std::size_t from = 0;;) {
+            const std::size_t to = part.text.find("**", from);
+            const std::string piece = part.text.substr(from, to == std::string::npos ? to : to - from);
+            html += move ? move_html(piece, index++) : QString::fromStdString(piece).toHtmlEscaped();
+            if (to == std::string::npos) break;
+            move = !move, from = to + 2;
+        }
+        if (html != text()) setText(html);
+        setCursor(over >= 0 || (clicked && over < 0) ? Qt::PointingHandCursor : Qt::ArrowCursor);
+    }
+
+    Recap::Part part;
+    std::vector<std::vector<Move>> ways;  // to the moves in the text, and to the one in the name
+    std::vector<Move> place;
+    int over = -1;
 };
 
 // Holds a few rows: the best move, or anything that needs room at its sides.
@@ -68,6 +137,8 @@ QVBoxLayout* rows_in(QWidget* box, int side, int above) {
     return rows;
 }
 constexpr int GAP = 8;  // between two sections
+constexpr int HEADING = 32;  // about what the name of a section takes, with the gap above it
+constexpr int NEARLY = 12;   // if it may fit, look
 
 }  // namespace
 
@@ -85,6 +156,12 @@ PlanPanel::PlanPanel() {
     sideLabel->setToolTip("The plan is always for the side to move.");
     set_side(WHITE);
     buttons->addWidget(sideLabel, 1);
+    backButton = new QPushButton;
+    backButton->setObjectName("planBack");
+    backButton->setToolTip("You're trying out moves. This goes back to the position that the plan is for.");
+    connect(backButton, &QPushButton::clicked, this, &PlanPanel::back_wanted);
+    backButton->hide();
+    buttons->addWidget(backButton);
     auto* findButton = new QPushButton("Find the plan");
     findButton->setToolTip("What should the side to move do here, and why? (P)");
     connect(findButton, &QPushButton::clicked, this, &PlanPanel::plan_wanted);
@@ -132,8 +209,10 @@ void PlanPanel::clear() {
         delete item;
     }
     into = rows;
+    beside = nullptr;
     parts.clear();
     content.clear();
+    told.clear();
     planningLabel = nullptr;
     filled = false;
     if (chosen >= 0) Q_EMIT marks_wanted(0, {});
@@ -174,13 +253,23 @@ void PlanPanel::set_labels_on(bool on) {
     labelsButton->setChecked(on);
 }
 
+void PlanPanel::set_place(const std::vector<Move>& played, const QString& back) {
+    backButton->setVisible(!back.isEmpty());
+    if (!back.isEmpty()) backButton->setText(back);
+    if (played == place) return;
+    place = played;
+    for (QWidget* row : told) static_cast<RecapPart*>(row)->set_place(place);
+}
+
 void PlanPanel::mark_chosen() {
     if (chosen >= 0) Q_EMIT marks_wanted(content[chosen].squares, content[chosen].moves);
     else Q_EMIT marks_wanted(0, {});
 }
 
 void PlanPanel::add_part(const Recap::Part& part) {
-    auto* label = new RecapPart(part);
+    auto* label = new RecapPart(part, shown);
+    told.push_back(label);
+    label->played = [this](const std::vector<Move>& way) { Q_EMIT line_clicked(way, int(way.size())); };
     if (part.squares || !part.moves.empty()) {
         const int index = int(parts.size());
         parts.push_back(label);
@@ -198,7 +287,25 @@ void PlanPanel::add_part(const Recap::Part& part) {
             mark_chosen();
         };
     }
-    into->addWidget(label);
+    label->set_place(place);
+    // Short rows about the board stand next to each other, two and two.
+    label->setParent(inside);
+    const bool narrow = part.kind == Recap::Part::SIGHT && label->short_enough(inside->width() / 2);
+    if (narrow && beside) {
+        beside->addWidget(label, 1);
+        beside = nullptr;
+    } else if (narrow) {
+        auto* box = new QWidget;
+        beside = new QHBoxLayout(box);
+        beside->setContentsMargins(0, 0, 0, 0);
+        beside->setSpacing(4);
+        beside->addWidget(label, 1);
+        into->addWidget(box);
+        box->show();
+    } else {
+        beside = nullptr;
+        into->addWidget(label);
+    }
     label->show();
 }
 
@@ -212,10 +319,42 @@ void PlanPanel::show_recap(const Recap& recap, bool planning, const QString& abo
     fit();
 }
 
-bool PlanPanel::fits() const {
+int PlanPanel::needs() const {
+    return rows->hasHeightForWidth() ? rows->heightForWidth(inside->width()) : rows->sizeHint().height();
+}
+bool PlanPanel::fits() const { return needs() <= scroll->viewport()->height(); }
+
+// Building all rows takes long, and most of a recap stays the same when a part of
+// it goes. So each row is measured once, and the rest is adding up.
+int PlanPanel::about(const Recap& recap) {
     const int width = inside->width();
-    const int needs = rows->hasHeightForWidth() ? rows->heightForWidth(width) : rows->sizeHint().height();
-    return needs <= scroll->viewport()->height();
+    if (sizesWidth != width) sizes.clear(), sizesWidth = width;
+    const int between = std::max(0, rows->spacing());
+    int all = 0;
+    std::string heading;
+    bool open = false;  // a short row with room next to it
+    const auto section = [&](const std::string& name) { if (name != heading) heading = name, all += HEADING + between; };
+    // (The next moves come last, with the line.)
+    std::vector<const Recap::Part*> parts;
+    for (const Recap::Part& p : recap.parts) if (p.kind != Recap::Part::NEXT) parts.push_back(&p);
+    for (const Recap::Part& p : recap.parts) if (p.kind == Recap::Part::NEXT) parts.push_back(&p);
+    for (const Recap::Part* each : parts) {
+        const Recap::Part& part = *each;
+        section(part.kind == Recap::Part::NEXT ? Recap::GOES_ON : part.heading);
+        const std::string key = std::to_string(int(part.kind)) + (part.key ? "*" : "") + part.name + "|" + part.text;
+        auto size = sizes.find(key);
+        if (size == sizes.end()) {
+            RecapPart label(part, shown);
+            label.setParent(inside);
+            size = sizes.emplace(key, std::pair{label.heightForWidth(width), part.kind == Recap::Part::SIGHT && label.short_enough(width / 2)}).first;
+        }
+        const auto [height, narrow] = size->second;
+        if (narrow && open) { open = false; continue; }
+        open = narrow;
+        all += height + between;
+    }
+    if (!recap.line.empty()) section(Recap::GOES_ON), all += HEADING;
+    return all;
 }
 
 void PlanPanel::fit() {
@@ -223,12 +362,22 @@ void PlanPanel::fit() {
     Recap recap = shown;
     // Always in the same size: rather a part less than smaller letters.
     fill(recap);
-    while (isVisible() && !fits() && shorten(recap)) fill(recap);
+    // What isn't a row (the title, the card) is the difference to what it really needs.
+    int more_than = 0;
+    const auto room = [&](const Recap& r) { return about(r) + more_than <= scroll->viewport()->height() + NEARLY; };
+    if (isVisible()) more_than = needs() - about(recap);
+    while (isVisible() && !fits()) {
+        bool less = false;
+        do { if (!shorten(recap)) break; less = true; } while (!room(recap));
+        if (!less) break;
+        fill(recap);
+        more_than = needs() - about(recap);
+    }
     // The moves go early. If something longer went after them, there may be room again.
     if (isVisible() && fits() && recap.line.empty() && !shown.line.empty()) {
         recap.line = shown.line;
-        fill(recap);
-        if (!fits()) recap.line.clear(), fill(recap);
+        if (!room(recap)) recap.line.clear();
+        else if (fill(recap); !fits()) recap.line.clear(), fill(recap);
     }
     // The same for what the move does with what is there: a longer row may have
     // gone after it. (Not if it's about something that isn't on the list any more.)
@@ -244,6 +393,7 @@ void PlanPanel::fit() {
             for (std::size_t before = 0; before < i; ++before)
                 if (shown.parts[before].kind == more.parts[k].kind && shown.parts[before].name == more.parts[k].name && shown.parts[before].text == more.parts[k].text) place = k + 1;
         more.parts.insert(more.parts.begin() + std::ptrdiff_t(place), part);
+        if (!room(more)) continue;
         fill(more);
         if (fits()) recap = more; else fill(recap);
     }

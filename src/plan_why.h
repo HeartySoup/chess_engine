@@ -26,6 +26,11 @@ struct PlanWhy {
     std::string gain;   // "If White takes on d5, ... If not, ..."
     Bitboard whySquares = 0, gainSquares = 0;  // to show on the board
     std::vector<Move> steps;                   // those of `how`
+    // How it comes about (build_up.h): what the moves on the way are good for,
+    // and why it isn't played at once.
+    std::string build, wait;
+    Bitboard buildSquares = 0, waitSquares = 0;
+    std::vector<Move> buildMoves;
     // What `gain` says will be won, for break_check: after these moves from the
     // start (a null move: the other side does nothing about it).
     std::vector<std::vector<Move>> wins;

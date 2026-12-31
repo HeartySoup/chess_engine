@@ -83,11 +83,13 @@ QLabel#line { font-size: 10.5pt; }
 #planDot { border-radius: 8px; border: 1px solid #8b8782; }
 #planDot[side="white"] { background: #ffffff; }
 #planDot[side="black"] { background: #0c0b0a; }
-#planSide, #planFind, #labels { font-size: 10pt; }
+#planSide, #planFind, #labels, #planBack { font-size: 10pt; }
 #planSide { font-weight: 700; }
 QPushButton#labels { background: transparent; border: 1px solid @border; color: @muted; padding: 6px 13px; }
 QPushButton#labels:hover { background: @hover; }
 QPushButton#labels:checked { border-color: @accent; color: @text; }
+QPushButton#planBack { background: transparent; border: 1px solid @accent; color: @text; padding: 6px 13px; }
+QPushButton#planBack:hover { background: @hover; }
 QPushButton#planFind { background: @accent; color: @onAccent; }
 QPushButton#planFind:hover { background: @accentDark; }
 #planPart { background: @sunken; border: 1px solid @sunken; border-radius: 6px; }
@@ -105,6 +107,7 @@ QLabel#planPart { padding: 4px 9px; }
 #planInside QLabel#planPart { background: transparent; border: 1px solid transparent; border-radius: 6px; padding: 1px 7px; }
 #planInside QLabel#planLink { background: transparent; border: 1px solid transparent; border-left: 3px solid @bad; border-radius: 0; padding: 1px 7px; margin-left: 8px; }
 #planInside QLabel#planLink[good="true"] { border-left-color: @good; }
+#planInside QLabel#planLink[key="true"] { background: @sunken; }
 #planInside QLabel#planPart:hover, #planInside QLabel#planLink:hover { background: @hover; }
 #planInside QLabel#planPart[chosen="true"] { border-color: #e1781a; }
 #planInside QLabel#planLink[chosen="true"] { background: @hover; }

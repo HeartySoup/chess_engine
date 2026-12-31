@@ -362,21 +362,48 @@ static void plan_test(Ui& ui, bool first = true, bool second = true) {
     QLabel* move = part("The best move now");
     if (move) {
         point(move, true); CHECK(ui.board->grab().toImage() != before); point(move, false); CHECK(ui.board->grab().toImage() == before);
-        press(move, QPointF(5, 5)); CHECK(ui.board->grab().toImage() != before); CHECK(move->property("chosen").toBool()); ui.picture("plan_tactic");
-        press(move, QPointF(5, 5)); CHECK(ui.board->grab().toImage() == before);
-        press(move, QPointF(5, 5));
+        // (Not on a move in the text: that one would be played.)
+        const QPointF beside(move->width() - 5, move->height() - 3);
+        press(move, beside); CHECK(ui.board->grab().toImage() != before); CHECK(move->property("chosen").toBool()); ui.picture("plan_tactic");
+        press(move, beside); CHECK(ui.board->grab().toImage() == before);
+        press(move, beside);
     }
-    // Another position: the recap and the marks are gone, and come back with it.
-    ui.drag("c3", "d5"); CHECK(headline().isEmpty()); CHECK(parts().empty()); CHECK(ui.label_text("planSide") == "Plan for Black");
-    ui.back(); run_for(600);  // (the knight slides back)
+    // Trying out moves: the plan stays, and there's a button that goes back to it.
+    auto* backTo = ui.window.findChild<QPushButton*>("planBack");
+    CHECK(backTo->isHidden());
+    ui.drag("c3", "d5"); CHECK(headline().startsWith("1. Nd5+ wins ")); CHECK(ui.label_text("planSide") == "Plan for White");
+    CHECK(backTo->isVisible() && backTo->text() == "Back to move 1"); shown_whole("away from the plan"); ui.picture("plan_away");
+    ui.drag("e7", "d6"); CHECK(!headline().isEmpty()); CHECK(!planner->running());
+    backTo->click(); CHECK(backTo->isHidden()); run_for(600);  // (the knight slides back)
     CHECK(headline().startsWith("1. Nd5+ wins ")); CHECK(ui.board->grab().toImage() == before); CHECK(ui.label_text("planSide") == "Plan for White");
     CHECK(!planner->running());
+    // A click on a move in the text plays up to it.
+    const std::string home = ui.fen();
+    const auto move_over = [](QWidget* w, QPointF at) {
+        QMouseEvent event(QEvent::MouseMove, at, w->mapToGlobal(at), Qt::NoButton, Qt::NoButton, Qt::NoModifier);
+        QCoreApplication::sendEvent(w, &event);
+    };
+    bool clicked = false;
+    for (QLabel* l : parts()) {
+        if (!l->text().contains("href=")) continue;
+        for (int y = 6; y < l->height() && !clicked; y += 6)
+            for (int x = 10; x < l->width() && !clicked; x += 6) {
+                move_over(l, QPointF(x, y));
+                if (l->text().contains("underline")) press(l, QPointF(x, y)), clicked = true;
+            }
+        if (clicked) break;
+    }
+    CHECK(clicked); CHECK(ui.fen() != home); CHECK(backTo->isVisible());
+    { bool here = false; for (QLabel* l : parts()) here = here || l->text().contains("background-color"); CHECK(here); }  // that move stands out now
+    ui.picture("plan_clicked");
+    if (backTo->isVisible()) backTo->click();
+    CHECK(ui.fen() == home);
 
     // Always for the side to move: Black's plan, and a move later White's.
     CHECK(ui.window.open_text("1. e4 e5 2. Nf3 Nc6 3. Bb5 a6 4. Ba4 Nf6 5. O-O Be7")); ui.action("To the end")->trigger();
     ui.back(); CHECK(ui.label_text("planSide") == "Plan for Black");
     ui.button("Find the plan")->click(); CHECK(planned()); CHECK(!headline().isEmpty()); CHECK(says("The best move now", "5... ")); ui.picture("plan_black");
-    ui.action("To the end")->trigger(); CHECK(w_text("planSide") == "Plan for White"); CHECK(headline().isEmpty());
+    ui.action("To the end")->trigger(); CHECK(w_text("planSide") == "Plan for Black"); CHECK(!headline().isEmpty());  // still the one before it
     ui.button("Find the plan")->click(); CHECK(planned()); ui.picture("plan_white");
     print("Ruy Lopez, White"); shown_whole("Ruy Lopez"); CHECK(stands("Material is even"));
     // In a smaller window less is told, and it comes back in a bigger one.
@@ -389,13 +416,15 @@ static void plan_test(Ui& ui, bool first = true, bool second = true) {
     ui.window.resize(size); run_for(80); CHECK(int(parts().size()) == all);
     // The line can be played: its first move.
     const std::string at = ui.fen();
+    bool there = false;  // (without room for it the line isn't shown)
     for (QLabel* l : ui.window.findChildren<QLabel*>("line"))
         if (!l->isHidden() && l->text().startsWith("6. ") && tabs->currentWidget()->isAncestorOf(l)) {
             l->grab();
             press(l, QPointF(l->fontMetrics().horizontalAdvance("6. ") + 5, l->fontMetrics().height() / 2.0));
+            there = true;
             break;
         }
-    CHECK(ui.fen() != at); ui.back(); CHECK(ui.fen() == at);
+    if (there) { CHECK(ui.fen() != at); ui.back(); CHECK(ui.fen() == at); }
     // Going on while it thinks stops it; asking again right away works too.
     ui.back(); ui.back(); ui.button("Find the plan")->click(); run_for(100); CHECK(planner->running());
     ui.back(); CHECK(!planner->running()); run_for(300); CHECK(headline().isEmpty());
@@ -414,7 +443,7 @@ static void plan_test(Ui& ui, bool first = true, bool second = true) {
     CHECK(!says("What's on the board", "trade pieces")); 
     // What follows from the rook. Or a longer plan with its reason, if one was found
     // (two times out of six): then there isn't room for both in this window.
-    CHECK(says("The best move now", "Up a rook for two pawns \u2192 19... Nxe3 trades pieces, and that's what you want") || (says("The longer plan", "Once that's settled") && says("The longer plan", "Why here")));
+    CHECK(says("The best move now", "Up a rook for two pawns \u2192 19... Nxe3 trades pieces, and that's what you want") || (says("The longer plan", "Once that's settled") && (says("The longer plan", "Why here") || says("The longer plan", "What it changes"))));
     // The order to think in: the board, what they want, and then the move.
     {
         QStringList order;
@@ -466,7 +495,7 @@ static void plan_test(Ui& ui, bool first = true, bool second = true) {
         CHECK(noted().isEmpty()); print("The engine's move"); shown_whole("the engine's move"); ui.picture("plan_followed");
         for (const BoardTag& t : ui.board->board_tags()) if (square_to_string(t.square) == "h6") CHECK(QString(t.word) != "Hanging" && QString(t.word) != "Badly guarded");
         QElapsedTimer again; again.start();
-        hear("b4", 900000000); CHECK(wait_until([&] { return is_for("18... b4"); }, 10000)); CHECK(again.elapsed() < 4000);
+        hear("b4", 900000000); CHECK(wait_until([&] { return is_for("18... b4"); }, 10000)); std::printf("back to the first plan: %lld ms\n", static_cast<long long>(again.elapsed())); CHECK(again.elapsed() < 4000);
     }
     // Nothing to plan when the game is over.
     ui.load("R5k1/5ppp/8/8/8/8/8/6K1 b - - 0 1"); ui.button("Find the plan")->click(); CHECK(planned()); CHECK(ui.shows("there's nothing to plan"));
@@ -806,7 +835,21 @@ int main(int argc, char* argv[]) {
         std::ifstream in(argv[2]);
         int n = 0;
         for (std::string fen; std::getline(in, fen); ++n) {
-            ui.load(fen.c_str());
+            // "FEN | 194 | Qa5 Nf4 Bxf4": with what the engine next to the board says, from White's side.
+            const std::size_t bar = fen.find(" | "), second = bar == std::string::npos ? bar : fen.find(" | ", bar + 3);
+            ui.load(fen.substr(0, bar).c_str());
+            if (second != std::string::npos) {
+                Analysis a;
+                a.nodes = 900000000;
+                a.lines = { { 30, std::atoi(fen.c_str() + bar + 3), false, {} } };
+                Board there;
+                there.set_fen(ui.fen());
+                std::istringstream words(fen.substr(second + 3));
+                for (std::string san, error; words >> san;) { const Move m = parse_san(there, san, error); if (m.is_null()) break; a.lines[0].moves.push_back(m); there.make_move(m); }
+                Board at;
+                at.set_fen(ui.fen());
+                planner->hear(at, a);
+            }
             ui.button("Find the plan")->click();
             wait_until([&] { return !planner->running(); }, 120000); run_for(150);
             ui.picture(("show_" + std::to_string(n)).c_str());

@@ -457,10 +457,17 @@ MainWindow::MainWindow(const QString& engineProgram) {
     planner = new Planner(engineProgram, this);
     planPanel = new PlanPanel;
     connect(planPanel, &PlanPanel::plan_wanted, this, &MainWindow::make_plan);
-    connect(planPanel, &PlanPanel::marks_wanted, boardWidget, &BoardWidget::set_marks);
+    connect(planPanel, &PlanPanel::marks_wanted, this, [this](Bitboard squares, const std::vector<Move>& moves) {
+        // After some moves the piece may not be there any more: then there's no arrow for it.
+        const Board at = game.board_at(plan_home());
+        std::vector<Move> still;
+        for (const Move m : moves) if (at.piece_on(m.from()) == board.piece_on(m.from())) still.push_back(m);
+        boardWidget->set_marks(squares, still);
+    });
+    connect(planPanel, &PlanPanel::back_wanted, this, [this] { go_to(plan_home()); boardWidget->setFocus(); });
     connect(planPanel, &PlanPanel::labels_wanted, this, &MainWindow::set_labels_shown);
-    connect(planPanel, &PlanPanel::line_clicked, this, [this](const std::vector<Move>& moves, int count) { play_moves(current, moves, count); });
-    connect(planner, &Planner::progress, this, [this](double done) { if (!planner->recap(board)) planPanel->show_progress(done); });
+    connect(planPanel, &PlanPanel::line_clicked, this, [this](const std::vector<Move>& moves, int count) { play_moves(plan_home(), moves, count); });
+    connect(planner, &Planner::progress, this, [this](double done) { if (!planner->recap(game.board_at(plan_home()))) planPanel->show_progress(done); });
     connect(planner, &Planner::planning, planPanel, &PlanPanel::show_planning);
     connect(planner, &Planner::ready, this, &MainWindow::show_plan);
     connect(planner, &Planner::failed, this, [this](const QString& reason) { planPanel->show_message("No plan. " + reason); });
@@ -996,7 +1003,8 @@ void MainWindow::go_to(int node) {
     update_actions();
     show_players();
     show_verdict();
-    planner->stop();  // a plan for the old position is of no use now
+    // Trying out moves after the plan's position is no reason to stop making it.
+    if (planner->running() && !planner->works_on(game.board_at(plan_home()))) planner->stop();
     show_plan();
     update_engine();
 }
@@ -1004,20 +1012,36 @@ void MainWindow::go_to(int node) {
 void MainWindow::make_plan() {
     tabs->setCurrentWidget(planPanel);
     planner->make(board);
-    if (planner->recap(board)) show_plan();
+    show_plan();
+}
+
+int MainWindow::plan_home() const {
+    Board at = board;
+    for (int node = current, k = 0; k <= PLAN_LASTS; ++k) {
+        if (planner->recap(at) || planner->works_on(at)) return node;
+        if (node == Game::ROOT) break;
+        node = game.node(node).parent;
+        at.undo_move();
+    }
+    return current;
 }
 
 void MainWindow::show_plan() {
-    planPanel->set_side(board.side_to_move());
-    const Recap* recap = planner->recap(board);
-    const GamePlan* plan = planner->find(board);
-    const Vision* vision = planner->vision(board);
+    const int home = plan_home();
+    const Board start = game.board_at(home);
+    planPanel->set_side(start.side_to_move());
+    std::vector<Move> tried;
+    for (int node = current; node != home; node = game.node(node).parent) tried.insert(tried.begin(), game.node(node).move);
+    planPanel->set_place(tried, home == current ? QString() : QString("Back to move %1").arg(start.fullmove_number()));
+    const Recap* recap = planner->recap(start);
+    const GamePlan* plan = planner->find(start);
+    const Vision* vision = planner->vision(start);
     // The longer plan may be ready first: then the recap is still on its way.
     if (recap) {
         // Made for a move that the engine doesn't like best any more?
         const Move better = planner->better();
-        const QString note = better.is_null() ? "" : "The engine likes " + QString::fromStdString(line_to_san(board, { better })) + " better now. Thinking it through again...";
-        planPanel->show_recap(tell_recap(*recap, planner->balance(board), plan, planner->study(board), vision), !recap->over && !(recap->quiet ? plan != nullptr : vision != nullptr) && planner->running(), note);
+        const QString note = better.is_null() ? "" : "The engine likes " + QString::fromStdString(line_to_san(start, { better })) + " better now. Thinking it through again...";
+        planPanel->show_recap(tell_recap(*recap, planner->balance(start), plan, planner->study(start), vision), !recap->over && !(recap->quiet ? plan != nullptr : vision != nullptr) && planner->running(), note);
     }
     else if (!planner->running()) planPanel->show_hint();
     show_labels();
@@ -1049,7 +1073,7 @@ void MainWindow::show_labels() {
         return;
     }
     const std::vector<BoardLabel> labels = board_labels(board);
-    boardWidget->set_tags(board_tags(board, labels, main_labels(labels, 4), board.side_to_move(), board));
+    boardWidget->set_tags(board_tags(board, labels, main_labels(labels, 4), game.board_at(plan_home()).side_to_move(), board));
 }
 
 void MainWindow::set_labels_shown(bool shown) {

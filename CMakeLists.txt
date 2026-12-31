@@ -58,6 +58,10 @@ set(CORE_FILES
     src/plan_why.cpp
     src/commentary.cpp
     src/line_words.cpp
+    src/move_paths.cpp
+    src/sights.cpp
+    src/structures.cpp
+    src/build_up.cpp
     src/sacrifice.cpp
     src/king_view.cpp
     src/recap.cpp
@@ -182,6 +186,14 @@ add_fast_program(test_teamwork tests/test_teamwork.cpp)
 add_test(NAME teamwork COMMAND test_teamwork)
 add_fast_program(test_patterns tests/test_patterns.cpp)
 add_test(NAME patterns COMMAND test_patterns)
+add_fast_program(test_move_paths tests/test_move_paths.cpp)
+add_test(NAME move_paths COMMAND test_move_paths)
+add_fast_program(test_sights tests/test_sights.cpp)
+add_test(NAME sights COMMAND test_sights)
+add_fast_program(test_structures tests/test_structures.cpp)
+add_test(NAME structures COMMAND test_structures)
+add_fast_program(test_build_up tests/test_build_up.cpp)
+add_test(NAME build_up COMMAND test_build_up)
 add_fast_program(test_finder tests/test_finder.cpp)
 add_test(NAME finder COMMAND test_finder)
 add_executable(test_setup tests/test_setup.cpp)
@@ -237,6 +249,9 @@ add_fast_program(ways_check tools/ways_check.cpp)
 add_fast_program(clue_check tools/clue_check.cpp)
 add_fast_program(team_check tools/team_check.cpp)
 add_fast_program(finder_check tools/finder_check.cpp)
+add_fast_program(sights_check tools/sights_check.cpp)
+add_fast_program(structure_check tools/structure_check.cpp)
+add_fast_program(build_check tools/build_check.cpp)
 add_fast_program(pattern_study tools/pattern_study.cpp)
 add_fast_program(pattern_proof tools/pattern_proof.cpp)
 add_fast_program(dream_fit tools/dream_fit.cpp)

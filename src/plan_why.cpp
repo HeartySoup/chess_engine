@@ -8,6 +8,7 @@
 #include <tuple>
 
 #include "bitboard.h"
+#include "build_up.h"
 #include "board_labels.h"
 #include "imbalance.h"
 #include "king_view.h"
@@ -580,7 +581,7 @@ public:
         out.goal = "Find a better place for your " + piece_on_text(b, s) + ".";
         out.whySquares = square_bb(s) | stuck;
         const int n = count_of(way);
-        out.why = "It has " + (n == 0 ? std::string("no safe square") : (n < 3 ? "only " : "") + many(n, "safe square")) + " to go to" + (stuck && count_of(stuck) <= 3 && type_of(piece) != KNIGHT ? ": " + mine_on(stuck) + (count_of(stuck) > 1 ? " are" : " is") + " in its way" : "") + ".";
+        out.why = "It has " + (n == 0 ? std::string("no safe square") : (n < 3 ? "only " : "") + many(n, "safe square")) + " to go to" + (stuck && count_of(stuck) <= 3 && type_of(piece) != KNIGHT ? ": " + mine_on(stuck) + (count_of(stuck) > 1 ? " are" : " is") + " in its way" : "") + (reach(b, s) & b.pieces(them) ? "." : ", and from there it attacks nothing.");
         if (to == NO_SQUARE) { out.gain = "A piece that does nothing is like a piece less. Bringing it back into the game is worth more than another move with a good one."; return; }
         const Board then = when(to);
         const Bitboard there = piece_attacks(piece, to, then.occupied() & ~square_bb(s)) & ~(then.pieces(us) & ~square_bb(s));
@@ -595,7 +596,15 @@ public:
         const Bitboard rank = RANK_1_BB << (8 * rank_of(to)), pawns = rank & then.pieces(them, PAWN);
         out.whySquares = square_bb(to);
         out.why = square_to_string(to) + " is free to enter: nothing of " + they + "'s can take you there.";
-        out.gain = pawns ? "On that rank " + whats_on(then, pawns) + (count_of(pawns) > 1 ? " can" : " can") + " be attacked from the side, where no pawn protects " + (count_of(pawns) > 1 ? "them." : "it.") : "Behind the pawns a rook attacks everything that they were covering from the front.";
+        out.gain = pawns ? "On that rank " + whats_on(then, pawns) + (count_of(pawns) > 1 ? " can" : " can") + " be attacked from the side, where no pawn protects " + (count_of(pawns) > 1 ? "them." : "it.") : "";
+        // No pawns there: then what does it do?
+        if (!pawns) {
+            const Bitboard hits = piece_attacks(make_piece(us, ROOK), to, then.occupied()) & then.pieces(them) & ~then.pieces(KING);
+            const Square king = then.king_square(them);
+            if (hits) out.gain = "There it attacks " + whats_on(then, hits) + ".", out.gainSquares = hits;
+            else if (relative_rank(them, king) == 0) out.gain = "There it shuts the king on " + square_to_string(king) + " in on its back rank.", out.gainSquares = square_bb(king) | rank;
+            return;
+        }
         out.gainSquares = pawns;
     }
     void middle(Square to) {
@@ -1129,5 +1138,24 @@ PlanWhy why_plan(const GamePlan& plan, const PlanStory& story, const std::vector
     for (int n = 0; n < 10; ++n)
         for (std::size_t at = 0; (at = e.out.why.find(" " + std::to_string(n) + (n ? " " : ":"), at)) != std::string::npos;) e.out.why.replace(at + 1, 1, n ? number_text(n) : "none");
     e.steps(planned, aim);
+    // How it comes about.
+    const bool target = story.about == PlanStory::TARGET;
+    const Theme::Kind theme = target ? plan.themes[0].kind : Theme::BREAK;
+    const IdeaKind kind = !target && plan.purpose >= 0 ? plan.ideas[plan.purpose].kind : IdeaKind::COUNT;
+    const auto keep = [&](const BuildUp& u) { e.out.build = u.steps, e.out.buildSquares = u.squares, e.out.buildMoves = u.moves, e.out.wait = u.wait, e.out.waitSquares = u.waitSquares; };
+    const Bitboard pawn = target && theme == Theme::PAWN ? pawns_there(plan.themes[0].target) : kind == IdeaKind::TARGET_PAWN ? pawns_there(plan.ideas[plan.purpose].about) : 0;
+    if (pawn) {
+        const BuildUp u = pressure_on(b, line, lsb(pawn));
+        // (It says more than "that does it", and than what is true for any weak pawn.)
+        if (!u.steps.empty()) e.out.how = u.steps + (u.count.empty() ? "" : " " + u.count), e.out.steps = u.moves, e.out.whySquares |= u.squares;
+        if (!u.count.empty()) e.out.gain.clear();
+    }
+    // (Getting the pieces out says by itself what each move is for, and so does the king.)
+    else if (!e.out.steps.empty() && (target ? theme == Theme::BREAK || theme == Theme::FILE || theme == Theme::SQUARE || theme == Theme::PIECE || theme == Theme::PASSED || theme == Theme::SPACE || theme == Theme::COLOR || theme == Theme::GOOD_KNIGHT
+                                             : kind == IdeaKind::PAWN_BREAK || kind == IdeaKind::OPEN_FILE || kind == IdeaKind::SEVENTH_RANK || kind == IdeaKind::OUTPOST || kind == IdeaKind::WEAK_SQUARE || kind == IdeaKind::KNIGHT_CENTER || kind == IdeaKind::IMPROVE_PIECE || kind == IdeaKind::DIAGONAL || kind == IdeaKind::PUSH_PASSED)) {
+        // What it's about is the last of its moves.
+        const std::size_t goal = std::size_t(std::find(line.begin(), line.end(), e.out.steps.back()) - line.begin());
+        keep(build_up(b, line, goal));
+    }
     return e.out;
 }

@@ -193,8 +193,13 @@ private:
     // Makes the plan for the side to move in the position on the board, or
     // shows it if it's known already.
     void make_plan();
-    // Shows the plan for the position on the board, if there is one.
+    // Shows the plan for the position on the board, if there is one. Or else the
+    // one of a position before it, from which these moves are being tried out.
     void show_plan();
+    // The move after which the shown plan starts, or is being made: `current`, or
+    // one before it. `current` too if there is none.
+    int plan_home() const;
+    static constexpr int PLAN_LASTS = 24;  // moves of both sides: what a plan says doesn't reach further
     // Puts the labels on the board (board_labels.h) while the Plan tab is open:
     // those of the plan, or before there is one what can be seen at once.
     void show_labels();

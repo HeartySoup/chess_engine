@@ -63,21 +63,23 @@ static void check_words(const Recap& r) {
     int stage = 0;
     for (const Recap::Part& p : r.parts) {
         using P = Recap::Part;
-        const int now = p.kind == P::STAND ? 0 : p.kind == P::NOTICE || p.kind == P::LINK ? 1 : p.kind == P::THREAT || p.kind == P::WISH ? 2 : p.kind == P::MOVE ? 3 : p.kind == P::USE ? 4 : 5;
+        const int now = p.kind == P::STAND ? 0 : p.kind == P::NOTICE || p.kind == P::LINK || p.kind == P::SIGHT ? 1 : p.kind == P::THREAT || p.kind == P::WISH ? 2 : p.kind == P::MOVE ? 3 : p.kind == P::USE ? 4 : 5;
         if (now < stage) { std::printf("FAIL order: [%s] %s\n   in %s\n", p.heading.c_str(), p.text.c_str(), r.start.fen().c_str()); ++failures; }
         stage = now;
         // Nothing is answered that wasn't seen first.
         // (What you're up or down is said in the first sentence.)
-        if (p.kind == P::USE && p.name.rfind("Up ", 0) && p.name.rfind("Down ", 0) && p.name.rfind("What ", 0) && p.name.rfind("Why ", 0)) CHECK(std::any_of(r.parts.begin(), r.parts.end(), [&](const P& q) { return (q.kind == P::LINK || q.kind == P::NOTICE) && q.name.rfind(p.name, 0) == 0; }));
+        if (p.kind == P::USE && p.name.rfind("Up ", 0) && p.name.rfind("Down ", 0) && p.name.rfind("What ", 0) && p.name.rfind("Why ", 0)) CHECK(std::any_of(r.parts.begin(), r.parts.end(), [&](const P& q) { return (q.kind == P::LINK || q.kind == P::NOTICE || q.kind == P::SIGHT) && q.name.rfind(p.name, 0) == 0; }));
         // The board only has what is there: no move, and nothing to do about it.
         if (p.kind == P::LINK) CHECK(p.text.empty());
+        // A short row is short, and what is important has a reason: the best line does something about it.
+        if (p.kind == P::SIGHT) { CHECK(!has(p.text, "**") && p.name.size() + p.text.size() < 120); CHECK(!p.leads && p.squares); }
         if (p.kind == P::NOTICE && !p.leads && p.name.find("last move") == std::string::npos) { if (has(p.text, "**") || has(p.text, "look for") || has(p.text, "always ")) { std::printf("FAIL board: %s: %s\n", p.name.c_str(), p.text.c_str()); ++failures; } }
     }
     CHECK(!r.title.empty()); CHECK(!has(r.title, "**"));
     for (const Recap::Part& p : r.parts) {
         const std::string& t = p.text;
         // A row has a name, and only a row.
-        const bool row = p.kind == Recap::Part::LINK || p.kind == Recap::Part::NOTICE || p.kind == Recap::Part::USE;
+        const bool row = p.kind == Recap::Part::LINK || p.kind == Recap::Part::NOTICE || p.kind == Recap::Part::SIGHT || p.kind == Recap::Part::USE;
         CHECK(row == !p.name.empty() || p.kind == Recap::Part::PLAN); CHECK(!has(p.name, "**"));
         if (row && t.empty()) continue;  // only seen: what the move does about it comes later
         const char end = t.empty() ? ' ' : t.back();

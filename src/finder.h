@@ -75,8 +75,9 @@ struct Hint {
         HITS_CENTER,  // attacks a pawn of theirs in the center
         DUO,          // two pawns next to each other in the center
         WEDGE,        // a protected pawn on the fifth rank
+        USUAL,        // a move that is typical of this pawn structure (structures.h)
         // These are only weighed, and not told:
-        BACK, LESS_ROOM, OFFERS_MINOR, OFFERS_ROOK, OFFERS_QUEEN, KING, QUEEN, ROOK, KING_PAWN, EDGE_PAWN, LUFT, FACES_KING, JOINS, COUNT
+        BACK, LESS_ROOM, OFFERS_MINOR, OFFERS_ROOK, OFFERS_QUEEN, KING, QUEEN, ROOK, KING_PAWN, EDGE_PAWN, LUFT, FACES_KING, JOINS, VERY_USUAL, COUNT
     } kind;
     std::string text;      // goes on after the move: "chases the knight on g4". Empty: not told
     Bitboard squares = 0;

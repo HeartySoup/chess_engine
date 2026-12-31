@@ -62,6 +62,7 @@ public:
     // The best move of the recap that is being made again: the old one is still
     // there meanwhile. Else a null move.
     Move better() const { return recapper && told.count(key) ? following : Move(); }
+    bool works_on(const Board& position) const { return running() && key == key_of(position); }
     bool running() const { return recapper || weigher || seer || builder || student; }
 
 Q_SIGNALS:

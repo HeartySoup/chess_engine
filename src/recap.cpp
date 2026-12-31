@@ -14,6 +14,9 @@
 #include "patterns.h"
 #include "plan_story.h"
 #include "plan_why.h"
+#include "build_up.h"
+#include "sights.h"
+#include "structures.h"
 #include "squares.h"
 #include "vision.h"
 #include "words.h"
@@ -419,6 +422,7 @@ std::string to_you(std::string text, Color us) {
     const bool first = starts(text, we.c_str());
     constexpr const char* PAIRS[][2] = {{" has ", " have "}, {" is ", " are "}, {" wants ", " want "}, {" plays ", " play "}, {" wins ", " win "}, {" gets ", " get "}, {" needs ", " need "}, {" can ", " can "}};
     replace_all(text, "pawn of " + we + "'s ", "pawn of yours ");
+    replace_all(text, we + "'s on ", "yours on ");
     replace_all(text, we + "'s ", "your ");
     for (const auto& p : PAIRS) replace_all(text, we + p[0], std::string("you") + p[1]);
     return first ? capital(text) : text;
@@ -2357,6 +2361,168 @@ std::string proven(const BalanceStory& balance, Color us) {
 
 void tell_finding(Recap& told, const Found& f);
 
+// What else there is on the board, in a few words each (sights.h). First what the
+// best line does something about: of those, Stockfish's own line does something
+// about 65%, of the others about 13% (8,230 facts of fresh games, sights_check).
+constexpr std::size_t SIGHTS = 6;
+void tell_sights(Recap& told) {
+    using P = Recap::Part;
+    const Color us = told.start.side_to_move();
+    std::vector<Sight> all = sights_of(told.start, us);
+    link_sights(told.start, told.line, all, 3);
+    std::string known;
+    Bitboard shown = 0;
+    std::size_t place = 0;
+    for (std::size_t i = 0; i < told.parts.size(); ++i) {
+        const P& p = told.parts[i];
+        if (p.kind != P::STAND && p.kind != P::NOTICE && p.kind != P::LINK) continue;
+        known += p.name + " " + p.text + " ", place = i + 1;
+        if (p.kind != P::STAND) shown |= p.squares;
+    }
+    const auto has = [&](const std::string& text) { return known.find(text) != std::string::npos; };
+    const auto told_already = [&](const Sight& s) {
+        switch (s.kind) {
+            case Sight::OPEN_FILE: return has(s.name.substr(s.name.size() - 6));  // "b-file"
+            case Sight::HALF_FILE: return has(s.name.substr(s.name.size() - 6)) || (s.about & shown);
+            case Sight::AT_HOME: return has("at home") || has("lead in development");
+            case Sight::KING_OPEN: case Sight::KING_ALONE: case Sight::KING_MIDDLE: return has(s.good == us ? "'s king" : "our king") || has("own king") || has(" king on ");
+            case Sight::LOCKED: return has("center is locked");
+            case Sight::MAJORITY: case Sight::WING: return false;
+            default: return (s.about & shown) != 0;
+        }
+    };
+    std::erase_if(all, told_already);
+    std::stable_sort(all.begin(), all.end(), [](const Sight& x, const Sight& y) { return x.weight * (x.when >= 0 ? 3 : 1) > y.weight * (y.when >= 0 ? 3 : 1); });
+    std::vector<P> rows;
+    std::map<int, int> kinds;
+    int keys = 0;
+    Bitboard about = 0;
+    for (const Sight& s : all) {
+        if (rows.size() == SIGHTS) break;
+        const bool single = (s.about & (s.about - 1)) == 0 || s.kind == Sight::PAWN_BREAK;
+        // Each piece once, and not three open files.
+        if ((single && (s.about & about)) || kinds[int(s.kind)] >= (s.when >= 0 ? 2 : 1)) continue;
+        if (single) about |= s.about;
+        ++kinds[int(s.kind)];
+        P p{P::SIGHT, Recap::BOARD, s.detail + ".", s.squares, {}};
+        p.name = s.name, p.good = s.good == us;
+        // (If everything is important, nothing is: three at most. And that one of
+        // your own pieces, which nobody attacks, moves on is no news.)
+        p.key = s.when >= 0 && keys < 3 && !(s.kind == Sight::LOOSE && s.good != us);
+        keys += p.key;
+        if (p.key && told.start.piece_on(s.used.from()) != NO_PIECE && color_of(told.start.piece_on(s.used.from())) == us) p.moves = {s.used};
+        rows.push_back(std::move(p));
+    }
+    std::stable_sort(rows.begin(), rows.end(), [](const P& x, const P& y) { return x.key > y.key; });
+    told.parts.insert(told.parts.begin() + std::ptrdiff_t(place), rows.begin(), rows.end());
+}
+
+// The pawn structure: what stands there, and which of the moves that are typical
+// with such pawns (counted in Stockfish's lines, structures.h) are played here. A
+// strong player starts from this and then looks for the exact move.
+constexpr double TYPICAL = 1.6;  // told if it's so many times as common as elsewhere
+void tell_structure(Recap& told) {
+    using P = Recap::Part;
+    const Board& b = told.start;
+    const Color us = b.side_to_move(), them = opposite(us);
+    const std::string they = name_of(them);
+    const std::vector<Structure> all = structure_of(b);
+    if (all.empty() || b.game_phase() < 10) return;
+    const Structure& s = all[0];
+    const auto known = [&](const Board& at, Color c) {
+        std::vector<UsualMove> moves = usual_moves(at, s, c);
+        std::erase_if(moves, [](const UsualMove& u) { return u.why.empty() || u.times() < TYPICAL; });
+        return moves;
+    };
+    // Which of it does the best line do, as long as the pawns stand like that?
+    struct Done { UsualMove what; Move move; std::string text; int ply; };
+    std::vector<Done> done;
+    Board at = b;
+    for (std::size_t i = 0; i < told.line.size() && i < 11; ++i) {
+        if (i % 2 == 0) {
+            const std::vector<Structure> now = structure_of(at);
+            if (now.empty() || now[0].kind != s.kind || now[0].owner != s.owner) break;
+            const std::vector<UsualMove> usual = known(at, us);
+            const UsualMove* u = told.line[i].is_capture() ? nullptr : usual_move(usual, at, told.line[i]);
+            if (u && std::none_of(done.begin(), done.end(), [&](const Done& d) { return d.what.to == u->to; })) done.push_back({*u, told.line[i], bold(at, told.line[i]), int(i)});
+        }
+        at.make_move(told.line[i]);
+    }
+
+    // On the board: only what stands there. It's the frame for all the rest, and
+    // says some of the short facts already.
+    P row{P::SIGHT, Recap::BOARD, structure_detail(s, b, us) + ".", s.squares, {}};
+    row.name = structure_title(s, b, us), row.key = !done.empty();
+    const bool chains = s.kind == Structure::FRENCH || s.kind == Structure::INDIAN;
+    const bool alone = s.kind == Structure::ISOLANI || s.kind == Structure::HANGING;
+    bool told_already = false;
+    for (std::size_t i = told.parts.size(); i-- > 0;) {
+        P& p = told.parts[i];
+        // The chains say that the center is locked, and where to play as well. (But
+        // what a later row draws on has to stay.)
+        if (chains && p.kind == P::NOTICE && p.name == "The center is locked") {
+            // (If the best move is typical, "What points to it" says what it does there.)
+            const P center = p;
+            const auto uses = [&](const P& u) { return is_about(u, center); };
+            if (std::any_of(told.parts.begin(), told.parts.end(), uses) && (done.empty() || done[0].ply > 0)) p.text += " " + sentences(capital(structure_detail(s, b, us)) + "."), told_already = true;
+            else {
+                row.key |= center.key, told.parts.erase(told.parts.begin() + std::ptrdiff_t(i));
+                std::erase_if(told.parts, uses), i = std::min(i, told.parts.size());
+            }
+            continue;
+        }
+        if (p.kind != P::SIGHT) continue;
+        if (!p.key && starts(p.name, "Half-open ") && row.text.find(p.name.substr(10)) != std::string::npos) { told.parts.erase(told.parts.begin() + std::ptrdiff_t(i)); continue; }
+        const std::string open = s.kind == Structure::OPEN_E ? "Open e-file" : s.kind == Structure::OPEN_D ? "Open d-file" : s.kind == Structure::OPEN_C ? "Open c-file" : "";
+        if (!open.empty() && p.name == open) row.text = "the " + open.substr(5) + " is open: " + p.text;
+        else if (!(chains && p.name == "Locked center") && !(alone && starts(p.name, "Weak pawn") && (p.squares & s.squares)) && !(s.kind == Structure::HOLE && p.name == "Weak square " + row.name.substr(10))) continue;
+        row.key |= p.key;
+        told.parts.erase(told.parts.begin() + std::ptrdiff_t(i));
+    }
+    std::size_t place = 0;
+    for (std::size_t i = 0; i < told.parts.size(); ++i) if (told.parts[i].kind == P::STAND) place = i + 1;
+    if (!told_already) told.parts.insert(told.parts.begin() + std::ptrdiff_t(place), row);
+
+    // Is what they want the usual thing with these pawns? Then it will come back.
+    for (P& p : told.parts) {
+        if (p.kind != P::WISH || p.moves.size() != 1) continue;
+        const std::vector<UsualMove> usual = known(b, them);
+        const Board free = pass_from(b);
+        if (const UsualMove* u = usual_move(usual, free, p.moves[0])) {
+            // Right behind the sentence about that move ("8. Bd3" has a dot, too, but
+            // moves stand between stars).
+            const std::string move = bold(free, p.moves[0]);
+            std::size_t end = p.text.find(move);
+            bool inside = false;
+            for (end = end == std::string::npos ? p.text.size() : end + move.size(); end < p.text.size(); ++end) {
+                if (p.text.compare(end, 2, "**") == 0) inside = !inside, ++end;
+                else if (!inside && p.text[end] == '.' && (end + 1 == p.text.size() || p.text[end + 1] == ' ')) { ++end; break; }
+            }
+            p.text.insert(end, " That's typical with these pawns: " + u->why + "."), p.squares |= u->squares;
+        }
+        break;
+    }
+
+    // And what comes after the best move.
+    const bool plan = std::any_of(told.parts.begin(), told.parts.end(), [](const P& q) { return q.kind == P::PLAN; });
+    std::string text;
+    std::vector<Move> moves;
+    Bitboard squares = 0;
+    for (const Done& d : done) {
+        if (d.ply == 0 || moves.size() == (plan ? 1 : 2)) continue;
+        // (The plan is about that move already.)
+        if (std::any_of(told.parts.begin(), told.parts.end(), [&](const P& p) { return p.kind == P::PLAN && p.text.find(d.text) != std::string::npos; })) continue;
+        text += (moves.empty() ? capital(usual_text(d.what)) + " is typical with these pawns: " : " So is " + usual_text(d.what) + ": ") + d.what.why + ". " + d.text + " does that.";
+        moves.push_back(d.move), squares |= d.what.squares;
+    }
+    if (moves.empty()) return;
+    P p{P::PLAN, "The longer plan", sentences(text), squares, moves};
+    if (plan) p.name = "Typical here";
+    std::size_t after = told.parts.size();
+    for (std::size_t i = 0; i < told.parts.size(); ++i) if (told.parts[i].kind == P::PLAN || (!plan && (told.parts[i].kind == P::MOVE || told.parts[i].kind == P::USE))) after = i + 1;
+    told.parts.insert(told.parts.begin() + std::ptrdiff_t(after), std::move(p));
+}
+
 // "Pawns that move up take squares away", "from e4 your pawn attacks a piece":
 // true for any pawn. Which squares, and which piece?
 void make_concrete(PlanWhy& why, const Board& start, const std::vector<Move>& line) {
@@ -2383,6 +2549,10 @@ Recap tell_recap(const Recap& recap, const BalanceStory* balance, const GamePlan
     const std::string they = name_of(opposite(us));
     const auto move = [&] { return std::find_if(told.parts.begin(), told.parts.end(), [](const Recap::Part& p) { return p.kind == Recap::Part::MOVE; }); };
     const bool threat = std::any_of(told.parts.begin(), told.parts.end(), [](const Recap::Part& p) { return p.kind == Recap::Part::THREAT; });
+    if (vision) {
+        told.lines = vision->answers;
+        told.lines.insert(told.lines.end(), vision->answersThen.begin(), vision->answersThen.end());
+    }
     const std::vector<Link> links = links_of(told, balance, quietly, study);
     // Something has to be done first: then the longer plan is the one for after it.
     const int first_moves = vision && !told.quiet && !told.score.mateIn ? vision->first : 0;
@@ -2442,14 +2612,6 @@ Recap tell_recap(const Recap& recap, const BalanceStory* balance, const GamePlan
                 if (first_moves == 0 && !why.steps.empty() && why.steps[0] == told.line[0]) {
                     std::string& now = move()->text;
                     if (const std::size_t at = now.find(" There's nothing to win right now, so"); at != std::string::npos) now.erase(at);
-                    // (If it's the whole plan, the plan says so.)
-                    if (why.steps.size() > 1) {
-                        const std::size_t others = std::min({now.find(" It isn't the only good move"), now.find(" You can take the "), now.find(" Taking the "), now.size()});
-                        // "It" has to be the best move: not if another one was named in between.
-                        const std::string before = now.substr(0, others), best = bold(told.start, told.line[0]);
-                        const bool clear = before.find("**", before.find(best) == std::string::npos ? 0 : before.find(best) + best.size()) == std::string::npos;
-                        now.insert(others, (clear ? " It's" : " " + best + " is") + std::string(" also the first step of the longer plan."));
-                    }
                 }
                 const auto tell = [&](const std::string& name, const std::string& text, Bitboard squares, const std::vector<Move>& moves) {
                     if (text.empty()) return;
@@ -2460,6 +2622,8 @@ Recap tell_recap(const Recap& recap, const BalanceStory* balance, const GamePlan
                 make_concrete(why, told.start, told.line);
                 tell("", afterwards(why.goal) + (why.how.empty() ? "" : " " + why.how), why.whySquares, first_moves ? std::vector<Move>() : why.steps);
                 tell("Why here", why.why, why.whySquares, {});
+                tell("Why not at once", why.wait, why.waitSquares, {});
+                tell("How it builds up", why.build, why.buildSquares, first_moves ? std::vector<Move>() : why.buildMoves);
                 tell("What it changes", why.gain, why.gainSquares, {});
                 if (first_moves == 0) told.planWins = why.wins;
             }
@@ -2537,6 +2701,26 @@ Recap tell_recap(const Recap& recap, const BalanceStory* balance, const GamePlan
         if (theme.empty() && !team && !rows.empty()) rows[0].name.clear();
         theme.insert(theme.begin() + first, rows.begin(), rows.end());
     }
+    // Nothing yet, but the best move goes at a weak pawn, and another one follows?
+    // Then that's the plan. (Our line at 1M nodes against Stockfish's, 2,600 weak
+    // pawns: if both hold, Stockfish's goes at the same pawn in 81% of 118; if only
+    // later moves do, in 58%; and at one that ours leaves alone in 21%.)
+    if (theme.empty() && first_moves >= 0 && !told.score.mateIn && !told.line.empty() && !told.line[0].is_capture())
+        for (const Sight& s : sights_of(told.start, us)) {
+            if (s.kind != Sight::WEAK_PAWN || s.good != us) continue;
+            const Square pawn = lsb(s.about);
+            const BuildUp up = pressure_on(told.start, first_of(told.line, 9), pawn);
+            if (up.moves.size() < 2 || up.moves[0] != told.line[0]) continue;
+            const auto row = [&](const std::string& name, const std::string& text, Bitboard squares, const std::vector<Move>& moves) {
+                if (text.empty()) return;
+                Recap::Part p{Recap::Part::PLAN, "The longer plan", sentences(text), squares, moves};
+                p.name = name;
+                theme.push_back(std::move(p));
+            };
+            row("", "Go for the weak pawn on " + square_to_string(pawn) + ". " + up.steps + (up.count.empty() ? "" : " " + up.count), up.squares, up.moves);
+            row("Why here", "No other pawn can protect it" + std::string(s.detail.find("it can't move") != std::string::npos ? ", and it can't move away" : "") + ". Now " + who_protects(told.start, pawn) + ".", s.about | (told.start.attackers_to(pawn) & told.start.pieces(opposite(us))), {});
+            break;
+        }
     // What the side would love to have, if it could wish for something: tested, so
     // it's worth something and can be reached. Without another plan it is the plan.
     if (vision && vision->first == std::max(0, first_moves) && !told.score.mateIn) {
@@ -2700,6 +2884,10 @@ Recap tell_recap(const Recap& recap, const BalanceStory* balance, const GamePlan
             for (Recap::Part& p : told.parts) if (p.kind == Recap::Part::STAND) { p.text += " " + all, p.squares |= squares; break; }
         tell_finding(told, *vision->finding);
     }
+    if (!told.score.mateIn && !told.start.in_check()) tell_sights(told), tell_structure(told);
+    // The same for the longer rows: does the best move, or the plan, do something about it?
+    for (Recap::Part& p : told.parts)
+        if (p.kind == Recap::Part::LINK || p.kind == Recap::Part::NOTICE) p.key = std::any_of(told.parts.begin(), told.parts.end(), [&](const Recap::Part& u) { return is_about(u, p); });
     return told;
 }
 
@@ -2740,6 +2928,8 @@ void tell_finding(Recap& told, const Found& f) {
                 if (idea && h.board >= 0 && s.board < 0 && all.empty()) s.board = h.board, s.said = idea;
                 continue;
             }
+            // (What makes it typical may be what was just said.)
+            if (h.kind == Hint::USUAL && ((h.squares & s.squares & ~h.reason) || known.find("typical") != std::string::npos)) text = "is typical with these pawns";
             // "Attacks the bishop on b4, and gets away from the bishop on b4."
             if (h.kind == Hint::FLEES && !all.empty() && all[0].find(whom) != std::string::npos) continue;
             if (hunts) hunted |= h.squares;
@@ -2780,8 +2970,8 @@ void tell_finding(Recap& told, const Found& f) {
         std::vector<Move> moves{r.idea.move};
         const std::string does = r.line.empty() ? "" : purpose_text(after, r.line, 30);
         switch (r.verdict) {
-            case Rival::AS_GOOD: text += r.comesLater ? "It's about as good at once, and in the best line it comes a little later." : "It's about as good."; break;
-            case Rival::LESS: text += r.comesLater ? "At once it's a bit less good: it comes a little later in the best line." : "It's playable, but a bit less good."; if (!against.empty()) text += " " + against + "."; break;
+            case Rival::AS_GOOD: text += r.comesLater ? "About as good: the best line plays it a little later." : "About as good."; break;
+            case Rival::LESS: text += r.comesLater ? "A bit less good now: the best line plays it a little later." : "Playable, but a bit less good."; if (!against.empty()) text += " " + against + "."; break;
             case Rival::LOSES:
                 moves.push_back(r.line[0]);
                 text += starts(does, "wins") || starts(does, "mates") || starts(does, "is checkmate") ? "But then " + they + " has " + answer + ", which " + short_clause(does) + "." : "But after " + answer + " it costs you " + (r.lost >= 280 ? "a piece" : "at least a pawn") + ".";
@@ -2835,8 +3025,26 @@ void tell_finding(Recap& told, const Found& f) {
     const Speech best_speech = speaks(connected_first(hints), move->text);
     Bitboard squares = best_speech.squares | stopped;
     std::string points = best_speech.text;
-    if (f.hints.empty() && f.rank >= Finder::LOOKED_AT) points = "not much: the board points to other moves first, so this one is hard to find. Compare them, and it's what is left";
-    else if (!points.empty()) points = "it " + points;
+    // Nothing that speaks for it by itself? Then what's on the board may: what the
+    // move makes use of (sights.h).
+    std::string use;
+    if (points.empty() && best_speech.board < 0) {
+        std::vector<Sight> all = sights_of(told.start, us);
+        std::erase_if(all, [&](const Sight& s) {
+            const bool place = s.kind == Sight::WEAK_SQUARE || s.kind == Sight::WEAK_PAWN || s.kind == Sight::TARGET || s.kind == Sight::OPEN_FILE || s.kind == Sight::HALF_FILE || s.kind == Sight::PINNED || s.kind == Sight::PASSED_PAWN;
+            return !place || s.good != us || !uses(told.start, told.line[0], s);
+        });
+        std::stable_sort(all.begin(), all.end(), [](const Sight& x, const Sight& y) { return x.weight > y.weight; });
+        if (all.size() > 1 && all[1].about == all[0].about) all.erase(all.begin() + 1);
+        for (std::size_t i = 0; i < all.size() && i < 2; ++i) {
+            std::string name = all[i].name;
+            name[0] = char(std::tolower(name[0]));
+            use += (i ? " and the " : "the ") + name, squares |= all[i].squares;
+        }
+        if (!use.empty()) points = use + ": " + bold(told.start, told.line[0]) + (all.size() > 1 ? " makes use of both" : all[0].kind == Sight::WEAK_PAWN || all[0].kind == Sight::TARGET || all[0].kind == Sight::PINNED ? " goes at it" : " makes use of it");
+    }
+    if (use.empty() && f.hints.empty() && f.rank >= Finder::LOOKED_AT) points = "not much: the board points to other moves first, so this one is hard to find. Compare them, and it's what is left";
+    else if (use.empty() && !points.empty()) points = "it " + points;
     if (best_speech.board >= 0) {
         const std::string reason = fact_reason(best_speech.board, us, told.start);
         if (best_speech.said.empty()) points += ", and that counts for more " + reason;
@@ -2907,6 +3115,12 @@ bool shorten(Recap& recap) {
     };
     if (many(Recap::Part::ALTERNATIVE) > 1 && drop(other())) return true;
     if (rows() > 4 && drop(row())) return true;
+    // Two of the short rows share a line, so they go in pairs.
+    const auto drop_sights = [&](int most) {
+        if (many(Recap::Part::SIGHT) <= most) return false;
+        while (many(Recap::Part::SIGHT) > most) drop(last(Recap::Part::SIGHT));
+        return true;
+    };
     if (drop(last(Recap::Part::LESSON))) return true;
     // The line says it, too, only with less words.
     if (drop(last(Recap::Part::NEXT))) return true;
@@ -2946,6 +3160,7 @@ bool shorten(Recap& recap) {
     // (But if one of them is all there is, it's the plan.)
     if (std::any_of(recap.parts.begin(), recap.parts.end(), [&](const Recap::Part& p) { return p.kind == Recap::Part::PLAN && !extra(p); }) && drop_extra(0)) return true;
     if (rows() > 3 && drop(row())) return true;
+    if (drop_sights(4)) return true;
     if (drop(other())) return true;
     if (rows() > 2 && drop(row())) return true;
     // The moves alone say less than what the best one does about what was seen,
@@ -2970,9 +3185,11 @@ bool shorten(Recap& recap) {
             }
         return drop(at);
     }
+    if (drop_sights(2)) return true;
     if (rows() > 1 && drop(row())) return true;
     if (drop(row())) return true;
     if (drop(last(Recap::Part::IDEA))) return true;
+    if (drop_sights(0)) return true;
     if (drop(last(Recap::Part::WISH))) return true;
     // A plan without its reasons is only half a plan: they go after all that can be spared.
     if (const int at = last(Recap::Part::PLAN); at >= 0 && !recap.parts[at].name.empty() && drop(at)) return true;

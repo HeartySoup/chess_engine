@@ -9,6 +9,7 @@
 #include "move_facts.h"
 #include "movegen.h"
 #include "squares.h"
+#include "structures.h"
 #include "teamwork.h"
 #include "words.h"
 
@@ -41,9 +42,11 @@ struct Scene {
     Color us, them;
     Bitboard active, sleepers, ring, weak, loose = 0, open = 0, half = 0, passers;
     std::vector<Push> pushes;
+    std::vector<UsualMove> usual;  // what one plays with such pawns
     int least = 99;
     explicit Scene(const Board& board) : b(board), us(b.side_to_move()), them(opposite(us)) {
         active = active_of(b, them), sleepers = asleep(b, us), weak = weak_pawns(b, them), passers = passed_pawns(b, us);
+        if (b.game_phase() >= 10) for (const Structure& s : structure_of(b)) usual = usual_moves(b, s, us);
         ring = king_attacks(b.king_square(them)) | square_bb(b.king_square(them));
         for (Bitboard p = b.pieces(us) & ~b.pieces(KING); p;) if (const Square s = pop_lsb(p); !(b.attackers_to(s) & b.pieces(us))) loose |= square_bb(s);
         for (int f = 0; f < 8; ++f) if (!(b.pieces(us, PAWN) & file_bb(f))) (b.pieces(them, PAWN) & file_bb(f) ? half : open) |= file_bb(f);
@@ -163,6 +166,10 @@ std::vector<Hint> hints_of(const Scene& s, Move m) {
         break;
     }
     add(Hint::GIVES_CHECK, x.in_check(), "gives check", 0);
+    if (const UsualMove* u = usual_move(s.usual, b, m)) {
+        add(Hint::USUAL, true, u->why.empty() ? "" : "is typical with these pawns, as " + u->why, u->squares);
+        add(Hint::VERY_USUAL, u->times() >= 2.2);
+    }
 
     // Only weighed.
     const Bitboard same = piece ? x.attackers_to(to) & b.pieces(them) & (minor ? b.pieces(KNIGHT) | b.pieces(BISHOP) : b.pieces(type)) : 0;
@@ -474,7 +481,7 @@ int won(const Board& b, std::vector<Move> moves) {
 const char* hint_name(Hint::Kind k) {
     constexpr const char* NAMES[] = {"chases", "frees sleeper", "clears chase", "clears center", "opens way", "clears castle", "castles", "wakes", "cramped", "room", "from rim", "flees", "covers", "attacks", "weak pawn", "at king",
                                      "open file", "half file", "lever", "passed", "outpost", "guards", "center", "check",
-                                     "pins", "unpins", "stops push", "stops wish", "prepares", "heads for outpost", "doubles", "seventh", "blocks passer", "king in", "connects", "rook lever", "threatens", "other color", "supports", "hits center", "duo", "wedge", "back", "less room", "offers minor", "offers rook", "offers queen", "king", "queen", "rook", "king pawn", "edge pawn", "luft", "faces king", "joins"};
+                                     "pins", "unpins", "stops push", "stops wish", "prepares", "heads for outpost", "doubles", "seventh", "blocks passer", "king in", "connects", "rook lever", "threatens", "other color", "supports", "hits center", "duo", "wedge", "usual", "back", "less room", "offers minor", "offers rook", "offers queen", "king", "queen", "rook", "king pawn", "edge pawn", "luft", "faces king", "joins", "very usual"};
     static_assert(std::size(NAMES) == Hint::COUNT);
     return NAMES[k];
 }
