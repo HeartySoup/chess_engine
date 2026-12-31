@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstdint>
 #include <optional>
 #include <string>
 #include <vector>
@@ -22,6 +23,11 @@
 // quiet positions (tools/finder_check, `fit`): not whether it's true, but how much
 // more often the best move has it than the other sensible moves of the same
 // position. "Develops a piece" is true of many, so it counts little.
+//
+// And how much it counts depends on what else is on the board (Fact). To chase
+// a piece with a pawn is good, and better if that piece has nowhere to go. To
+// open a line is better while their king is still in the middle. Which fact
+// makes which kind of move better was tried for all pairs (finder_links.inc).
 //
 // That gives two or three candidates. Which of them it is, the board alone
 // doesn't say: that takes a short calculation (Finder).
@@ -51,23 +57,71 @@ struct Hint {
         GUARDS,       // protects something that nobody protected
         CENTER,       // a pawn takes its place in the center
         GIVES_CHECK,
+        PINS,
+        UNPINS,
+        STOPS_PUSH,   // a pawn of theirs would have chased a piece of ours
+        STOPS_WISH,   // the move that their side of the board points to first isn't possible any more, or loses a piece
+        PREPARES,     // makes a move possible that the board would point to more than to any now
+        HEADS_OUT,    // a knight or bishop is one move away from an outpost now
+        DOUBLES,      // a second rook or the queen on an open or half-open file
+        SEVENTH,
+        BLOCKS,       // stands in front of their passed pawn
+        KING_IN,      // few pieces are left, and the king comes to the middle
+        CONNECTS,     // the rooks
+        ROOK_LEVER,   // a pawn challenges a pawn, and a rook of ours stands behind it
+        THREATENS,    // something could be taken next that couldn't be before
+        OTHER_COLOR,  // to a square of the color that their only bishop can't reach
+        SUPPORTS,     // protects an own pawn in the center once more
+        HITS_CENTER,  // attacks a pawn of theirs in the center
+        DUO,          // two pawns next to each other in the center
+        WEDGE,        // a protected pawn on the fifth rank
         // These are only weighed, and not told:
-        BACK, LESS_ROOM, OFFERS_MINOR, OFFERS_ROOK, OFFERS_QUEEN, KING, QUEEN, ROOK, KING_PAWN, EDGE_PAWN, COUNT
+        BACK, LESS_ROOM, OFFERS_MINOR, OFFERS_ROOK, OFFERS_QUEEN, KING, QUEEN, ROOK, KING_PAWN, EDGE_PAWN, LUFT, FACES_KING, JOINS, COUNT
     } kind;
     std::string text;      // goes on after the move: "chases the knight on g4". Empty: not told
     Bitboard squares = 0;
+    std::string because;   // goes on after `text`: "and that knight has hardly anywhere to go"
+    Bitboard reason = 0;   // the squares of that
+    int board = -1;        // a Fact about the whole board that makes it count for more here
+    double worth = 0;      // what it counts here, with all that makes it count for more or less
 };
 const char* hint_name(Hint::Kind k);
 double weight_of(Hint::Kind k);
+
+// What can make a question count for more, or for less.
+struct Fact {
+    enum Kind {
+        // About the board, the same for all moves:
+        THEIR_KING_MID, OUR_KING_MID, OPPOSITE, AHEAD, BEHIND, UP, DOWN, FEW_LEFT, NO_QUEENS, LOCKED, OPEN_CENTER, OPEN_FILE,
+        PAIR, THEIR_PAIR, AIMED, AIMED_AT_US, BARE_KING, OUR_BARE_KING, LESS_SPACE, NONE_OUT, ASLEEP, ALL_OUT, CRAMPED, THEY_REST, THEY_PLAY,
+        BOARD_COUNT,
+        // About the one that the move attacks:
+        LOOSE = BOARD_COUNT, WORTH_MORE, TRAPPED, ATTACKED_TWICE, ONLY_ONE, AIMED_AT_KING, TWO,
+        // About where it goes:
+        PAWN_BEHIND, UNCHASED, CENTRAL, FILE_AT_KING, FILE_WEAK, FILE_FREE,
+        // It answers several questions at once:
+        TWO_JOBS, MANY_JOBS,
+        COUNT
+    };
+};
+const char* fact_name(int fact);
+// The fact in words, for the side `us`: "Black's king is still in the middle",
+// and as a reason: "with Black's king still in the middle". Empty: not told.
+std::string fact_text(int fact, Color us, const Board& b, Bitboard* squares = nullptr);
+std::string fact_reason(int fact, Color us, const Board& b);
 
 struct Candidate {
     Move move;
     double score = 0;
     std::vector<Hint> hints;  // the ones that count most first, only those to tell
     std::vector<Hint::Kind> kinds;  // all of them
+    std::uint64_t facts = 0;        // a bit for each Fact
 };
 // Every quiet move that doesn't lose a piece at once, the most promising first.
 std::vector<Candidate> candidates(const Board& b);
+// What speaks against it in general: such moves are picked less often than
+// usual when that is so. Empty if there's nothing.
+std::string against_text(const Candidate& c, const Board& b);
 
 // A pawn move that would be good to have, if an own piece weren't in its way.
 struct BlockedPush { Square pawn, to, blocker, target; };  // target: whom it would chase
