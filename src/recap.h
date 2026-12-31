@@ -149,6 +149,8 @@ struct Recap {
         bool strength = false;     // PLAN: how to use what you have, or to hold back what they have
         bool material = false;     // more pieces: of what a side has, the last to go
         bool tested = false;       // NOTICE: what matters most here, and that was tested (key_pieces.h): it stays longer
+        bool concrete = false;     // PLAN, strength: which moves do it: that stays longer than general advice
+        bool main = false;         // NOTICE, USE: the pawn that it's all about (key_target.h): the last one to go
         bool needsUse = false;     // NOTICE: only worth telling next to what the move does about it
     };
     static constexpr const char* GOES_ON = "How it could go";  // the heading of NEXT

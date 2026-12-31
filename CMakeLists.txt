@@ -63,6 +63,9 @@ set(CORE_FILES
     src/structures.cpp
     src/swaps.cpp
     src/key_pieces.cpp
+    src/key_target.cpp
+    src/key_file.cpp
+    src/use_strength.cpp
     src/build_up.cpp
     src/sacrifice.cpp
     src/king_view.cpp
@@ -198,6 +201,8 @@ add_fast_program(test_swaps tests/test_swaps.cpp)
 add_test(NAME swaps COMMAND test_swaps)
 add_fast_program(test_key_pieces tests/test_key_pieces.cpp)
 add_test(NAME key_pieces COMMAND test_key_pieces)
+add_fast_program(test_key_target tests/test_key_target.cpp)
+add_test(NAME key_target COMMAND test_key_target)
 add_fast_program(test_build_up tests/test_build_up.cpp)
 add_test(NAME build_up COMMAND test_build_up)
 add_fast_program(test_finder tests/test_finder.cpp)
@@ -259,6 +264,8 @@ add_fast_program(sights_check tools/sights_check.cpp)
 add_fast_program(structure_check tools/structure_check.cpp)
 add_fast_program(swap_check tools/swap_check.cpp)
 add_fast_program(key_check tools/key_check.cpp)
+add_fast_program(target_check tools/target_check.cpp)
+add_fast_program(strength_check tools/strength_check.cpp)
 add_fast_program(build_check tools/build_check.cpp)
 add_fast_program(pattern_study tools/pattern_study.cpp)
 add_fast_program(pattern_proof tools/pattern_proof.cpp)

@@ -14,13 +14,15 @@ VisionMaker::VisionMaker(const Recap& recap) : urgent(!recap.threat.is_null()), 
     next();
     reached = now();
 }
-const Board& VisionMaker::position() const { return stage == WAY ? ways->position() : stage == SWAPS ? swapper->position() : stage == KEYS ? weigher->position() : stage == FIND ? finder->position() : stage == LINES ? start : stage == CLUES ? seeker->position() : stage == ANSWER || stage == THEN ? next_one : stage == TEAM ? waker->position() : stage == LATER ? builder->position() : dreamer->position(); }
+const Board& VisionMaker::position() const { return stage == WAY ? ways->position() : stage == SWAPS ? swapper->position() : stage == KEYS ? weigher->position() : stage == AIM ? aimer->position() : stage == ROAD ? opener->position() : stage == FIND ? finder->position() : stage == LINES ? start : stage == CLUES ? seeker->position() : stage == ANSWER || stage == THEN ? next_one : stage == TEAM ? waker->position() : stage == LATER ? builder->position() : dreamer->position(); }
 int VisionMaker::line_count() const { return stage == LATER ? builder->line_count() : stage == LINES ? OTHERS : stage == ANSWER || stage == THEN ? ANSWERS : 1; }
-int VisionMaker::nodes() const { return stage == WAY ? ways->nodes() : stage == SWAPS ? swapper->nodes() : stage == KEYS ? weigher->nodes() : stage == FIND ? finder->nodes() : stage == LINES ? WIDE : stage == CLUES ? seeker->nodes() : stage == ANSWER || stage == THEN ? ANSWER_NODES : stage == TEAM ? waker->nodes() : stage == LATER ? builder->nodes() : dreamer->nodes(); }
+int VisionMaker::nodes() const { return stage == WAY ? ways->nodes() : stage == SWAPS ? swapper->nodes() : stage == KEYS ? weigher->nodes() : stage == AIM ? aimer->nodes() : stage == ROAD ? opener->nodes() : stage == FIND ? finder->nodes() : stage == LINES ? WIDE : stage == CLUES ? seeker->nodes() : stage == ANSWER || stage == THEN ? ANSWER_NODES : stage == TEAM ? waker->nodes() : stage == LATER ? builder->nodes() : dreamer->nodes(); }
 void VisionMaker::answer(const std::vector<PlanLine>& lines) {
     if (stage == WAY) ways->answer(lines);
     else if (stage == SWAPS) swapper->answer(lines);
     else if (stage == KEYS) weigher->answer(lines);
+    else if (stage == AIM) aimer->answer(lines);
+    else if (stage == ROAD) opener->answer(lines);
     else if (stage == FIND) finder->answer(lines);
     else if (stage == LINES) {
         // The best move is the one that is told, whatever comes first here.
@@ -51,7 +53,9 @@ double VisionMaker::now() const {
     switch (stage) {
         case WAY: return 0.02;
         case SWAPS: return 0.03 + 0.01 * swapper->progress();
-        case KEYS: return 0.04 + 0.01 * weigher->progress();
+        case KEYS: return 0.04 + 0.005 * weigher->progress();
+        case AIM: return 0.045 + 0.003 * aimer->progress();
+        case ROAD: return 0.048 + 0.002 * opener->progress();
         case FIND: return 0.05 + 0.05 * finder->progress();
         case LINES: return 0.1;
         case CLUES: return 0.1 + 0.13 * seeker->progress();
@@ -83,12 +87,22 @@ void VisionMaker::next() {
         stage = SWAPS;
     }
     if (stage == SWAPS && swapper->done()) {
-        found.swaps = swapper->result();
+        found.swaps = swapper->result(), found.tried = swapper->tried();
         weigher.emplace(start);
         stage = KEYS;
     }
     if (stage == KEYS && weigher->done()) {
         found.keys = weigher->result();
+        aimer.emplace(start);
+        stage = AIM;
+    }
+    if (stage == AIM && aimer->done()) {
+        for (const KeyTarget& t : aimer->result()) if (is_told(start, t, line)) found.targets.push_back(t);
+        opener.emplace(start);
+        stage = ROAD;
+    }
+    if (stage == ROAD && opener->done()) {
+        found.file = opener->result();
         stage = LINES;
         if (!urgent) finder.emplace(start, line), stage = FIND;
     }

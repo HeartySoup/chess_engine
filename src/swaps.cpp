@@ -216,14 +216,14 @@ void SwapStudent::answer(const std::vector<PlanLine>& lines) {
     try { study(); finished = true; } catch (const Missing&) {}
 }
 void SwapStudent::study() {
-    found.clear();
+    found.clear(), seen.clear();
     if (is_over(start) || start.in_check()) return;
     std::vector<Swap> all = swaps_of(start);
     std::erase_if(all, [](const Swap& s) { return is_minor(s.own) && s.steps > MEETS; });
     if (all.empty()) return;
     const LineScore quick = ask(start, LOOK);
     if (quick.mateIn) return;  // (nobody thinks of trades then)
-    for (Swap& s : all) s.now = quick, s.then = ask(s.after, LOOK), s.gain = points(s.then) - points(s.now);
+    for (Swap& s : all) s.now = quick, s.then = ask(s.after, LOOK), s.gain = points(s.then) - points(s.now), seen.push_back({s.own, s.theirs, s.gain});
     const auto tactic = [](const Swap& s) { return s.own != QUEEN && (s.then.mateIn || std::abs(s.then.cp - s.now.cp) > TACTIC); };
     std::erase_if(all, [&](const Swap& s) { return std::abs(s.gain) < MATTERS || tactic(s); });
     std::stable_sort(all.begin(), all.end(), [](const Swap& x, const Swap& y) { return (x.own == QUEEN) != (y.own == QUEEN) ? x.own == QUEEN : std::abs(x.gain) > std::abs(y.gain); });

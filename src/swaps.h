@@ -77,6 +77,10 @@ public:
     // Those that matter: the queens first, then what changes most.
     const std::vector<Swap>& result() const { return found; }
 
+    // What every pair would come to by the first look, those that change nothing too.
+    struct Tried { PieceType own, theirs; double gain; };
+    const std::vector<Tried>& tried() const { return seen; }
+
     static constexpr int LOOK = 150000, SURE = 800000;  // nodes
     static constexpr double MATTERS = 0.06;             // points, in both looks
     static constexpr int MEETS = 1;                     // knights and bishops further apart are no trade to think about now (dream.h)
@@ -91,4 +95,5 @@ private:
     bool finished = false;
     std::map<std::string, PlanLine> answers;
     std::vector<Swap> found;
+    std::vector<Tried> seen;
 };

@@ -9,6 +9,8 @@
 #include "dream.h"
 #include "finder.h"
 #include "key_pieces.h"
+#include "key_target.h"
+#include "key_file.h"
 #include "swaps.h"
 #include "teamwork.h"
 #include "plan.h"
@@ -38,7 +40,10 @@
 // ---------------------------------------------------------------------------
 struct Vision {
     std::optional<Way> way;
+    std::vector<KeyTarget> targets;  // the pawn that is the reason why somebody is better (key_target.h)
     std::vector<KeyPiece> keys;  // pieces and pawns that matter more, or less, than they usually do (key_pieces.h)
+    std::optional<KeyFile> file;  // the open file that makes the difference (key_file.h)
+    std::vector<SwapStudent::Tried> tried;  // every pair that could be traded (swaps.h)
     std::vector<Swap> swaps;  // the trades that change something, at the start (swaps.h)
     std::vector<Clue> clues;
     std::optional<Found> finding;
@@ -67,7 +72,7 @@ public:
     const Vision& result() const { return found; }
 
 private:
-    enum Stage { WAY, SWAPS, KEYS, FIND, LINES, CLUES, ANSWER, THEN, TEAM, MINE, THEIRS, LATER, DONE };
+    enum Stage { WAY, SWAPS, KEYS, AIM, ROAD, FIND, LINES, CLUES, ANSWER, THEN, TEAM, MINE, THEIRS, LATER, DONE };
     static constexpr int OTHERS = 5, WIDE = 4000000;  // lines and nodes: the moves to compare with
     void make_later();
     void next();  // goes on to the next stage while the present one is over
@@ -82,6 +87,8 @@ private:
     std::optional<WayFinder> ways;
     std::optional<SwapStudent> swapper;
     std::optional<KeyFinder> weigher;
+    std::optional<TargetFinder> aimer;
+    std::optional<FileFinder> opener;
     std::optional<Finder> finder;
     std::optional<ClueFinder> seeker;
     std::optional<Waker> waker;

@@ -143,7 +143,7 @@ QVBoxLayout* rows_in(QWidget* box, int side, int above) {
 bool in_column(const Recap::Part& part) { return part.kind == Recap::Part::LINK && !part.has.empty(); }
 bool has_any(const Recap& recap, bool good) { return std::any_of(recap.parts.begin(), recap.parts.end(), [&](const Recap::Part& p) { return in_column(p) && p.good == good; }); }
 // What else is on the board comes after them, under its own small caption.
-bool also_there(const Recap::Part& part) { return part.heading == Recap::BOARD && part.kind != Recap::Part::STAND && !in_column(part); }
+bool also_there(const Recap::Part& part) { return part.heading == Recap::BOARD && part.kind != Recap::Part::STAND && !in_column(part) && !part.main; }
 constexpr int BETWEEN = 8;  // the two columns
 constexpr int CAPTION = 18;  // about what "You have" takes
 constexpr int GAP = 8;  // between two sections
@@ -453,6 +453,8 @@ void PlanPanel::fit() {
             one_each();
             if (!has_any(recap, true) && !has_any(recap, false)) fill(recap = before);
         }
+        // The pawn that it's all about, and what the move does with it.
+        put_all([](const P& p) { return p.main; });
         // The reasons for the plan.
         put_all([](const P& p) { return p.kind == P::PLAN && !p.strength; });
         // What the move does with what is there. (Not if it's about something that
@@ -460,6 +462,8 @@ void PlanPanel::fit() {
         put_all([&](const P& p) { return p.kind == P::USE && std::none_of(shown.parts.begin(), shown.parts.end(), [&](const P& q) { return (q.kind == P::NOTICE || q.kind == P::LINK) && !in_column(q) && q.name.substr(0, q.name.find(" (")) == p.name && !in(recap, q); }); });
         // The pawn or piece that matters most here (key_pieces.h).
         put_all([](const P& p) { return p.kind == P::NOTICE && p.tested; });
+        // Which moves put a strength to work.
+        put_all([](const P& p) { return p.kind == P::PLAN && p.strength && p.concrete; });
         // Trades that were tested, what else each side has, and what is generally
         // good with it.
         put_all([](const P& p) { return p.kind == P::PLAN && p.strength && !p.leads; });

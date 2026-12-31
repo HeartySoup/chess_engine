@@ -273,6 +273,22 @@ int main() {
         CHECK(seen);
     });
 
+    // ---- A rook and two pawns for two knights: the one that said "Black has more material" ----
+    jobs.emplace_back([] {
+        const Board b = position("1r3nk1/1bq3b1/1p3n1p/1Pp3p1/8/4B1PP/PPQ2PB1/3RR1K1 w - - 0 26");
+        for (const bool turned : {false, true}) {
+            const Board at = turned ? position("3rr1k1/ppq2pb1/4b1pp/8/1pP3P1/1P3N1P/1BQ3B1/1R3NK1 w - - 0 26") : b;
+            const Recap told = tell_recap(recap(at, 1), nullptr, nullptr);
+            check_words(told);
+            int rows = 0;
+            for (const Recap::Part& p : told.parts) if (p.material && !p.has.empty()) {
+                ++rows;
+                CHECK(p.good); SAME(p.has, turned ? "Two knights" : "A rook and two pawns"); SAME(p.detail, turned ? "for a rook and two pawns" : "for two knights");
+            }
+            CHECK(rows == 1);
+        }
+    });
+
     // ---- A pawn that matters more than others (key_pieces.h) ----
     jobs.emplace_back([] {
         const Board b = position("r3r1k1/pp3pbp/1q1ppnpB/2p5/2P1P3/1PP1Q2P/P2N1PP1/R3R1K1 b - - 1 15");

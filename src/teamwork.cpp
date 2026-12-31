@@ -286,9 +286,9 @@ std::string sleepers_text(const Board& calm, const Sleepers& s, Color you, int c
     // Who has more in play at this moment? (Without the kings.)
     const auto playing = [&](Color c) { return std::popcount(calm.pieces(c) & ~calm.pieces(PAWN) & ~calm.pieces(KING) & ~asleep(calm, c)); };
     const int yours_ = playing(you), theirs = playing(s.side);
-    if (yours_ > theirs) return text + ": at the moment " + number_text(yours_) + (yours_ > 1 ? " of your pieces are" : " of your pieces is") + " in play against " + number_text(theirs) + " of " + name_of(s.side) + "'s. That lasts for " + moves + ", so use it now." + open;
+    if (yours_ > theirs) return text + ": at the moment " + number_text(yours_) + (yours_ > 1 ? " of your pieces are" : " of your pieces is") + " in play against " + number_text(theirs) + " of " + name_of(s.side) + "'s. That lasts for " + moves + "." + open;
     text += cp >= 50 && cp - s.gain < 30 ? ", and that is where most of your advantage comes from." : ".";
-    return text + " " + name_of(s.side) + " needs " + moves + " to bring " + (many ? "them" : "it") + " in, so use the time now." + open;
+    return text + " " + name_of(s.side) + " needs " + moves + " to bring " + (many ? "them" : "it") + " in." + open;
 }
 
 namespace {
