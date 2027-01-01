@@ -340,8 +340,19 @@ std::vector<Pin> pins_on(const Board& b, Color c) {
     return all;
 }
 
+bool gets_there(const Board& b, const BoardLabel& l, const std::vector<Move>& line) {
+    if (l.moves.empty() || b.piece_on(l.square) == NO_PIECE || color_of(b.piece_on(l.square)) != b.side_to_move()) return false;
+    Square at = l.square;
+    for (std::size_t i = 0; i < line.size() && i < 10; ++i) {
+        if (line[i].from() == at) at = line[i].to();
+        else if (line[i].to() == at) return false;  // taken
+        if (at == l.moves[0].to()) return true;
+    }
+    return false;
+}
+
 const char* label_name(BoardLabel::Kind k) {
-    constexpr const char* NAMES[] = {"Hanging", "Badly guarded", "Misplaced", "Target", "Pinned", "Overloaded", "Trapped", "Loose", "Stuck", "Strong", "Weak pawn", "Passed pawn", "Exposed king", "Weak square",
+    constexpr const char* NAMES[] = {"Hanging", "Badly guarded", "Better square", "Target", "Pinned", "Overloaded", "Trapped", "Loose", "Stuck", "Strong", "Weak pawn", "Passed pawn", "Exposed king", "Weak square",
         "Tension", "Overextended", "Cramping", "Unstable", "Attacker", "King's guard", "Pawn break", "Candidate passer", "Waiting rook", "Fork square", "Lined up"};
     static_assert(sizeof(NAMES) / sizeof(*NAMES) == std::size_t(BoardLabel::COUNT));
     return NAMES[int(k)];
@@ -351,7 +362,7 @@ const char* label_meaning(BoardLabel::Kind k) {
     switch (k) {
         case BoardLabel::HANGING: return "It can be taken right now, and whoever does that gains something.";
         case BoardLabel::BADLY_GUARDED: return "There are enough protectors if you count them. It can be won all the same, because they can't do their job.";
-        case BoardLabel::MISPLACED: return "A piece on a bad square: somewhere else it would do much more. Bringing it there is often a plan of its own.";
+        case BoardLabel::MISPLACED: return "A piece that does much more on another square, and the best line brings it there.";
         case BoardLabel::TARGET: return "At least as many attackers as protectors. It holds for now, but there's nothing to spare: add an attacker, chase away a protector, or use a tactic.";
         case BoardLabel::PINNED: return "A piece that can't move, or only at a price, because something more valuable stands behind it. It can be attacked again and again, and it protects less than it seems to.";
         case BoardLabel::OVERWORKED: return "One piece with two jobs. Take or attack at one place, and it's missing at the other.";

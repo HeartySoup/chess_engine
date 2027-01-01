@@ -280,8 +280,12 @@ std::string sleepers_text(const Board& calm, const Sleepers& s, Color you, int c
     // How much that matters depends on the lines: see lines_of (patterns.h).
     const Lines lines = calm.game_phase() >= 18 ? lines_of(calm) : Lines::BETWEEN;
     const std::string pawns = std::to_string(std::popcount(calm.pieces(PAWN))) + " pawns";
+    // A pawn of yours that could open one right away. (Else both would be told: "closed", and
+    // "these two can take each other".)
+    Square own_take = NO_SQUARE;
+    for (Bitboard p = calm.pieces(you, PAWN); p && !own;) if (const Square at = pop_lsb(p); pawn_attacks(you, at) & calm.pieces(s.side, PAWN)) own_take = at;
     if (own) return capital(list) + (many ? " aren't" : " isn't") + " playing yet, and you miss " + (many ? "them" : "it") + "." + (lines == Lines::OPEN ? " With only " + pawns + " left the lines are open, and then that hurts most." : "");
-    const std::string open = lines == Lines::OPEN ? " With only " + pawns + " left the lines are open, and then that hurts most." : lines == Lines::CLOSED ? " Open a line for that: so far the pawns keep the position closed." : "";
+    const std::string open = lines == Lines::OPEN ? " With only " + pawns + " left the lines are open, and then that hurts most." : lines == Lines::CLOSED ? " Open a line for that: " + (own_take == NO_SQUARE ? std::string("so far the pawns keep the position closed.") : "your pawn on " + square_to_string(own_take) + " can take on " + square_to_string(lsb(pawn_attacks(you, own_take) & calm.pieces(s.side, PAWN))) + " already.") : "";
     std::string text = name_of(s.side) + "'s " + list.substr(5) + (many ? " aren't" : " isn't") + " playing yet";
     // Who has more in play at this moment? (Without the kings.)
     const auto playing = [&](Color c) { return std::popcount(calm.pieces(c) & ~calm.pieces(PAWN) & ~calm.pieces(KING) & ~asleep(calm, c)); };

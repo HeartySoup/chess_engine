@@ -187,7 +187,7 @@ std::optional<TargetPlan> target_plan(const Board& b, const KeyTarget& t, const 
     p.goal += ".";
     // Who else could.
     std::vector<std::string> more;
-    for (const auto& j : t.join) if (!(square_bb(j.from) & used) && more.size() < 2) more.push_back(piece_on_text(b, j.from) + " by way of " + square_to_string(j.move.to()));
+    for (const auto& j : t.join) if (!(square_bb(j.from) & used) && more.size() < 2) more.push_back(piece_on_text(b, j.from) + " (by way of " + square_to_string(j.move.to()) + ")");
     if (!more.empty()) p.goal += " Your " + listed(more) + " can join.";
     p.moves.assign(line.begin(), line.begin() + last + 1);
     p.why = target_words(b, t, line).proof;

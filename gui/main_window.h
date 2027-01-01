@@ -42,6 +42,7 @@ class QPushButton;
 class QSpinBox;
 class QTabWidget;
 class QTimer;
+struct AccountChoice;
 class ReviewGraph;
 class Reviewer;
 class Studier;
@@ -80,6 +81,10 @@ public:
     // ... games of this account, newest first. Its player comes at the bottom
     // of the board, and the list says which games they won.
     void open_account_games(std::vector<std::string> found, const QString& name, const QString& site);
+    // For the start of the program: fetches the newest games of the account that
+    // was asked for last. They open when they come, unless you have started
+    // something else by then. Does nothing if no account was ever asked for.
+    void load_last_account();
     // Writes all games that are open to this file.
     bool save_file(const QString& path);
 
@@ -136,6 +141,9 @@ private:
     void load_pasted(bool andReview);
     // Asks for a Chess.com or Lichess account, and fetches its games.
     void load_account();
+    void fetch_games(const AccountChoice& choice, bool asked);
+    // Is the board as it was when the program started, with nothing to lose?
+    bool nothing_started() const;
     void account_loaded(const std::vector<std::string>& found);
     // Asks whether to save, if a file has changes that would be lost. False if
     // the user would rather stay.
@@ -251,6 +259,7 @@ private:
     QString filePath;
     // The games came from this account, not a file. "" if they didn't.
     QString accountName, accountSite;
+    bool gamesAsked = true;    // you asked for the games being fetched, the program didn't by itself
     std::vector<std::string> games = { "" };
     int gameIndex = 0;
     bool gameEdited = false;   // the game on the board isn't in `games` yet

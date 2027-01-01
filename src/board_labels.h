@@ -43,7 +43,7 @@ struct BoardLabel {
     enum Kind {
         HANGING,        // it can be won right now                           (tried out)
         BADLY_GUARDED,  // it looks protected, but it can be won             (tried out)
-        MISPLACED,      // it would do much more on another square           (tried out)
+        MISPLACED,      // it would do much more on another square           (tried out; only told if the line brings it there)
         TARGET,         // as many attackers as protectors
         PINNED,         // it can't move without losing what's behind it
         OVERWORKED,     // it has to protect two things at once
@@ -77,6 +77,10 @@ struct BoardLabel {
     std::vector<Move> moves;   // the same: how it's done, the first by `good`
     bool tried = false;        // the engine tried it out
 };
+// That a piece would do more somewhere else is true for most pieces in most games, and
+// says nothing by itself: it only helps if it gets there. Does the line bring the piece
+// of this label to its better square?
+bool gets_there(const Board& b, const BoardLabel& l, const std::vector<Move>& line);
 const char* label_name(BoardLabel::Kind k);     // "Pinned"
 const char* label_meaning(BoardLabel::Kind k);  // what the word means, for any position
 

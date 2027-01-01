@@ -1,5 +1,6 @@
 #pragma once
 
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -46,6 +47,18 @@ PlanWhy why_plan(const GamePlan& plan, const PlanStory& story, const std::vector
 // The attack on their king, as the line carries it out. Empty if fewer than two
 // of its moves have to do with the king.
 PlanWhy why_king(const Board& b, const std::vector<Move>& line);
+
+// A pawn of ours has asked their `pawn` a question, and it goes past instead of taking.
+// `after` is the board with them to move. Nothing if it can't go past.
+// (35 good pushes, Stockfish's games: where going past loses the pawn, nobody did it in 40
+// games. Elsewhere it's common, and the best answer in 6 of 35. What to do then isn't told,
+// since nothing held: the next pawn push against it came in 3 of 9 games, and a piece used
+// a square that the pawn no longer guards in 1 of 13.)
+struct GoesPast {
+    Move past;
+    bool loses = false;  // ... that pawn
+};
+std::optional<GoesPast> goes_past(const Board& after, Square pawn);
 
 // "the knight on f3 and the pawns on c4 and e4"
 std::string whats_on(const Board& b, Bitboard pieces);

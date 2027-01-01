@@ -19,15 +19,25 @@ std::vector<PlanLine> lines_of(const Analysis& analysis, const Board& position) 
     return lines;
 }
 
-// With several threads the engine counts only the positions of the first one.
-// Together they look at half as many again as were asked for: threads do some
-// of each other's work twice, and this makes up for it.
+// With several threads the engine looks at half as many positions again as were
+// asked for: threads do some of each other's work twice, and this makes up for it.
 template <class Question>
 void ask(Engine* engine, const Question& q, int threads = 1) {
     const bool shared = threads > 1 && q.nodes() >= 100000;
     engine->set_line_count(q.line_count());
-    engine->analyze(q.position(), QString("nodes %1").arg(shared ? q.nodes() / 2 * 3 / threads : q.nodes()));
+    engine->analyze(q.position(), QString("nodes %1").arg(shared ? q.nodes() / 2 * 3 : q.nodes()));
 }
+
+// The lanes of VisionMaker, one by one.
+struct LaneQuestion {
+    const VisionMaker& maker;
+    int lane;
+    const Board& position() const { return maker.position(lane); }
+    int line_count() const { return maker.line_count(lane); }
+    int nodes() const { return maker.nodes(lane); }
+};
+// The longest ones first, if there aren't enough engines for all.
+constexpr int LANES[] = {VisionMaker::WISHES, VisionMaker::REASONS, VisionMaker::STORY, VisionMaker::ANSWERS_, VisionMaker::CHOICE, VisionMaker::TRADES, VisionMaker::TARGETS, VisionMaker::SLEEPERS};
 
 template <class T>
 const T* known(const std::map<std::string, T>& all, const std::string& key) {
@@ -42,6 +52,17 @@ Planner::Planner(const QString& engineProgram, QObject* parent) : QObject(parent
     threads = std::clamp(QThread::idealThreadCount() / 2, 1, 8);
     deep = new Engine(engineProgram, this, 256, threads);
     engine = new Engine(engineProgram, this, 32);  // the memory the plans were measured with
+    helpers.resize(std::size_t(std::clamp(threads, 1, int(std::size(LANES)))));
+    for (std::size_t i = 0; i < helpers.size(); ++i) {
+        helpers[i].engine = new Engine(engineProgram, this, 64);
+        connect(helpers[i].engine, &Engine::finished, this, [this, i](const Analysis& analysis) { helper_done(i, analysis); });
+        connect(helpers[i].engine, &Engine::failed, this, [this] {
+            if (!seer) return;
+            seer.reset();
+            for (Helper& h : helpers) h.engine->stop(), h.lane = -1;
+            Q_EMIT ready();  // nothing more will come
+        });
+    }
     steady = new QTimer(this);
     steady->setSingleShot(true);
     connect(steady, &QTimer::timeout, this, &Planner::follow);
@@ -115,7 +136,12 @@ void Planner::make(const Board& position) {
 void Planner::go_on(const Recap& made) {
     if (made.over || made.line.empty()) return;
     if (!balances.count(told_key(key))) weigher.emplace(made.start, made.line, made.score);
-    else if (!visions.count(told_key(key))) seer.emplace(made);
+    else if (!visions.count(told_key(key))) {
+        for (Helper& h : helpers) h.engine->stop(), h.lane = -1;
+        // (Each lane goes on with the question it was at.)
+        if (const auto before = parked.find(told_key(key)); before != parked.end()) seer.emplace(std::move(before->second)), parked.erase(before);
+        else seer.emplace(made);
+    }
 }
 
 void Planner::hear(const Board& position, const Analysis& analysis) {
@@ -125,10 +151,28 @@ void Planner::hear(const Board& position, const Analysis& analysis) {
     if (lines.empty()) return;
     const std::string now = key_of(position);
     const bool news = heardKey != now || heard.empty() || heard[0].moves[0] != lines[0].moves[0];
+    if (heardKey != now) changes = 0;
     heardKey = now, heardAt = position, heard = std::move(lines);
     const auto shown = told.find(now);
     const bool other = shown != told.end() && shown->second != heard[0].moves[0].to_uci();
-    if (news || (other && !steady->isActive())) steady->start(STEADY);
+    if (news || (other && !steady->isActive())) steady->start(patience());
+}
+
+int Planner::patience() const {
+    // Which move is it about at the moment? Is that one still about as good?
+    const auto shown = told.find(heardKey);
+    std::string about = shown != told.end() ? shown->second : "";
+    if (recapper && key == heardKey) {
+        const std::vector<Move>& line = recapper->result().line;
+        about = !line.empty() ? line[0].to_uci() : following.to_uci();
+    }
+    const PlanLine& best = heard[0];
+    if (visions.count(heardKey + "|" + best.moves[0].to_uci())) return STEADY;  // it's all there already
+    bool equal = heard.size() == 1;  // (only one line is shown: who knows)
+    for (const PlanLine& l : heard) equal |= l.moves[0].to_uci() == about && !l.score.mateIn && !best.score.mateIn && best.score.cp - l.score.cp <= ABOUT_EQUAL;
+    int wait = STEADY;
+    if (equal) for (int i = 0; i < std::min(changes, MOST_PATIENT); ++i) wait *= 3;
+    return wait;
 }
 
 void Planner::follow() {
@@ -140,6 +184,8 @@ void Planner::follow() {
     const std::vector<Move>& line = making ? recapper->result().line : made->line;
     if (!line.empty() && line[0] == now) return;
     deep->stop();
+    for (Helper& h : helpers) h.engine->stop(), h.lane = -1;
+    if (seer) parked.insert_or_assign(told_key(key), std::move(*seer));
     recapper.reset();
     weigher.reset();
     seer.reset();
@@ -149,20 +195,22 @@ void Planner::follow() {
     if (const Recap* before = known(recaps, known_)) {
         told[key] = now.to_uci();
         go_on(*before);
-    } else recapper.emplace(*heardAt, heard);
+    } else recapper.emplace(*heardAt, heard), ++changes;
     Q_EMIT ready();
     if (recapper || weigher || seer) look_deep();
 }
 
 void Planner::stop() {
     steady->stop();
-    if (recapper || weigher || seer) deep->stop();
+    if (recapper || weigher) deep->stop();
+    if (seer) for (Helper& h : helpers) h.engine->stop(), h.lane = -1;
     if (builder || student) engine->stop();
     recapper.reset();
     weigher.reset();
     seer.reset();
     builder.reset();
     student.reset();
+    parked.clear();
 }
 
 void Planner::look_deep() {
@@ -190,10 +238,24 @@ void Planner::look_deep() {
     } else if (weigher) {
         ask(deep, *weigher, threads);
     } else if (seer) {
-        // Its longer plan is the one that is told if something has to be done first.
-        if (!recaps[told_key(key)].quiet) Q_EMIT planning(seer->progress());
-        ask(deep, *seer, threads);
+        for (std::size_t i = 0; i < helpers.size(); ++i) look_ahead(i);
     }
+}
+
+void Planner::look_ahead(std::size_t helper) {
+    Helper& h = helpers[helper];
+    // (Finished with this one? Then the next that nobody works on. It starts with an
+    // empty memory, so it doesn't matter who takes it.)
+    if (h.lane >= 0 && seer->done(h.lane)) h.lane = -1;
+    if (h.lane < 0) {
+        for (const int lane : LANES)
+            if (h.lane < 0 && !seer->done(lane) && std::none_of(helpers.begin(), helpers.end(), [&](const Helper& o) { return o.lane == lane; })) h.lane = lane;
+        if (h.lane < 0) return;
+        h.engine->forget();
+    } else if (seer->fresh(h.lane)) h.engine->forget();
+    // Its longer plan is the one that is told if something has to be done first.
+    if (!recaps[told_key(key)].quiet) Q_EMIT planning(seer->progress());
+    ask(h.engine, LaneQuestion{*seer, h.lane});
 }
 
 void Planner::look() {
@@ -222,9 +284,18 @@ void Planner::look() {
 void Planner::deep_done(const Analysis& analysis) {
     if (recapper) recapper->answer(lines_of(analysis, recapper->position()));
     else if (weigher) weigher->answer(lines_of(analysis, weigher->position()));
-    else if (seer) seer->answer(lines_of(analysis, seer->position()));
     else return;  // stopped meanwhile
     look_deep();
+}
+
+void Planner::helper_done(std::size_t helper, const Analysis& analysis) {
+    if (!seer || helpers[helper].lane < 0) return;  // stopped meanwhile
+    const int lane = helpers[helper].lane;
+    seer->answer(lane, lines_of(analysis, seer->position(lane)));
+    if (seer->done()) {
+        for (Helper& h : helpers) h.lane = -1;
+        look_deep();
+    } else look_ahead(helper);
 }
 
 void Planner::engine_done(const Analysis& analysis) {

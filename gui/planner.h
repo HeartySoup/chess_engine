@@ -19,14 +19,18 @@ class QTimer;
 struct Analysis;
 
 // ---------------------------------------------------------------------------
-// Works out what the Plan tab tells, with two engines of its own, so the
+// Works out what the Plan tab tells, with engines of its own, so the
 // engine on the board can go on.
 //
 // The first one thinks with all cores, about one question after the other: it
 // makes the recap (recap.h) in some seconds, and then finds out why the score
-// is what it is (balance_story.h). After that it looks further ahead: why this
-// way and no other, what both sides dream of, and the longer plan for after
-// the forced moves (vision.h).
+// is what it is (balance_story.h).
+//
+// After that it looks further ahead: why this way and no other, what both sides
+// dream of, and the longer plan for after the forced moves (vision.h). Those are
+// many small questions that don't need each other's answers. So some more engines
+// work on them at once, with one thread each: then the same comes out every time,
+// also when the computer is busy with something else.
 //
 // The second one makes the longer plan meanwhile (plan.h): it plays the
 // position out many times, and then tries out what stands on the board
@@ -78,11 +82,15 @@ private:
     void go_on(const Recap& made);  // with what is still missing after this recap
     void look_deep();   // the first engine's next question
     void look();        // the second one's
+    void look_ahead(std::size_t helper);  // the next question of one of the others
     void deep_done(const Analysis& analysis);
+    void helper_done(std::size_t helper, const Analysis& analysis);
     void engine_done(const Analysis& analysis);
 
     int threads = 1;  // of the first engine
     Engine *deep, *engine;
+    struct Helper { Engine* engine; int lane = -1; };
+    std::vector<Helper> helpers;  // for the lanes of VisionMaker, as many as there are cores
     std::map<std::string, Recap> recaps;             // by key_of and the best move ...
     std::map<std::string, BalanceStory> balances;    // ... the same ...
     std::map<std::string, Vision> visions;           // ... the same ...
@@ -91,6 +99,14 @@ private:
     std::map<std::string, BoardStudy> studies;       // the same
     static constexpr std::uint64_t ENOUGH = 40000000;  // positions: from then on it knows better than the recap's own look
     static constexpr int STEADY = 2000;                // milliseconds that it has to stay with a move
+    // Between moves that are about equally good it goes to and fro, and each time all of
+    // the work would start again (5 of 12 quiet positions, up to 147 seconds instead of 30).
+    // So each further change has to last three times as long as the one before. But not if
+    // the new move is clearly better: that has to be told soon.
+    static constexpr int ABOUT_EQUAL = 30;             // centipawns
+    static constexpr int MOST_PATIENT = 3;             // times three
+    int patience() const;                   // milliseconds, for the next change
+    int changes = 0;                        // so often it was made again for this position
     std::string heardKey;                   // of the position the engine on the board talks about,
     std::optional<Board> heardAt;           // that position,
     std::vector<PlanLine> heard;            // and its lines, for the side to move
@@ -103,4 +119,7 @@ private:
     std::optional<VisionMaker> seer;        // and this after that
     std::optional<PlanBuilder> builder;     // ... and the second one:
     std::optional<BoardStudent> student;    // this comes after the plan
+    // Half of `seer`'s work, from before the engine on the board changed its mind: it often
+    // comes back to the same move. By key_of and the move, like the results.
+    std::map<std::string, VisionMaker> parked;
 };

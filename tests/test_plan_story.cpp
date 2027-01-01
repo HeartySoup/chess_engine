@@ -128,6 +128,28 @@ int main() {
         CHECK(t && t->often == 1 && t->roles.size() == 1 && t->roles[0].text == "goes to d4");
     }
 
+    // ---- Two sets of games, and the line that is told (shared_theme) ----
+    {
+        const Board b = position("r4rk1/pp3ppp/8/8/8/8/PP3PPP/R4RK1 w - - 0 20");
+        const auto there = moves(b, "Rad1 Rad8 g3 g6"), around = moves(b, "h3 h6 Rfd1 Rfd8 g3 g6"), away = moves(b, "h3 h6 a3 a6");
+        const std::vector<std::vector<Move>> both(6, there), none(6, away);
+        const std::optional<Theme> t = shared_theme(b, WHITE, both, both, there);
+        CHECK(t.has_value());
+        if (t) {
+            CHECK(is_clear(*t)); CHECK(goes_for(*t, b, there)); CHECK(!goes_for(*t, b, away));
+            // The line doesn't go for it, or only one set of games does, or there's only one.
+            CHECK(!shared_theme(b, WHITE, both, both, away)); CHECK(!shared_theme(b, WHITE, none, none, there));
+            CHECK(!shared_theme(b, WHITE, both, {}, there)); CHECK(!shared_theme(b, WHITE, {}, both, there));
+            if (const std::optional<Theme> one = shared_theme(b, WHITE, both, none, there)) CHECK(one->sure < t->sure);
+            // Another way to the same place: the roles are those of the line that is told.
+            if (goes_for(*t, b, around)) {
+                const Theme other = as_in(*t, b, around);
+                CHECK(other.kind == t->kind && other.target == t->target);
+                for (const Theme::Role& r : other.roles) for (const Move m : r.moves) CHECK(std::find(around.begin(), around.end(), m) != around.end());
+            }
+        }
+    }
+
     // ---- Which kind of position is it? ----
     {
         const GamePlan fork = plan_for("8/2q1k1pp/8/8/8/2N5/PP3PPP/6K1 w - - 0 1");

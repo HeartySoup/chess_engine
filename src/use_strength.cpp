@@ -113,15 +113,16 @@ RookForTwoWords rook_for_two_words(const Board& b, const std::vector<Move>& line
     const auto rook = gain(ROOK), queen = gain(QUEEN);
     w.name = mine ? "Your rook against two pieces" : "Your two pieces against the rook";
     w.good = true;
+    bool little = false;
     if (mine) {
         if (rooks && rook && *rook >= NOTHING) w.text = "trade a pair of rooks if you can: then " + they + " has none left to stand up to yours.";
-        else if (rooks && rook && *rook > -NOTHING / 4) w.text = "on average the rook gets stronger once a pair of rooks is traded. Here that changes little, so don't go out of your way for it.";
+        else if (rooks && rook && *rook > -NOTHING / 4) w.text = "trading a pair of rooks changes little here.", little = true;  // (Each open file is worth about a third of a pawn to that side: 136 positions.)
         else if (!rooks) w.text = they + " has no rook left to stand up to yours: go for open files, and for pawns that only one piece protects.";
     } else {
         if (rooks && rook && *rook <= -NOTHING) w.text = "keep your rook on: without it, nothing of yours can stand up to " + they + "'s.";
         else if (!rooks) w.text = "attack one thing with both: a rook can protect it only once.";
     }
-    if (queen && std::abs(*queen) < NOTHING && trades(QUEEN) >= 0) w.text += std::string(w.text.empty() ? "" : " ") + "Trading queens is fine as well: here that changes next to nothing.";
+    if (queen && std::abs(*queen) < NOTHING && trades(QUEEN) >= 0) w.text = little ? "trading queens or a pair of rooks is fine, but it changes little here. Open files matter more." : w.text + (w.text.empty() ? "trading queens is fine: here that changes next to nothing." : " Trading queens is fine as well: here that changes next to nothing.");
     if (w.text.empty()) w.name.clear();
     return w;
 }

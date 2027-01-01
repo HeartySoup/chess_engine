@@ -195,7 +195,10 @@ SwapWords swap_words(const Board& b, const Swap& s) {
     const bool decided = s.material == Swap::DECIDES && std::any_of(w.because.begin(), w.because.end(), [](const SwapReason& r) { return r.kind == SwapReason::MATERIAL; });
     if (!decided && now != then && std::abs(now) != 5 && std::abs(then) != 5) {
         const std::string without = s.own == QUEEN ? "Without the queens " : is_minor(s.own) ? "With those two gone " : one ? "Without the rooks " : "With a pair of rooks less ";
-        w.text += " " + without + (then == 0 ? "it would be about equal" : then > 0 ? std::string("you'd be ") + state_text(then) : they + " would be " + state_text(-then)) + ".";
+        // "Without the queens you'd be a bit better" sounds like a gain, if you're winning now.
+        w.text += " " + without + (then == 0 ? now > 0 ? "your lead would be gone" : "it would be about equal"
+                                   : then > 0 ? now > then ? then == 1 ? std::string("little of your lead would be left") : std::string("you'd be better by less than now") : std::string("you'd be ") + state_text(then)
+                                   : now < then ? they + " would only be " + state_text(-then) : they + " would be " + state_text(-then)) + ".";
     }
     w.squares |= square_bb(s.from) | square_bb(s.to);
     return w;

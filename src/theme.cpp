@@ -540,3 +540,67 @@ std::vector<Theme> find_themes(const Board& start, Color side, const std::vector
 }
 
 bool is_clear(const Theme& t) { return t.sure >= THEME_CLEAR; }
+
+bool goes_for(const Theme& t, const Board& start, const std::vector<Move>& line) {
+    const Service s = service(t, start, line);
+    return s.goes_for && s.early > s.chance * 1.3;
+}
+std::vector<Counted> count_themes(const Board& start, Color side, const std::vector<std::vector<Move>>& games) {
+    std::vector<Counted> all;
+    for (const Theme& t : find_themes(start, side, games)) {
+        if (t.often <= 0) continue;
+        Counted c{t, {}, 0};
+        for (const std::vector<Move>& g : games) c.in.push_back(goes_for(t, start, g)), c.count += c.in.back();
+        all.push_back(std::move(c));
+    }
+    std::stable_sort(all.begin(), all.end(), [](const Counted& x, const Counted& y) { return x.count > y.count; });
+    return all;
+}
+std::optional<TwoThemes> two_themes(const Board& start, Color side, const std::vector<std::vector<Move>>& games) {
+    const int n = int(games.size());
+    if (n < ENOUGH_GAMES) return std::nullopt;
+    std::vector<Counted> all = count_themes(start, side, games);
+    std::erase_if(all, [n](const Counted& c) { return c.theme.kind == Theme::DEVELOP || c.theme.kind == Theme::PIECE || c.theme.kind == Theme::SPACE || 14 * c.count < 3 * n; });
+    if (all.size() < 2) return std::nullopt;
+    // The second one: what the other games go for.
+    const Counted& first = all[0];
+    const Counted* second = nullptr;
+    int more = 0;
+    for (std::size_t i = 1; i < all.size(); ++i) {
+        if (all[i].theme.title == first.theme.title) continue;
+        int alone = 0;
+        for (int g = 0; g < n; ++g) alone += all[i].in[g] && !first.in[g];
+        if (!second || alone > more) second = &all[i], more = alone;
+    }
+    if (!second || 10 * (first.count + more) < 7 * n) return std::nullopt;
+    return TwoThemes{first.theme, second->theme, first.count + more, n};
+}
+Theme as_in(const Theme& t, const Board& start, const std::vector<Move>& line) {
+    for (const Theme& here : find_themes(start, t.side, {line}))
+        if (here.kind == t.kind && (here.target == t.target || here.title == t.title) && !here.roles.empty()) {
+            Theme told = t;
+            told.roles = here.roles, told.title = here.title, told.now = here.now;
+            return told;
+        }
+    return t;
+}
+std::optional<Theme> shared_theme(const Board& start, Color side, const std::vector<std::vector<Move>>& games, const std::vector<std::vector<Move>>& longer, const std::vector<Move>& line) {
+    if (games.empty() || longer.empty() || line.empty()) return std::nullopt;
+    std::vector<std::vector<Move>> all = games;
+    all.insert(all.end(), longer.begin(), longer.end());
+    const auto part = [&](const Theme& t, const std::vector<std::vector<Move>>& some) {
+        return double(std::count_if(some.begin(), some.end(), [&](const std::vector<Move>& g) { return goes_for(t, start, g); })) / double(some.size());
+    };
+    // Fitted (a logistic regression, each part tested on the others) on the 648 positions.
+    constexpr double KIND[Theme::COUNT] = {-1.48, -1.60, -1.31, -0.86, -0.68, -1.20, -1.46, 0.00, -0.96, 0.18, -0.86, -1.35, -1.08, -1.95, -1.64};
+    std::optional<Theme> best;
+    for (const Theme& t : find_themes(start, side, all)) {
+        if (t.often <= 0 || !goes_for(t, start, line)) continue;
+        const double longs = part(t, longer);
+        if (t.kind == Theme::BREAK && (longs < 1 || !t.now)) continue;
+        const double z = KIND[t.kind] + 0.88 * longs + 0.95 * part(t, games) + 0.34 * (longs == 1) + 0.52 * t.now, sure = 1 / (1 + std::exp(-z));
+        if (sure < SHARED_CLEAR || (best && sure <= best->sure)) continue;
+        best = t, best->sure = sure;
+    }
+    return best ? std::optional<Theme>(as_in(*best, start, line)) : std::nullopt;
+}

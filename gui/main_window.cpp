@@ -1051,14 +1051,11 @@ void MainWindow::show_labels() {
     if (!labelsShown || tabs->currentWidget() != planPanel) { boardWidget->set_tags({}); return; }
     const GamePlan* plan = planner->find(board);
     if (const BoardStudy* study = plan ? planner->study(board) : nullptr) {
-        // What the best move takes off is worth that much: "misplaced" would say the opposite.
+        // A better square is only worth a sign if the best line goes there.
         std::vector<BoardLabel> labels = study->labels;
         if (const Recap* recap = planner->recap(board); recap && !recap->line.empty())
             std::erase_if(labels, [&](const BoardLabel& l) {
-                if (l.kind != BoardLabel::MISPLACED) return false;
-                // The same if it's part of what the other side threatens.
-                const bool threatens = std::any_of(recap->parts.begin(), recap->parts.end(), [&](const Recap::Part& p) { return p.kind == Recap::Part::THREAT && std::any_of(p.moves.begin(), p.moves.end(), [&](Move m) { return m.from() == l.square; }); });
-                return threatens || recap->line[0].to() == l.square;
+                return l.kind == BoardLabel::MISPLACED && !gets_there(study->start, l, recap->line);
             });
         // The recap looked for longer whether taking a piece is a trap. If it is,
         // no sign may say that the piece can be won. (The text says why not.)
@@ -1151,14 +1148,27 @@ void MainWindow::open_games(std::vector<std::string> found, const QString& path)
 
 void MainWindow::load_account() {
     const std::optional<AccountChoice> choice = ask_for_account(this);
-    if (!choice || !may_leave()) return;
+    if (choice && may_leave()) fetch_games(*choice, true);
+}
+
+void MainWindow::load_last_account() {
+    if (const std::optional<AccountChoice> last = last_account()) fetch_games(*last, false);
+}
+
+void MainWindow::fetch_games(const AccountChoice& choice, bool asked) {
+    gamesAsked = asked;
     accountButton->setEnabled(false);
-    const QString loading = QString("Loading the games of %1 from %2...").arg(choice->name, site_name(choice->site));
+    const QString loading = QString("Loading the games of %1 from %2...").arg(choice.name, site_name(choice.site));
     gamesHint->setText(loading);
     gamesHint->show();
     statusBar()->showMessage(loading);
     tabs->setCurrentIndex(2);
-    online->fetch(choice->site, choice->name, choice->count);
+    online->fetch(choice.site, choice.name, choice.count);
+}
+
+bool MainWindow::nothing_started() const {
+    return filePath.isEmpty() && games.size() == 1 && game.tags().empty() && game.node(Game::ROOT).children.empty()
+           && board.fen() == Board().fen();
 }
 
 void MainWindow::account_loaded(const std::vector<std::string>& found) {
@@ -1168,7 +1178,14 @@ void MainWindow::account_loaded(const std::vector<std::string>& found) {
         statusBar()->showMessage("No games found");
         return;
     }
-    // You may have started something else while they were coming.
+    // You may have started something else while they were coming. If you didn't
+    // even ask for them, they don't take its place.
+    if (!gamesAsked && !nothing_started()) {
+        const QString left = QString("The games of %1 weren't opened, as you had started something else. Ctrl+L loads them.").arg(online->name_fetched());
+        gamesHint->setText(left);
+        statusBar()->showMessage(left);
+        return;
+    }
     if (!may_leave()) return;
     open_account_games(found, online->name_fetched(), site_name(online->site_fetched()));
     statusBar()->showMessage(QString("%1 games of %2 from %3").arg(found.size()).arg(accountName, accountSite));

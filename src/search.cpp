@@ -94,6 +94,13 @@ public:
     // every 2048 positions (in check_limits): an atomic counter for every
     // single position would slow the search down.
     std::atomic<std::uint64_t> published{0};
+    // Of this one and its helpers. A limit counts all of them, so a search is as long
+    // as it should be even if other programs leave the helpers little time.
+    std::uint64_t all_nodes() const {
+        std::uint64_t all = nodes;
+        for (const Searcher* helper : helpers) all += helper->published.load(std::memory_order_relaxed);
+        return all;
+    }
 
     Move run(const std::function<void(const SearchReport&)>& onIteration);
 
@@ -231,10 +238,7 @@ Move Searcher::run(const std::function<void(const SearchReport&)>& onIteration) 
                          [](const RootLine& a, const RootLine& b) { return a.score > b.score; });
         lines = std::move(found);
 
-        std::uint64_t allNodes = nodes;
-        for (const Searcher* helper : helpers)
-            allNodes += helper->published.load(std::memory_order_relaxed);
-        SearchReport report{ rootDepth, selDepth, lines[0].score, allNodes, elapsed_ms(),
+        SearchReport report{ rootDepth, selDepth, lines[0].score, all_nodes(), elapsed_ms(),
                              lines[0].pv.to_vector(), tt.hashfull(), stats, {} };
         for (std::size_t i = 1; i < lines.size(); ++i)
             report.others.push_back({ lines[i].score, lines[i].pv.to_vector() });
@@ -775,7 +779,7 @@ void Searcher::check_limits() {
         return;
     if (stopSignal.load(std::memory_order_relaxed)
         || (hardLimit > 0 && elapsed_ms() >= hardLimit)
-        || (limits.nodes > 0 && nodes >= limits.nodes))
+        || (limits.nodes > 0 && all_nodes() >= limits.nodes))
         stopped = true;
 }
 

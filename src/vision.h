@@ -16,6 +16,7 @@
 #include "plan.h"
 #include "recap.h"
 #include "ways.h"
+#include "whole_plan.h"
 
 // ---------------------------------------------------------------------------
 // What lies behind the next move. "Take back" or "stop the mate" is no plan:
@@ -33,6 +34,7 @@
 //   theirs  And what does the other side dream of?
 //   answers What are the other side's good answers to the best move? A plan has to
 //           work against all of them (teamwork.h).
+//   whole   What is the game about from here on (whole_plan.h)?
 //   asleep  Who isn't playing yet, on both sides, and does it matter? (teamwork.h)
 //
 // Used like PlanBuilder: search position() with line_count() lines and nodes()
@@ -56,42 +58,62 @@ struct Vision {
     std::optional<GamePlan> later;    // only if `first` isn't 0
     std::vector<std::vector<Move>> answers;  // the best move, and each good answer to it (teamwork.h)
     std::vector<std::vector<Move>> answersThen;  // the same after the best answer and the next move
+    std::optional<WholePlan> whole;  // what the game is about from here on (whole_plan.h)
     std::optional<Sleepers> theirsAsleep, oursAsleep;  // at the start: who isn't playing yet, and it matters
 };
 
+// The questions come in lanes that don't need each other's answers. So several engines
+// can work at once, each on its own lane and with one thread: that gives the same answer
+// every time, however busy the computer is. (Before, all cores shared each question. With
+// other programs running, or the engine next to the board, the looks became much shorter
+// than they should be, and rows were missing now and then.)
+//
+// Or without lanes, one question after the other: position(), nodes(), answer(...).
 class VisionMaker {
 public:
+    enum Lane { REASONS, ANSWERS_, TRADES, TARGETS, CHOICE, SLEEPERS, STORY, WISHES, LANES };
     explicit VisionMaker(const Recap& recap);
 
-    bool done() const { return stage == DONE; }
-    const Board& position() const;
-    int line_count() const;
-    int nodes() const;
-    void answer(const std::vector<PlanLine>& lines);
+    bool done(int lane) const { return at[lane] == DONE; }
+    const Board& position(int lane) const;
+    int line_count(int lane) const;
+    int nodes(int lane) const;
+    void answer(int lane, const std::vector<PlanLine>& lines);
+    // The engine should forget everything before this question (WholePlanner::fresh).
+    bool fresh(int lane) const { return lane < LANES && at[lane] == PLAY && player->fresh(); }
+
+    bool done() const { return first_lane() == LANES; }
+    const Board& position() const { return position(first_lane()); }
+    int line_count() const { return line_count(first_lane()); }
+    int nodes() const { return nodes(first_lane()); }
+    bool fresh() const { return fresh(first_lane()); }
+    void answer(const std::vector<PlanLine>& lines) { if (!done()) answer(first_lane(), lines); }
+
     double progress() const { return reached; }  // 0 to 1, roughly
     const Vision& result() const { return found; }
 
 private:
-    enum Stage { WAY, SWAPS, KEYS, AIM, ROAD, FIND, LINES, CLUES, ANSWER, THEN, TEAM, MINE, THEIRS, LATER, DONE };
+    enum Stage { WAY, LINES, CLUES, ANSWER, THEN, SWAPS, KEYS, AIM, ROAD, FIND, TEAM, PLAY, MINE, THEIRS, LATER, DONE };
     static constexpr int OTHERS = 5, WIDE = 4000000;  // lines and nodes: the moves to compare with
+    int first_lane() const;
     void make_later();
-    void next();  // goes on to the next stage while the present one is over
+    void next(int lane);  // goes on to the next stage while the present one is over
+    double part(int lane) const;  // of the lane that is done, 0 to 1
+    void reach();
 
-    double now() const;
-
-    Stage stage = WAY;
+    Stage at[LANES];
     double reached = 0;
-    bool urgent = false;  // there is a threat to answer
     Board start, next_one;  // next_one: after the best move, or two moves later (THEN)
     std::vector<Move> line;
     std::optional<WayFinder> ways;
+    std::optional<ClueFinder> seeker;
     std::optional<SwapStudent> swapper;
     std::optional<KeyFinder> weigher;
     std::optional<TargetFinder> aimer;
     std::optional<FileFinder> opener;
     std::optional<Finder> finder;
-    std::optional<ClueFinder> seeker;
     std::optional<Waker> waker;
+    std::optional<WholePlanner> player;
     std::optional<Dreamer> dreamer;
     std::optional<PlanBuilder> builder;
     Vision found;

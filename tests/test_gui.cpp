@@ -4,8 +4,8 @@
 // It runs the real engine too, so engine.exe must be next to this program.
 //
 //   test_gui [folder]     with a folder, it also saves pictures of the window there
-//   test_gui --online     only fetches games from Chess.com and Lichess, over
-//                         the internet, from public accounts
+//   test_gui --online [folder]     only fetches games from Chess.com and Lichess,
+//                         over the internet, from public accounts
 
 #include <QRegularExpression>
 #include <QAction>
@@ -30,6 +30,7 @@
 #include <QMenuBar>
 #include <QMessageBox>
 #include <QMouseEvent>
+#include <QNetworkProxy>
 #include <QProcess>
 #include <QPushButton>
 #include <QSettings>
@@ -48,11 +49,13 @@
 #include <fstream>
 #include <cstdlib>
 #include <memory>
+#include <optional>
 #include <random>
 #include <string>
 #include <unordered_map>
 #include <utility>
 
+#include "account_dialog.h"
 #include "bitboard.h"
 #include "board_widget.h"
 #include "engine.h"
@@ -236,7 +239,7 @@ struct Ui {
 
 // Fetches real games from both sites, with the app's own code. Not part of
 // the normal test: it needs the internet, and the games change every day.
-static int online_test() {
+static int online_test(const QString& engineProgram, const QString& folder) {
     OnlineGames online;
     std::vector<std::string> games;
     QString error;
@@ -255,7 +258,7 @@ static int online_test() {
         for (const std::string& text : games) {
             const PgnGame read = read_pgn(text);
             CHECK(read.error.empty());
-            CHECK(!read.game.node(Game::ROOT).children.empty());  // it has moves
+            CHECK(!read.game.node(Game::ROOT).children.empty() || text.find("\n1. ") == std::string::npos);  // it has moves, unless someone resigned before the first
             const std::string white = read.game.tag("White"), black = read.game.tag("Black");
             CHECK(QString::fromStdString(white).compare(name, Qt::CaseInsensitive) == 0 || QString::fromStdString(black).compare(name, Qt::CaseInsensitive) == 0);
         }
@@ -265,6 +268,16 @@ static int online_test() {
     fetch(Site::LICHESS, "thibault", 10); CHECK(error.isEmpty()); CHECK(games.size() == 10); check_games("thibault");
     fetch(Site::CHESS_COM, "zz_no_such_player_zz9", 5); CHECK(error.contains("has no player"));
     fetch(Site::LICHESS, "zz_no_such_player_zz9", 5); CHECK(error.contains("has no player"));
+    // As the program starts: the games of the account asked for last time.
+    QSettings().setValue("account/site", 0); QSettings().setValue("account/name0", "Hikaru"); QSettings().setValue("account/count", 0);
+    Ui ui(engineProgram);
+    ui.folder = folder;
+    QElapsedTimer timer; timer.start();
+    ui.window.load_last_account(); ui.picture("start_loading");
+    CHECK(wait_until([&] { return ui.games->count() == 20; }, 60000));
+    std::printf("at the start: %d games in %lld ms, \"%s\"\n", ui.games->count(), (long long)timer.elapsed(), ui.status().c_str());
+    CHECK(ui.games->isVisible()); CHECK(ui.window.windowTitle() == "Hikaru on Chess.com[*] - Chess analysis"); CHECK(!ui.move_text().empty());
+    run_for(500); ui.picture("start_loaded");
     std::printf(failures ? "%d FAILURES\n" : "all checks passed\n", failures);
     return failures != 0;
 }
@@ -444,7 +457,7 @@ static void plan_test(Ui& ui, bool first = true, bool second = true) {
     // What follows from the rook. Or a longer plan with its reason, if one was found
     // (two times out of six): then there isn't room for both in this window.
     // The rook itself always stands among what each side has.
-    CHECK(says("What's on the board", "a rook for two pawns"));
+    CHECK(says("What's on the board", "A rook: for two pawns"));
     CHECK(says("The best move now", "Up a rook for two pawns \u2192 19... Nxe3 trades pieces, and that's what you want") || says("The longer plan", "Once that's settled"));
     // The order to think in: the board, what they want, and then the move.
     {
@@ -496,6 +509,9 @@ static void plan_test(Ui& ui, bool first = true, bool second = true) {
         CHECK(wait_until([&] { return is_for("18... Bf8"); }, 60000)); CHECK(planned());
         CHECK(noted().isEmpty()); print("The engine's move"); shown_whole("the engine's move"); ui.picture("plan_followed");
         for (const BoardTag& t : ui.board->board_tags()) if (square_to_string(t.square) == "h6") CHECK(QString(t.word) != "Hanging" && QString(t.word) != "Badly guarded");
+        // Yet another one: between equal moves it isn't made again each time at once.
+        hear("Qc5", 900000000); run_for(3500); CHECK(is_for("18... Bf8"));
+        CHECK(wait_until([&] { return is_for("18... Qc5"); }, 60000)); CHECK(planned());
         QElapsedTimer again; again.start();
         hear("b4", 900000000); CHECK(wait_until([&] { return is_for("18... b4"); }, 10000)); std::printf("back to the first plan: %lld ms\n", static_cast<long long>(again.elapsed())); CHECK(again.elapsed() < 4000);
     }
@@ -824,7 +840,6 @@ int main(int argc, char* argv[]) {
     std::setvbuf(stdout, nullptr, _IONBF, 0);  // if it hangs, what it said before is still there
     init_attack_tables();
     QApplication app(argc, argv);
-    if (argc > 1 && std::string(argv[1]) == "--online") return online_test();
     // Settings go into a folder of the test's own, not where yours are.
     QTemporaryDir settingsFolder;
     QSettings::setDefaultFormat(QSettings::IniFormat);
@@ -835,6 +850,7 @@ int main(int argc, char* argv[]) {
     Hider hider;
     app.installEventFilter(&hider);
     const QString engineProgram = QCoreApplication::applicationDirPath() + "/engine";
+    if (argc > 1 && std::string(argv[1]) == "--online") return online_test(engineProgram, argc > 2 ? argv[2] : "");
     auto owner = std::make_unique<Ui>(engineProgram);
     Ui& ui = *owner;
     if (argc > 1 && std::string(argv[1]) == "--cards") {
@@ -845,9 +861,10 @@ int main(int argc, char* argv[]) {
     }
     // To look at: test_gui --show FILE FOLDER makes the plan of each position
     // (one FEN per line), saves a picture, and says whether it fits.
-    if (argc > 3 && std::string(argv[1]) == "--show") {
+    if (argc > 3 && std::string(argv[1]).rfind("--show", 0) == 0) {
         ui.folder = argv[3];
-        ui.button("Engine")->click();
+        // (--show-on: with the engine on, as people have it.)
+        if (std::string(argv[1]) == "--show") ui.button("Engine")->click();
         if (argc > 5) ui.window.resize(std::atoi(argv[4]), std::atoi(argv[5]));  // (in a window of this size)
         auto* planner = ui.window.findChild<Planner*>();
         std::ifstream in(argv[2]);
@@ -869,7 +886,13 @@ int main(int argc, char* argv[]) {
                 planner->hear(at, a);
             }
             ui.button("Find the plan")->click();
-            wait_until([&] { return !planner->running(); }, 120000); run_for(150);
+            QElapsedTimer took;
+            took.start();
+            Move about;
+            int again = 0;  // the engine changed its mind, and it was made again
+            const bool done = wait_until([&] { if (const Move now = planner->better(); now != about) { about = now; again += !now.is_null(); if (!now.is_null()) std::printf("   after %.0f s again, for %s\n", took.elapsed() / 1000.0, now.to_uci().c_str()); } return !planner->running(); }, 240000);
+            std::printf("%d: %s after %.0f s, made again %d times\n", n, done ? "ready" : "NOT READY", took.elapsed() / 1000.0, again);
+            run_for(150);
             ui.picture(("show_" + std::to_string(n)).c_str());
             // What was found about the best move, and whether there was room for it.
             QString all;
@@ -1372,7 +1395,46 @@ int main(int argc, char* argv[]) {
       ui.games->setCurrentRow(1); CHECK(ui.board->is_flipped()); CHECK(ui.move_text() == "1. d4 d5");  // Hikaru had Black
       ui.games->setCurrentRow(0); CHECK(!ui.board->is_flipped());
       ui.picture("account");
-      ui.button("Starting position")->click(); CHECK(ui.window.windowTitle() == "Chess analysis"); }
+      ui.button("Starting position")->click(); CHECK(ui.window.windowTitle() == "Chess analysis");
+
+      // The program starts with the games of the account asked for last. The
+      // internet is out of reach here: everything goes to a proxy that isn't there.
+      QNetworkProxy::setApplicationProxy(QNetworkProxy(QNetworkProxy::HttpProxy, "127.0.0.1", 1));
+      auto* online = ui.window.findChild<OnlineGames*>();
+      QPushButton* ask = ui.button("Games from Chess.com or Lichess...");
+      const auto arrive = [&](const std::vector<std::string>& found) { online->stop(); Q_EMIT online->games_ready(found); };
+      CHECK(!last_account()); ui.window.load_last_account(); CHECK(!online->busy() && ask->isEnabled());  // never asked for any
+      // Ask for some, in the window that Ctrl+L opens.
+      QTimer::singleShot(0, [] {
+          QWidget* dialog = QApplication::activeModalWidget();
+          const QList<QComboBox*> lists = dialog->findChildren<QComboBox*>();
+          lists[0]->setCurrentIndex(1); lists[1]->setCurrentIndex(2);
+          dialog->findChild<QLineEdit*>()->setText("Hikaru");
+          dialog->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Ok)->click();
+      });
+      ask->click(); CHECK(online->busy());
+      { const std::optional<AccountChoice> last = last_account();
+        CHECK(last && last->site == Site::LICHESS && last->name == "Hikaru" && last->count == 100); }
+      CHECK(wait_until([&] { return !online->busy(); })); CHECK(QString::fromStdString(ui.status()).startsWith("Couldn't reach Lichess: ")); CHECK(ask->isEnabled());
+      // The next time it starts: they open by themselves.
+      ui.window.load_last_account(); CHECK(online->busy()); CHECK(ui.status() == "Loading the games of Hikaru from Lichess...");
+      arrive({ won, lost }); CHECK(ui.games->isVisible() && ui.games->count() == 2); CHECK(ui.move_text() == "1. e4 e5"); CHECK(ask->isEnabled());
+      CHECK(ui.window.windowTitle() == "Hikaru on Lichess[*] - Chess analysis"); CHECK(ui.status() == "2 games of Hikaru from Lichess");
+      // But not over something you began while they were coming: a move, a position, a game.
+      const auto stays = [&](auto begin) {
+          ui.button("Starting position")->click(); ui.window.load_last_account(); begin();
+          const std::string moves = ui.move_text(), fen = ui.fen();
+          arrive({ won, lost }); CHECK(ui.move_text() == moves && ui.fen() == fen); CHECK(!ui.games->isVisible());
+          CHECK(QString::fromStdString(ui.status()).startsWith("The games of Hikaru weren't opened")); CHECK(ask->isEnabled());
+      };
+      stays([&] { ui.drag("e2", "e4"); CHECK(ui.move_text() == "1. e4"); });
+      stays([&] { ui.load("4k3/8/8/8/8/8/4P3/4K3 w - - 0 1"); });
+      stays([&] { CHECK(ui.window.open_text("1. c4 c5")); });
+      // No internet: it says so, and the board can be used.
+      ui.button("Starting position")->click(); ui.window.load_last_account();
+      CHECK(wait_until([&] { return !online->busy(); })); CHECK(QString::fromStdString(ui.status()).startsWith("Couldn't reach Lichess: ")); CHECK(ask->isEnabled());
+      QNetworkProxy::setApplicationProxy(QNetworkProxy(QNetworkProxy::DefaultProxy));
+      ui.button("Starting position")->click(); }
 
     // A big file, and a long game with its list scrolled to the move.
     { std::string big; for (int i = 0; i < 5000; ++i) big += "[White \"W" + std::to_string(i) + "\"]\n[Black \"B\"]\n\n1. e4 e5 2. Nf3 Nc6 3. Bb5 a6 *\n\n";

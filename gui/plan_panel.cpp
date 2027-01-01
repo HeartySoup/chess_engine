@@ -181,7 +181,7 @@ PlanPanel::PlanPanel() {
     labelsButton->setObjectName("labels");
     labelsButton->setCheckable(true);
     labelsButton->setChecked(true);
-    labelsButton->setToolTip("Signs on the pieces: what's pinned, misplaced, a target... Point at a piece to read what it means.");
+    labelsButton->setToolTip("Signs on the pieces: what's pinned, loose, a target... Point at a piece to read what it means.");
     connect(labelsButton, &QPushButton::toggled, this, &PlanPanel::labels_wanted);
     labelsButton->setSizePolicy(QSizePolicy::Maximum, QSizePolicy::Fixed);  // the plan is the main thing
     buttons->addWidget(labelsButton);
@@ -453,10 +453,12 @@ void PlanPanel::fit() {
             one_each();
             if (!has_any(recap, true) && !has_any(recap, false)) fill(recap = before);
         }
-        // The pawn that it's all about, and what the move does with it.
+        // What the plan builds on, and the pawn that it's all about, and what the move
+        // does with it.
+        put_all([](const P& p) { return p.whole && p.kind != P::PLAN; });
         put_all([](const P& p) { return p.main; });
         // The reasons for the plan.
-        put_all([](const P& p) { return p.kind == P::PLAN && !p.strength; });
+        for (int rank = 9; rank >= 0; --rank) put_all([&](const P& p) { return p.kind == P::PLAN && !p.strength && !p.none && plan_rank(p) == rank; });
         // What the move does with what is there. (Not if it's about something that
         // isn't on the list any more.)
         put_all([&](const P& p) { return p.kind == P::USE && std::none_of(shown.parts.begin(), shown.parts.end(), [&](const P& q) { return (q.kind == P::NOTICE || q.kind == P::LINK) && !in_column(q) && q.name.substr(0, q.name.find(" (")) == p.name && !in(recap, q); }); });
@@ -469,6 +471,8 @@ void PlanPanel::fit() {
         put_all([](const P& p) { return p.kind == P::PLAN && p.strength && !p.leads; });
         put_all(in_column);
         put_all([](const P& p) { return p.kind == P::PLAN && p.strength; });
+        // Why there is no plan.
+        put_all([](const P& p) { return p.none; });
         // And the moves: they go early, but there may be room again.
         if (recap.line.empty() && !shown.line.empty()) {
             recap.line = shown.line;

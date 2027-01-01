@@ -175,6 +175,16 @@ public:
             else if (lost <= 110) cases.push_back({start, "you can trade it off", files_for_rooks(*after, gone)});
             out.gainSquares |= square_bb(pawn);
         }
+        // It goes past: "13. a4 b4" closes what you wanted to open. That's told if it's a
+        // mistake, or if it's what happens in the best line.
+        if (const auto past = goes_past(*after, pawn)) {
+            const std::size_t n = played_.size();
+            const bool happens = line.size() > n && first_of(line, n) == played_ && line[n] == past->past;
+            if (past->loses || happens) {
+                cases.push_back({"If it goes past with " + bold(*after, past->past) + ", ", past->loses ? "you win that pawn" : "no line opens there, and that's what the best line expects", ""});
+                out.gainSquares |= square_bb(past->past.to());
+            }
+        }
         if (cases.empty()) { out.gain = "It asks " + they + " a question: the pawn has to trade itself or move on, and either way lines open for your pieces."; return; }
         // The same file every time: that's said once.
         const bool same = cases.size() > 1 && !cases[0].opens.empty() && std::all_of(cases.begin(), cases.end(), [&](const Case& c) { return c.opens == cases[0].opens; });
@@ -296,11 +306,15 @@ public:
     void develop(std::vector<Move> planned) {
         const Bitboard first = us == WHITE ? RANK_1_BB : RANK_8_BB, last = us == WHITE ? RANK_8_BB : RANK_1_BB, minors = b.pieces(KNIGHT) | b.pieces(BISHOP);
         const Bitboard mine = minors & b.pieces(us) & first;
-        const bool castle = b.castling_rights() & (us == WHITE ? WHITE_OO | WHITE_OOO : BLACK_OO | BLACK_OOO);
         std::vector<Move> told;
         std::size_t when = 0;  // our own castling, not theirs
         while (when < line.size() && !is_castling(line[when])) when += 2;
         const bool castles = when < line.size() && when <= 10;
+        // (The king goes somewhere else in the line: then it never castles.)
+        bool walks = false;
+        Square king = b.king_square(us);
+        for (std::size_t i = 0; i < std::min(line.size(), when); i += 2) walks |= line[i].from() == king;
+        const bool castle = !walks && (b.castling_rights() & (us == WHITE ? WHITE_OO | WHITE_OOO : BLACK_OO | BLACK_OOO));
         Bitboard still = mine;  // where one of them hasn't moved yet
         for (std::size_t i = 0; i < line.size() && i <= 10 && told.size() < (castles ? 2u : 3u); i += 2) {
             if ((still & square_bb(line[i].from())) && !line[i].is_capture()) told.push_back(line[i]);
@@ -308,7 +322,21 @@ public:
             if (i + 1 < line.size()) still &= ~square_bb(line[i + 1].to());  // taken at home
         }
         if (castles) told.push_back(line[when]);
+        // (Taking back isn't bringing a piece out: "24. Nxe3", after the queens were traded there.)
+        const auto takes_back = [&](std::size_t i) { return i && line[i].is_capture() && line[i - 1].to() == line[i].to(); };
+        std::erase_if(planned, [&](Move m) {
+            for (std::size_t i = 0; i < line.size(); i += 2) if (line[i].from() == m.from() && line[i].to() == m.to() && takes_back(i)) return true;
+            return !(mine & square_bb(m.from())) && !is_castling(m);
+        });
         steps(told.empty() ? planned : told, Move());
+        // Only later? It's still better with the move than without one.
+        settled = true;
+        if (out.steps.empty() && !castle)
+            for (std::size_t i = 12; i < line.size() && late.empty(); i += 2)
+                if ((still & square_bb(line[i].from())) && !line[i].is_capture()) late = bold(played(b, first_of(line, i)), line[i]) + " is the move for it.";
+                else still &= ~square_bb(line[i].from());
+        // The best line never does it: then it's no plan.
+        if (out.steps.empty() && late.empty() && !castle && line.size() >= 8) return;
         out.goal = !mine ? "Castle, and get your rooks into the game." : castle ? "Get your pieces out, and castle." : count_of(mine) > 1 ? "Get your last pieces into the game." : "Get your last piece into the game.";
 
         // Who is still at home, and what that costs.
@@ -588,6 +616,9 @@ public:
         const Bitboard hits = there & then.pieces(them) & ~then.pieces(KING);
         // A square or two more is no plan.
         if (count_of(there) < n + 3) { out.goal.clear(); return; }
+        // (After the next five moves, so steps() doesn't tell it.)
+        for (std::size_t i = 12; i < line.size(); i += 2)
+            if (line[i].from() == s && line[i].to() == to) { late = bold(played(b, first_of(line, i)), line[i]) + " is where it goes in the best line."; break; }
         out.gain = "From " + square_to_string(to) + " it reaches " + many(count_of(there), "square") + (count_of(there) > n ? " instead of " + (n ? number_text(n) : "none") : "") + (hits && count_of(hits) <= 2 ? ", and looks at " + whats_on(then, hits) : "") + ".";
         out.gainSquares = there;
     }
@@ -839,10 +870,18 @@ public:
     }
 
     // Our moves of the line that belong to it, in order.
+    std::string late;  // the move for it if that's more than five moves away: only if there's no other
     void steps(const std::vector<Move>& planned, Move aim) {
-        if (!at.empty()) return;  // done already
+        if (!at.empty() || settled) return;  // done already
         for (std::size_t i = 0; i < line.size() && i <= 10 && out.steps.size() < 3; i += 2)
             if (line[i] == aim || std::any_of(planned.begin(), planned.end(), [&](Move m) { return m.from() == line[i].from() && m.to() == line[i].to(); })) { out.steps.push_back(line[i]); at.push_back(i); if (line[i] == aim) break; }
+        // (Going there, away and there again is one step.)
+        for (std::size_t k = 1; k < out.steps.size();) {
+            const auto piece = [&](std::size_t n) { return type_of(played(b, first_of(line, at[n])).piece_on(out.steps[n].from())); };
+            const bool again = !out.steps[k].is_capture() && std::any_of(out.steps.begin(), out.steps.begin() + std::ptrdiff_t(k), [&](Move m) { return m.to() == out.steps[k].to(); }) && piece(k) == piece(k - 1);
+            if (again) out.steps.erase(out.steps.begin() + std::ptrdiff_t(k)), at.erase(at.begin() + std::ptrdiff_t(k));
+            else ++k;
+        }
         if (out.steps.empty()) return;
         const auto name = [&](std::size_t k) { return bold(played(b, first_of(line, at[k])), out.steps[k]); };
         if (out.steps.size() == 1) out.how = at[0] == 0 ? (!aim.is_null() && line[0] != aim ? name(0) + " gets ready for it." : name(0) + (planned.size() > 1 ? " starts it." : " does that.")) : name(0) + " is the move for it.";
@@ -855,6 +894,7 @@ private:
     const std::string they;
     const std::vector<Move>& line;
     std::vector<std::size_t> at;
+    bool settled = false;  // it's known which moves belong to it, even if there are none
 
     Bitboard pawns_on(Bitboard color) const {
         Bitboard all = 0;
@@ -974,6 +1014,14 @@ private:
 
 }  // namespace
 
+std::optional<GoesPast> goes_past(const Board& after, Square pawn) {
+    const Color them = after.side_to_move(), us = opposite(them);
+    if (after.piece_on(pawn) != make_piece(them, PAWN) || relative_rank(them, pawn) >= 6) return std::nullopt;
+    const Move past(pawn, Square(int(pawn) + (them == WHITE ? 8 : -8)));
+    if (!is_legal(after, past)) return std::nullopt;
+    return GoesPast{past, exchange(played(after, {past}), past.to(), us) >= A_PAWN};
+}
+
 PlanWhy why_king(const Board& b, const std::vector<Move>& line) {
     Explaining e(b, line);
     std::vector<Move> own;
@@ -1051,7 +1099,7 @@ PlanWhy why_plan(const GamePlan& plan, const PlanStory& story, const std::vector
                         }
                 break;
             case Theme::PAWN: if (const Bitboard p = pawns_there(t.target)) e.weak(lsb(p)); break;
-            case Theme::DEVELOP: e.develop(planned); break;
+            case Theme::DEVELOP: e.develop(planned); if (e.out.goal.empty()) return {}; break;
             case Theme::PIECE: if (first && t.target) { e.improve(lsb(t.target), first->moves.empty() ? NO_SQUARE : first->moves.back().to()); if (e.out.goal.empty()) return {}; } break;
             case Theme::PASSED: {
                 const Square s = !t.target ? NO_SQUARE : Square(us == WHITE ? int(lsb(t.target)) - 8 : 63 - std::countl_zero(t.target) + 8);
@@ -1091,7 +1139,7 @@ PlanWhy why_plan(const GamePlan& plan, const PlanStory& story, const std::vector
             case IdeaKind::PAWN_BREAK: lever(b.pieces(them, PAWN), {i.moves}); break;
             case IdeaKind::OPEN_FILE: if (!last.is_null()) e.file(file_of(last.to()), story.title.rfind("Double", 0) == 0, piece == QUEEN ? QUEEN : ROOK), to_file(file_of(last.to())); break;
             case IdeaKind::CASTLE: e.castle(); break;
-            case IdeaKind::DEVELOP: e.develop(planned); break;
+            case IdeaKind::DEVELOP: e.develop(planned); if (e.out.goal.empty()) return {}; break;
             case IdeaKind::ATTACK_KING: case IdeaKind::PAWN_STORM: e.king(planned, story.because.text); if (e.out.goal.empty()) return {}; break;
             case IdeaKind::SEVENTH_RANK: if (!last.is_null()) e.seventh(last.to()); break;
             case IdeaKind::OUTPOST: case IdeaKind::WEAK_SQUARE: if (!last.is_null() && piece != PAWN && (never_guarded(b, them) & square_bb(last.to()))) e.square(last.to(), piece); break;
@@ -1157,5 +1205,6 @@ PlanWhy why_plan(const GamePlan& plan, const PlanStory& story, const std::vector
         const std::size_t goal = std::size_t(std::find(line.begin(), line.end(), e.out.steps.back()) - line.begin());
         keep(build_up(b, line, goal));
     }
+    if (e.out.how.empty()) e.out.how = e.late;
     return e.out;
 }

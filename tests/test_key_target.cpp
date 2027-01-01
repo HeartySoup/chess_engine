@@ -133,7 +133,7 @@ int main() {
             const auto line = moves(b, {"Qc4+", "Qf7", "Qxf7+", "Kxf7"});
             const auto words = [&](double rooks, double queens) { return rook_for_two_words(b, line, *r, {{ROOK, ROOK, rooks}, {QUEEN, QUEEN, queens}}); };
             CHECK(words(0.08, 0.2).text.starts_with("trade a pair of rooks if you can"));
-            CHECK(has(words(0.02, 0.2).text, "Here that changes little"));
+            CHECK(has(words(0.02, 0.2).text, "changes little here"));
             CHECK(words(-0.08, 0.2).text.empty() && words(-0.08, 0.2).name.empty());
             CHECK(has(words(0.08, 0.01).text, "Trading queens is fine")); CHECK(!has(words(0.08, 0.2).text, "queens"));
             // The two pieces want the opposite.

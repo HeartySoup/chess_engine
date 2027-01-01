@@ -149,6 +149,8 @@ struct Recap {
         bool strength = false;     // PLAN: how to use what you have, or to hold back what they have
         bool material = false;     // more pieces: of what a side has, the last to go
         bool tested = false;       // NOTICE: what matters most here, and that was tested (key_pieces.h): it stays longer
+        bool whole = false;        // PLAN: what the game is about (whole_plan.h); LINK, NOTICE: what it builds on
+        bool none = false;         // PLAN: there is no single plan, and why not
         bool concrete = false;     // PLAN, strength: which moves do it: that stays longer than general advice
         bool main = false;         // NOTICE, USE: the pawn that it's all about (key_target.h): the last one to go
         bool needsUse = false;     // NOTICE: only worth telling next to what the move does about it
@@ -174,6 +176,7 @@ struct Recap {
     bool left = false;             // the best move uses what their last move left alone
     Bitboard traps = 0;            // pieces that look free, but taking them is bad
     std::vector<std::vector<Move>> planWins;  // what the longer plan says will be won: see plan_why.h
+    int wholeKind = 0;             // PlanText::Kind of the whole plan (whole_plan.h): for the tools
     std::vector<Aim> planAims;     // what the plan wins or drives away (teamwork.h): for recap_check
     std::vector<Idea> planIdeas;   // what the longer plan is about if it has no target: for recap_check
     std::vector<Theme> planTheme;  // ... or its target
@@ -272,7 +275,7 @@ private:
     std::string answer_text(const Board& after, const std::string& does, bool& counter, std::vector<Move>& show);
     std::string own_threat(const Board& after, const std::string& does, std::vector<Move>& show);
     std::string spoiled(const Board& after, std::vector<Move>& show);
-    std::string next_idea(const Board& after, std::vector<Move>& show);
+    std::string next_idea(const Board& after, std::vector<Move>& show, bool alone);  // alone: there is nothing else to say about the move
     std::string point_of(const Board& at, const std::vector<Move>& line, Move first, bool big, bool small, std::vector<Move>& show);
     // A move that gives up material: what it costs, and what it's good for. None
     // if it isn't one, or if it isn't clear that it works.
@@ -326,3 +329,6 @@ Recap tell_recap(const Recap& recap, const BalanceStory* balance, const GamePlan
 // Leaves out what matters least of all that is there: for when there's no room.
 // False if everything left is needed.
 bool shorten(Recap& recap);
+// How much a row of the whole plan matters (0: the least, it goes first and comes back
+// last). What to do about it and what it's built on matter most.
+int plan_rank(const Recap::Part& p);
