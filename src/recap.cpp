@@ -2806,6 +2806,8 @@ void tell_sights(Recap& told) {
     using P = Recap::Part;
     const Color us = told.start.side_to_move();
     std::vector<Sight> all = sights_of(told.start, us);
+    // (Few pawns in front of a king, but its side would rather keep the queens on? Then it's in no danger.)
+    if (told.queens) std::erase_if(all, [&](const Sight& s) { return s.kind == Sight::KING_OPEN && (s.good == WHITE ? *told.queens : -*told.queens) < 0; });
     link_sights(told.start, told.line, all, 3);
     std::string known;
     Bitboard shown = 0;
@@ -3116,7 +3118,7 @@ Recap tell_recap(const Recap& recap, const BalanceStory* balance, const GamePlan
         told.lines.insert(told.lines.end(), vision->answersThen.begin(), vision->answersThen.end());
     }
     // What it is worth to White that the queens are on: that was tried for the trades.
-    const std::optional<double> queens = vision ? vision->queens : std::nullopt;
+    const std::optional<double> queens = told.queens = vision ? vision->queens : std::nullopt;
     const std::vector<Link> links = links_of(told, balance, quietly, study, queens);
     // Something has to be done first: then the longer plan is the one for after it.
     // (It waits until everything is settled. But if both sets of games that start right here

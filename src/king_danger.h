@@ -73,15 +73,24 @@ std::string danger_text(const Board& b, Color c, Bitboard* squares = nullptr);
 // It counts most when there is something to use it: over a whole pawn if a rook's
 // file leads to the king, if there are safe checks, or with few pieces left. With
 // most pieces still on the board and nobody near, it's hardly worth more than any other.
+//
+// All that is about a- and h-pawns. Those nearer the middle stand where more pieces can get
+// at them. Within six moves of Stockfish's play from 900 positions this many were taken:
+//
+//   an a- or h-pawn                       9%     (any other pawn: 5%)
+//   others, not attacked                 13%
+//   others, attacked and protected       27%
+//   others, attacked more than protected 66%     so those are no strength: `loose`
 // (And on h5 it was worth half a pawn more still: there it can open the file.)
 // ---------------------------------------------------------------------------
 struct KingClamp {
     Square pawn = NO_SQUARE, takes = NO_SQUARE;  // "h6", "g7"
     bool mate = false;                           // a queen on that square would be mate, if nobody else guarded it
     Bitboard guards = 0;                         // who does, without the king
+    bool loose = false;                          // it's attacked more often than protected: see below
 };
 std::optional<KingClamp> king_clamp(const Board& b, Square pawn);   // empty if this pawn is no such pawn
-std::optional<KingClamp> king_clamp_of(const Board& b, Color c);    // the best one that `c` has
+std::optional<KingClamp> king_clamp_of(const Board& b, Color c);    // the best one that `c` has, without the loose ones
 // "it takes g7 away from Black's king, and a queen there would be mate. Only the bishop on h8 guards it"
 std::string clamp_text(const Board& b, const KingClamp& k);
 // What a move has to do with it: "goes after the bishop on h8, the only piece that keeps a

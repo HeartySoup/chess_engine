@@ -31,6 +31,11 @@
 //   pawns    target 12%, weak 15%, overextended 25%, tension 33%, cramping 7%
 //            (without any label: 3%)
 //
+// Overextended was too wide at first: it also stood at pawns that nobody can get at, and
+// at a pawn on h6 next to a castled king, which is a strength. Counted again in 556
+// positions with such a pawn: overextended 45%, cramps king 16% (an a- or h-pawn 7%),
+// neither of them any more 18%, all others 5%.
+//
 // A pawn break was played in 18%, an unstable piece chased away by that very
 // pawn in 26%, and the waiting rook went to its file in 19%.
 //

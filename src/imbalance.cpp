@@ -165,7 +165,7 @@ std::optional<Imbalance> king_row(const Board& b, Color c, double worth) {
     // (Both in the middle: then it says what is in the way of castling.)
     if (i.detail.empty() && view.place == KingView::MIDDLE && view.castling != "it can still castle" && king_view(b, opposite(c)).place != KingView::MIDDLE) i.detail = view.castling;
     if (i.detail.empty()) return {};
-    i.name = view.cover.empty() && view.place == KingView::HOME ? name_of(c) + "'s endangered king on " + square_to_string(view.king) : view.name();
+    i.name = view.cover.empty() && view.place == KingView::HOME ? name_of(c) + "'s king in danger" : view.name();
     return i;
 }
 

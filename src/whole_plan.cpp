@@ -639,7 +639,7 @@ PlanText plan_text(const WholePlan& w, const std::vector<Move>& line, const KeyT
     if (extra && !extra->now) extra = nullptr;
     if (missing && !missing->now) missing = nullptr;
     const auto low = [](std::string s) { if (s.rfind("Your ", 0) == 0) s[0] = 'y'; return s; };
-    const auto names = [&](const std::vector<const Asset*>& all) { std::vector<std::string> l; for (const Asset* a : all) l.push_back(low(to_you(a->what.name, us))); return listed(l); };
+    const auto names = [&](const std::vector<const Asset*>& all) { std::vector<std::string> l; for (const Asset* a : all) l.push_back(a->what.kind == I::KING ? "the danger to " + (a->what.good == us ? they + "'s" : std::string("your")) + " king" : low(to_you(a->what.name, us))); return listed(l); };
     // ("Your rook and two pawns for a knight" are more than one, too; "your extra material
     // (a knight and two pawns)" isn't.)
     const auto are = [](const std::vector<const Asset*>& all) {

@@ -81,6 +81,13 @@ int main() {
     CHECK(!king_clamp(position("5rk1/5p1p/6pP/8/8/8/8/3R2K1 w - - 0 30"), square_from_string("h6")));
     CHECK(king_clamp(position("3q2k1/8/8/8/8/7p/5P1P/5RK1 b - - 0 30"), square_from_string("h3")).has_value());
 
+    // A pawn that is about to be taken is no strength.
+    const Board falls = position("5rk1/5p1p/5P2/7q/8/8/5PPP/3Q2K1 b - - 0 30"), held = position("5rk1/5p1p/5P2/7q/8/5Q2/5PPP/6K1 b - - 0 30"), lost = position("5rk1/5p1p/5Pq1/8/8/8/5PPP/3Q2K1 b - - 0 30");
+    CHECK(king_clamp(falls, square_from_string("f6")) && !king_clamp(falls, square_from_string("f6"))->loose && king_clamp_of(falls, WHITE));
+    CHECK(king_clamp(held, square_from_string("f6")) && !king_clamp(held, square_from_string("f6"))->loose);
+    CHECK(king_clamp(lost, square_from_string("f6")) && king_clamp(lost, square_from_string("f6"))->loose && !king_clamp_of(lost, WHITE));
+    for (const BoardLabel& l : board_labels(lost)) CHECK(l.kind != BoardLabel::AT_KING);
+
     // It isn't overextended, and the label says what it does.
     bool seen = false;
     for (const BoardLabel& l : board_labels(game)) {

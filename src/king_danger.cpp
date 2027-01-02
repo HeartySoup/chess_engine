@@ -220,10 +220,11 @@ std::optional<KingClamp> king_clamp(const Board& b, Square s) {
     const Square k = b.king_square(them);
     if (relative_rank(c, s) != 5 || relative_rank(them, k) > 1 || !b.pieces(c, QUEEN) || (pawn_attacks_of(b, them) & square_bb(s))) return {};
     std::optional<KingClamp> best;
+    const bool loose = count_of(b.attackers_to(s) & b.pieces(them)) > count_of(b.attackers_to(s) & b.pieces(c));
     const Square queen = lsb(b.pieces(c, QUEEN));
     for (Bitboard t = pawn_attacks(c, s) & king_attacks(k) & ~b.occupied(); t;) {
         KingClamp x;
-        x.pawn = s, x.takes = pop_lsb(t);
+        x.pawn = s, x.takes = pop_lsb(t), x.loose = loose;
         x.guards = b.attackers_to(x.takes) & b.pieces(them) & ~square_bb(k);
         Setup z = setup_of(b);
         z.squares[queen] = NO_PIECE;
@@ -242,7 +243,7 @@ std::optional<KingClamp> king_clamp(const Board& b, Square s) {
 std::optional<KingClamp> king_clamp_of(const Board& b, Color c) {
     std::optional<KingClamp> best;
     for (Bitboard p = b.pieces(c, PAWN); p;)
-        if (const auto x = king_clamp(b, pop_lsb(p)); x && (!best || (x->mate && !best->mate) || (x->mate == best->mate && count_of(x->guards) < count_of(best->guards)))) best = x;
+        if (const auto x = king_clamp(b, pop_lsb(p)); x && !x->loose && (!best || (x->mate && !best->mate) || (x->mate == best->mate && count_of(x->guards) < count_of(best->guards)))) best = x;
     return best;
 }
 

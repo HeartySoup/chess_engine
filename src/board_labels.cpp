@@ -247,7 +247,7 @@ struct Finder {
                 const bool passed = is_passed(b, c, s), held = (guarded & square_bb(s)) != 0;
                 if (const Bitboard foes = pawn_attacks(c, s) & b.pieces(them, PAWN); foes && exchange_on_paper(b, s, them) < A_PAWN)
                     add(BoardLabel::TENSION, s, them, 20, "It and the " + piece_on_text(b, lsb(foes)) + " can take each other.", "", foes);
-                if (const auto clamp = king_clamp(b, s)) {
+                if (const auto clamp = king_clamp(b, s); clamp && !clamp->loose) {
                     add(BoardLabel::AT_KING, s, c, 30, capital(clamp_text(b, *clamp)) + ".", "", square_bb(clamp->takes) | clamp->guards);
                 } else if (relative_rank(c, s) >= 4 && !passed) {
                     if (held) add(BoardLabel::CRAMPING, s, c, 16, "It stands in " + name_of(them) + "'s half, and the " + piece_on_text(b, lsb(pawn_attacks(them, s) & own)) + " protects it.", "", pawn_attacks(them, s) & own);
@@ -412,7 +412,7 @@ const char* label_meaning(BoardLabel::Kind k) {
         case BoardLabel::TENSION: return "Two pawns that can take each other. Trading opens lines, moving past closes the position, and waiting keeps both choices.";
         case BoardLabel::OVEREXTENDED: return "A pawn that ran ahead of the others. No pawn protects it, so pieces have to, far from home.";
         case BoardLabel::CRAMPING: return "A protected pawn far in the enemy's half. It takes squares away from the pieces behind it, so the other side wants to attack or trade it.";
-        case BoardLabel::AT_KING: return "A pawn right next to the enemy king. It looks as if it had run too far, but it takes a square away from the king, and is rarely lost. Once the last piece that guards that square is gone, it's often mate.";
+        case BoardLabel::AT_KING: return "A pawn right next to the enemy king. It looks as if it had run too far, but it takes a square away from the king: once the last piece that guards that square is gone, a queen there can be mate. An a- or h-pawn is rarely lost there, as few pieces get at it.";
         case BoardLabel::UNSTABLE: return "A piece that a pawn can attack and drive away. Whoever chases it wins time.";
         case BoardLabel::ATTACKER: return "A piece that aims at squares next to the enemy king. One alone rarely does much; with two or three it gets dangerous.";
         case BoardLabel::KINGS_GUARD: return "A piece that protects the squares next to its king. It's better not to move or trade it without a reason.";
