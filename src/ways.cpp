@@ -121,8 +121,14 @@ std::vector<Move> WayFinder::goes_on(Move m, int again) {
         const Board there = played(start, all);
         if (!is_over(there)) for (const Move x : ask(there, AGAIN).moves) all.push_back(x);
     }
-    if (all.size() > SOON) all.resize(SOON);
-    return to_quiet_end(start, all);
+    std::vector<Move> end = to_quiet_end(start, {all.begin(), all.begin() + std::min<std::ptrdiff_t>(SOON, std::ptrdiff_t(all.size()))});
+    if (is_quiet(played(start, end))) return end;
+    // In the middle of an exchange nobody can count: a bit further, then.
+    for (std::size_t i = end.size(); i < all.size() && i < SOON + FURTHER; ++i) {
+        end.push_back(all[i]);
+        if (is_quiet(played(start, end))) return end;
+    }
+    return {};
 }
 
 // The difference can't be seen at once: then play both of them on, and count
@@ -139,12 +145,15 @@ bool WayFinder::look_later(Way& way) {
     };
     std::optional<Imbalance> with, without;
     const std::vector<Move> a = goes_on(way.best, 0), z = goes_on(way.other, 0);
+    if (a.empty() || z.empty()) return false;
     const double good = count(a, &with), bad = count(z, &without);
     way.holds = good - bad;
     if (way.holds < SHOWS) return false;
     // It has to be there again whenever it's thought through once more.
     for (const int again : {1, 3, 5}) {
-        way.holds = std::min(way.holds, count(goes_on(way.best, again), nullptr) - count(goes_on(way.other, again), nullptr));
+        const std::vector<Move> x = goes_on(way.best, again), y = goes_on(way.other, again);
+        if (x.empty() || y.empty()) return false;
+        way.holds = std::min(way.holds, count(x, nullptr) - count(y, nullptr));
         if (way.holds < SHOWS) return false;
     }
     // Something they have after the other move, or else something you have after

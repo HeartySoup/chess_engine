@@ -2096,6 +2096,7 @@ std::string king_text(const KingView& v, Color us, std::string cover) {
 }
 
 // The same in the list of who has what, where it stands under its owner.
+bool is_king_row(const Recap::Part& p) { return p.kind == Recap::Part::LINK && p.good && (p.has == "Safer king" || p.has == "A king to aim at"); }
 void name_as_had(Recap::Part& p, const Imbalance& i, Color us, const Board& b) {
     p.material = i.kind == Imbalance::MATERIAL;
     std::string name = i.name;
@@ -3946,6 +3947,10 @@ Recap tell_recap(const Recap& recap, const BalanceStory* balance, const GamePlan
     for (Recap::Part& p : told.parts)
         if (p.kind == Recap::Part::LINK && !p.has.empty())
             for (const std::string& name : builds_on) if (p.name.substr(0, p.name.find(" (")) == name.substr(0, name.find(" ("))) p.whole = p.key = true;
+    // (A plan against their king also builds on that king being in danger, whatever it names for it.)
+    if (told.wholeKind == PlanText::KING)
+        for (Recap::Part& p : told.parts)
+            if (is_king_row(p)) p.whole = p.key = true;
     // What a row below draws on is what matters.
     for (Recap::Part& p : told.parts) {
         if (p.kind != Recap::Part::LINK || p.has.empty()) continue;
@@ -4326,6 +4331,9 @@ bool shorten(Recap& recap) {
     if (drop(row())) return true;
     if (drop(last(Recap::Part::IDEA))) return true;
     if (drop_sights(0)) return true;
+    // (That their king is in danger says more about a plan against it than why it's urgent.)
+    if (recap.wholeKind == PlanText::KING && std::any_of(recap.parts.begin(), recap.parts.end(), is_king_row))
+        for (std::size_t i = recap.parts.size(); i-- > 0;) if (recap.parts[i].kind == Recap::Part::PLAN && recap.parts[i].name == "Why now") return drop(int(i));
     if (drop_column(1)) return true;
     for (std::size_t i = 0; i < recap.parts.size(); ++i) if (recap.parts[i].kind == Recap::Part::NOTICE && recap.parts[i].tested && !recap.parts[i].main) return drop(int(i));
     if (drop(last(Recap::Part::WISH))) return true;

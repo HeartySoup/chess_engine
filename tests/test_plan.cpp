@@ -140,6 +140,10 @@ int main() {
         CHECK(to_quiet_end(b, moves(b, "g3 g6 Rxd8")).size() == 2);  // the rook can still be taken back
         CHECK(to_quiet_end(b, moves(b, "Rxd8 Rxd8")).size() == 2);
         CHECK(to_quiet_end(b, moves(b, "Rxd8")).size() == 1);        // never quiet: all of it
+        Board taken = b, back = b;
+        for (Move m : moves(b, "Rxd8")) taken.make_move(m);
+        for (Move m : moves(b, "Rxd8 Rxd8")) back.make_move(m);
+        CHECK(!is_quiet(taken) && is_quiet(back));
     }
 
     // ---- Weak squares ----

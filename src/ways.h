@@ -74,7 +74,7 @@ public:
     static constexpr int GLANCE = 40000, LOOK = 2000000;  // nodes
     static constexpr double WORSE = 0.04, MUCH = 0.3;     // points: more is a blunder, and not another way
     static constexpr int CLOSEST = 3;
-    static constexpr int SOON = 8, AGAIN = 400000;        // half-moves; nodes
+    static constexpr int SOON = 8, FURTHER = 6, AGAIN = 400000;  // half-moves (and so many more until it is quiet); nodes
     static constexpr double SHOWS = 60;                   // centipawns of material
     static constexpr double CLEAR = 0.05;                 // points: for a reason that only shows later
 
@@ -83,7 +83,7 @@ private:
     struct Missing {};  // as in Commentator (commentary.h)
     double after(Move m, int nodes);  // points for the side
     const PlanLine& ask(const Board& b, int nodes);
-    std::vector<Move> goes_on(Move m, int again);  // until it's quiet
+    std::vector<Move> goes_on(Move m, int again);  // until it's quiet; empty if it never is
     bool look_later(Way& way);
     void compare();
 

@@ -120,6 +120,8 @@ std::vector<Idea> find_ideas(const Board& start, const std::vector<Move>& line);
 // where, means little in the middle of a trade. The whole line if there is
 // no such position.
 std::vector<Move> to_quiet_end(const Board& start, std::vector<Move> line);
+// Nothing can be won by taking, and nobody is in check.
+bool is_quiet(const Board& b);
 
 // One of the engine's lines, scored from the side to move's view.
 struct PlanLine {

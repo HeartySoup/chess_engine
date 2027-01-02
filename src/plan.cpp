@@ -92,6 +92,14 @@ bool same_idea(const Idea& a, const Idea& b) {
     return a.kind == b.kind && ((a.about & b.about) || (!a.about && !b.about));
 }
 
+bool is_quiet(const Board& b) {
+    if (b.in_check()) return false;
+    MoveList moves;
+    generate_legal_moves(b, moves);
+    for (Move m : moves) if (m.is_promotion() || (m.is_capture() && see_at_least(b, m, 1))) return false;
+    return true;
+}
+
 std::vector<Move> to_quiet_end(const Board& start, std::vector<Move> line) {
     Board b = start;
     std::size_t quiet = 0;
@@ -99,10 +107,7 @@ std::vector<Move> to_quiet_end(const Board& start, std::vector<Move> line) {
         b.make_move(line[i]);
         MoveList moves;
         generate_legal_moves(b, moves);
-        bool calm = !b.in_check();
-        for (Move m : moves)
-            if (calm && (m.is_capture() || m.is_promotion()) && (m.is_promotion() || see_at_least(b, m, 1))) calm = false;
-        if (calm || moves.size() == 0) quiet = i + 1;
+        if (is_quiet(b) || moves.size() == 0) quiet = i + 1;
     }
     if (quiet) line.resize(quiet);
     return line;

@@ -1,5 +1,6 @@
 // Tests for whose king is in more danger, and for the pawn right next to a king
 // (king_danger.h). Prints "all checks passed", or what went wrong.
+#include <algorithm>
 #include <cstdio>
 #include <string>
 
@@ -9,7 +10,9 @@
 #include "king_danger.h"
 #include "move_facts.h"
 #include "notation.h"
+#include "recap.h"
 #include "sights.h"
+#include "whole_plan.h"
 
 namespace {
 int failures = 0;
@@ -113,6 +116,22 @@ int main() {
 
     // A king with few pawns in front of it that isn't the one in danger is no fact worth showing.
     for (const Sight& s : sights_of(game, WHITE)) CHECK(s.kind != Sight::KING_OPEN || s.good == WHITE);
+
+    // Little room: the king that the plan goes for stays longer than why it's urgent, and in
+    // another plan it's the other way round.
+    for (const int kind : {int(PlanText::KING), int(PlanText::USE)}) {
+        using P = Recap::Part;
+        Recap r;
+        r.start = game, r.wholeKind = kind;
+        const auto row = [&](P::Kind k, const char* name, const char* had) { P p{k, k == P::PLAN ? "The longer plan" : Recap::BOARD, "Something.", 0, {}}; p.name = name, p.has = had, p.detail = had, p.whole = true; r.parts.push_back(p); };
+        row(P::LINK, "Your lead in development", "Lead in development"), row(P::LINK, "Black's king in danger", "Safer king");
+        row(P::PLAN, "", ""), row(P::PLAN, "What it's built on", ""), row(P::PLAN, "How", ""), row(P::PLAN, "Why now", "");
+        const auto there = [&](const std::string& name) { return std::any_of(r.parts.begin(), r.parts.end(), [&](const P& p) { return p.name == name; }); };
+        int steps = 0;
+        while (there("Why now") && there("Black's king in danger") && steps < 20 && shorten(r)) ++steps;
+        CHECK(there("Black's king in danger") == (kind == PlanText::KING) && there("Why now") != there("Black's king in danger"));
+        CHECK(there("What it's built on") && there("How") && there(""));
+    }
 
     std::printf(failures ? "%d FAILURES\n" : "all checks passed\n", failures);
     return failures != 0;
