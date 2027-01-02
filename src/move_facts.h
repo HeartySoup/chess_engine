@@ -19,7 +19,9 @@ struct MoveFact {
     enum Kind {
         MATE, CHECK, TAKES_BACK, WINS, TAKES, TRADES, PROMOTES, ATTACKS, SAVES, PROTECTS, PINS, UNPINS,
         CASTLES, OPENS, CONNECTS, BLOCKS, KEEPS_OUT, HOLDS_BACK, CHALLENGES, MAKES_ROOM, SUPPORTS, ON_ITS_WAY, OPEN_FILE, OUTPOST, OFFERS_TRADE,
-        PASSED_PAWN, SPACE, DEVELOPS, ESCAPE_SQUARE, ACTIVE_KING, MORE_ROOM, COUNT
+        PASSED_PAWN, SPACE, DEVELOPS, ESCAPE_SQUARE, ACTIVE_KING, MORE_ROOM,
+        KING_SQUARE,       // about the square that a pawn takes from their king (king_danger.h)
+        COUNT
     } kind;
     double weight;         // how much a player would care
     std::string text;      // goes on after the move: "attacks the knight on e4"

@@ -46,6 +46,7 @@ struct Vision {
     std::vector<KeyPiece> keys;  // pieces and pawns that matter more, or less, than they usually do (key_pieces.h)
     std::optional<KeyFile> file;  // the open file that makes the difference (key_file.h)
     std::vector<SwapStudent::Tried> tried;  // every pair that could be traded (swaps.h)
+    std::optional<double> queens;  // what it is worth to White that the queens are on (swaps.h)
     std::vector<Swap> swaps;  // the trades that change something, at the start (swaps.h)
     std::vector<Clue> clues;
     std::optional<Found> finding;

@@ -186,11 +186,18 @@ public:
             }
         }
         if (cases.empty()) { out.gain = "It asks " + they + " a question: the pawn has to trade itself or move on, and either way lines open for your pieces."; return; }
-        // The same file every time: that's said once.
-        const bool same = cases.size() > 1 && !cases[0].opens.empty() && std::all_of(cases.begin(), cases.end(), [&](const Case& c) { return c.opens == cases[0].opens; });
+        // The same file every time: that's said once. (What opens nothing comes after that.)
+        const auto lines = std::count_if(cases.begin(), cases.end(), [](const Case& c) { return !c.opens.empty(); });
+        const auto some = std::find_if(cases.begin(), cases.end(), [](const Case& c) { return !c.opens.empty(); });
+        const std::string which = some == cases.end() ? "" : some->opens;
+        const bool same = lines > 1 && std::all_of(cases.begin(), cases.end(), [&](const Case& c) { return c.opens.empty() || c.opens == which; });
+        if (same) std::stable_partition(cases.begin(), cases.end(), [](const Case& c) { return !c.opens.empty(); });
         out.gain = caps.empty() ? "Now " + they + " has to do something about that pawn." : they + " has to decide.";
-        for (const Case& c : cases) out.gain += " " + c.start + c.text + (same || c.opens.empty() ? "" : ", and that opens " + c.opens) + ".";
-        if (same) out.gain += " Either way that opens " + cases[0].opens + ".";
+        for (std::ptrdiff_t i = 0; i < std::ptrdiff_t(cases.size()); ++i) {
+            const Case& c = cases[std::size_t(i)];
+            out.gain += " " + c.start + c.text + (same || c.opens.empty() ? "" : ", and that opens " + c.opens) + ".";
+            if (same && i + 1 == lines) out.gain += " Either way that opens " + cases[0].opens + ".";
+        }
     }
     // The most that they can take from us in one place. Winning a pawn here is
     // nothing if one is lost there.
@@ -339,8 +346,8 @@ public:
         if (out.steps.empty() && late.empty() && !castle && line.size() >= 8) return;
         out.goal = !mine ? "Castle, and get your rooks into the game." : castle ? "Get your pieces out, and castle." : count_of(mine) > 1 ? "Get your last pieces into the game." : "Get your last piece into the game.";
 
-        // Who is still at home, and what that costs.
-        if (mine) out.why = capital(yours(whats_on(b, mine))) + (count_of(mine) > 1 ? " are" : " is") + " still at home.";
+        // Who isn't developed yet, and what that costs.
+        if (mine) out.why = capital(yours(whats_on(b, mine))) + not_developed(b, mine) + ".";
         out.whySquares = mine;
         if (castle) out.why += (mine ? " " : "") + king_waits();
         const int in = count_of(minors & b.pieces(us) & ~first), theirs = count_of(minors & b.pieces(them) & ~last);
@@ -358,7 +365,7 @@ public:
             const Board then = played(b, first_of(line, at.back() + 1));
             const Bitboard left = then.pieces(us) & (then.pieces(KNIGHT) | then.pieces(BISHOP)) & first & mine;
             const Bitboard rooks = then.pieces(us, ROOK) & first;
-            if (count_of(left) == 1 && count_of(mine) > 1) out.gain += " Then only " + whats_on(then, left) + " is still at home.";
+            if (count_of(left) == 1 && count_of(mine) > 1) out.gain += " Then only " + whats_on(then, left) + not_developed(then, left) + ".";
             else if (!left && count_of(rooks) == 2 && !(between_bb(lsb(rooks), Square(63 - std::countl_zero(rooks))) & then.occupied())) out.gain += " Then nothing stands between your rooks any more, so they protect each other.";
         }
         if (out.gain.empty()) out.gain = castle ? "The king gets behind its pawns, and the rook comes to the middle." : "Then every piece takes part, and nothing stands between your rooks.";
@@ -1013,6 +1020,18 @@ private:
 };
 
 }  // namespace
+
+bool only_saves(const Board& start, const std::vector<Move>& line, std::size_t i) {
+    const Color them = opposite(start.side_to_move());
+    const Board now = played(start, first_of(line, i));
+    if (now.in_check()) return true;
+    const Square s = line[i].from();
+    if (exchange(now, s, them) < A_PAWN) return false;
+    if (i == 0) return true;
+    // (It was attacked before, and could stay? Then it's their last move that changed that.)
+    const Board before = played(start, first_of(line, i - 1));
+    return before.piece_on(s) != now.piece_on(s) || exchange(before, s, them) < A_PAWN;
+}
 
 std::optional<GoesPast> goes_past(const Board& after, Square pawn) {
     const Color them = after.side_to_move(), us = opposite(them);

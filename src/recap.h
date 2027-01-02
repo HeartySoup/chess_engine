@@ -163,6 +163,7 @@ struct Recap {
     Board start;
     std::string title;             // "Stop the threat first: 19... Nxe3"
     std::vector<Part> parts;
+    std::optional<double> queens;  // what it is worth to White that the queens are on, if that was tried (king_danger.h)
     std::vector<Move> line;        // the best move, and how the game goes on
     std::vector<std::vector<Move>> lines;  // others that the text may name moves of (move_paths.h)
     LineScore score;               // for the side to move
@@ -279,9 +280,10 @@ private:
     std::string point_of(const Board& at, const std::vector<Move>& line, Move first, bool big, bool small, std::vector<Move>& show);
     // A move that gives up material: what it costs, and what it's good for. None
     // if it isn't one, or if it isn't clear that it works.
-    struct Offer { std::vector<Move> line; LineScore score; Sacrifice what; bool taken = false; };  // (score: for whoever gives; taken: in the line itself)
+    struct Offer { std::vector<Move> line; LineScore score; Sacrifice what; bool taken = false; std::string again; };  // (score: for whoever gives; taken: in the line itself)
     std::optional<Offer> offer_of(const Board& b, const std::vector<Move>& moves, LineScore score);
     std::string offer_text(const Board& b, const Offer& o, const std::vector<Move>& before);
+    std::string again_text(const Board& b, Move take, LineScore score);
     std::string won_text(const Board& b, const std::vector<Move>& moves, double least);
     std::string cost_of(Move bad, const std::vector<Move>& line);
     std::string looming(const Board& at, const std::vector<Move>& line, Move bad, const std::string& does, std::vector<Move>& show);

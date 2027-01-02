@@ -123,7 +123,7 @@ int main() {
         CHECK(!weak.all.empty());
         const Balance king = balance_of(position("r2q1rk1/pp3p1p/8/8/8/8/PP3PPP/R2Q1RK1 w - - 0 20"));
         i = find(king, Imbalance::KING, WHITE);
-        CHECK(i && i->name == "Black's exposed king on g8" && has(i->detail, "no pawn of its own is left on the g-file to hide behind"));
+        CHECK(i && i->name == "Black's exposed king on g8" && has(i->detail, "no pawn covers it on the g-file"));
         const Balance lone = balance_of(position("r2qk1nr/p1p2p1p/1p1p2p1/8/8/8/PPP2PPP/R1BQK2R w - - 0 20"));
         i = find(lone, Imbalance::LONE_BISHOP, WHITE);
         CHECK(i && i->name == "White's dark-squared bishop" && (i->color & square_bb(square_from_string("f6"))) && !(i->color & square_bb(square_from_string("e6"))));

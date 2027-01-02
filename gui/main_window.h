@@ -141,10 +141,20 @@ private:
     void load_pasted(bool andReview);
     // Asks for a Chess.com or Lichess account, and fetches its games.
     void load_account();
-    void fetch_games(const AccountChoice& choice, bool asked);
+    // Fetches the newest games of the account in the list, or else of the one
+    // asked for last. New ones are added to the list.
+    void refresh_games();
+    // Why games are fetched: the program has just started, you asked for an
+    // account, or you want what is new.
+    enum class Fetch { START, ASKED, REFRESH };
+    void fetch_games(const AccountChoice& choice, Fetch why);
+    void fetch_ended();
     // Is the board as it was when the program started, with nothing to lose?
     bool nothing_started() const;
     void account_loaded(const std::vector<std::string>& found);
+    // Puts those that aren't in the list yet where they belong in it, and shows
+    // the newest. The others stay as they are, with the moves you added to them.
+    void add_new_games(const std::vector<std::string>& found);
     // Asks whether to save, if a file has changes that would be lost. False if
     // the user would rather stay.
     bool may_leave();
@@ -259,7 +269,7 @@ private:
     QString filePath;
     // The games came from this account, not a file. "" if they didn't.
     QString accountName, accountSite;
-    bool gamesAsked = true;    // you asked for the games being fetched, the program didn't by itself
+    Fetch fetchedFor = Fetch::ASKED;  // ... the games on their way, or that came last
     std::vector<std::string> games = { "" };
     int gameIndex = 0;
     bool gameEdited = false;   // the game on the board isn't in `games` yet
@@ -322,6 +332,7 @@ private:
     QListWidget* gameList;      // only there if the file has several games
     QLabel* gamesHint;          // ... and if not, this says what the tab is for
     QPushButton* accountButton;
+    QPushButton* refreshButton;  // only there once an account was asked for
     QPlainTextEdit* pasteBox;   // in the Games tab: a game to paste in
     QLabel* pasteHint;          // ... and what went wrong with it
     QWidget* emptyMoves;        // instead of an empty move list: how to get moves

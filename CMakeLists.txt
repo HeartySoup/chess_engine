@@ -65,6 +65,12 @@ set(CORE_FILES
     src/key_pieces.cpp
     src/key_target.cpp
     src/whole_plan.cpp
+    src/back_rank.cpp
+    src/trip.cpp
+    src/their_plan.cpp
+    src/sure_things.cpp
+    src/king_first.cpp
+    src/king_danger.cpp
     src/key_file.cpp
     src/use_strength.cpp
     src/build_up.cpp
@@ -204,6 +210,12 @@ add_fast_program(test_key_pieces tests/test_key_pieces.cpp)
 add_test(NAME key_pieces COMMAND test_key_pieces)
 add_fast_program(test_key_target tests/test_key_target.cpp)
 add_test(NAME key_target COMMAND test_key_target)
+add_fast_program(test_king_first tests/test_king_first.cpp)
+add_test(NAME king_first COMMAND test_king_first)
+add_fast_program(test_king_danger tests/test_king_danger.cpp)
+add_test(NAME king_danger COMMAND test_king_danger)
+add_fast_program(test_their_plan tests/test_their_plan.cpp)
+add_test(NAME their_plan COMMAND test_their_plan)
 add_fast_program(test_whole_plan tests/test_whole_plan.cpp)
 add_test(NAME whole_plan COMMAND test_whole_plan)
 add_fast_program(test_build_up tests/test_build_up.cpp)

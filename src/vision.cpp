@@ -153,7 +153,7 @@ void VisionMaker::next(int lane) {
     if (stage == WAY && ways->done()) found.way = ways->result(), stage = LINES;
     if (stage == CLUES && seeker->done()) found.clues = seeker->result(), stage = DONE;
     if (stage == SWAPS && swapper->done()) {
-        found.swaps = swapper->result(), found.tried = swapper->tried();
+        found.swaps = swapper->result(), found.tried = swapper->tried(), found.queens = swapper->queens();
         weigher.emplace(start);
         stage = KEYS;
     }

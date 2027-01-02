@@ -1,4 +1,5 @@
 #include "sights.h"
+#include "back_rank.h"
 
 #include <algorithm>
 #include <bit>
@@ -6,6 +7,7 @@
 
 #include "bitboard.h"
 #include "board_labels.h"
+#include "king_danger.h"
 #include "king_view.h"
 #include "line_words.h"
 #include "move_facts.h"
@@ -111,8 +113,14 @@ struct Looking {
                     if (taken) add(Sight::CRAMPING, l.good, "Advanced pawn on " + there, "it takes " + squares_text(taken) + " from " + whose(opposite(l.good)) + " pieces", square_bb(s), taken);
                     break;
                 }
+                case BoardLabel::AT_KING:
+                    if (const auto k = king_clamp(b, s)) add(Sight::CRAMPING, l.good, "Pawn on " + there + " next to " + whose(opposite(l.good)) + " king", "it takes " + square_to_string(k->takes) + " from the king" + (k->mate ? ": a queen there would be mate" : ""), square_bb(s), square_bb(k->takes) | k->guards).weight = 0.6;
+                    break;
                 case BoardLabel::PAWN_BREAK:
                     if (!l.moves.empty()) add(Sight::PAWN_BREAK, l.good, "Pawn break " + square_to_string(l.moves[0].from()) + "-" + square_to_string(l.moves[0].to()), "it would attack " + squares_text(l.squares & b.pieces(opposite(l.good), PAWN)), square_bb(l.moves[0].from()) | square_bb(l.moves[0].to()), l.squares).moves = l.moves;
+                    break;
+                case BoardLabel::BACK_RANK:
+                    if (const auto r = back_rank(b, owner)) add(Sight::BACK_RANK, them, capital(whose(owner)) + " back rank", "the king can't step off it: " + wall_text(b, *r), square_bb(s), r->wall);
                     break;
                 case BoardLabel::UNSTABLE:
                     if (!l.moves.empty()) add(Sight::CHASED, l.good, "Unsteady " + piece, square_to_string(l.moves[0].from()) + "-" + square_to_string(l.moves[0].to()) + " would chase it", square_bb(s), l.squares).moves = l.moves;
@@ -150,7 +158,7 @@ struct Looking {
             const Color them = opposite(c);
             const Bitboard home = ranks_from(c, 0, 0);
             const Bitboard asleep_ = (b.pieces(c, KNIGHT) | b.pieces(c, BISHOP)) & home;
-            if (count_of(asleep_) >= 2 && b.game_phase() >= 16) add(Sight::AT_HOME, them, c == you ? capital(yours(whats_on(b, asleep_))) : name_of(c) + "'s" + yours(whats_on(b, asleep_)).substr(4), "still at home", asleep_, 0);
+            if (count_of(asleep_) >= 2 && b.game_phase() >= 16) add(Sight::AT_HOME, them, c == you ? capital(yours(whats_on(b, asleep_))) : name_of(c) + "'s" + yours(whats_on(b, asleep_)).substr(4), "not" + not_developed(b, asleep_).substr(7), asleep_, 0);
             const Bitboard covered = pawn_attacks_of(b, them);
             for (Bitboard p = b.pieces(c, KNIGHT) | b.pieces(c, BISHOP) | b.pieces(c, ROOK); p;) {
                 const Square s = pop_lsb(p);
@@ -179,7 +187,7 @@ struct Looking {
             if (!b.pieces(them, QUEEN)) continue;
             const bool middle = relative_rank(c, k) == 0 && file_of(k) >= 3 && file_of(k) <= 4;
             if (middle && count_of(b.pieces(PAWN)) < 16) add(Sight::KING_MIDDLE, them, king, "still in the middle", square_bb(k), 0);
-            else if (count_of(cover) <= 1) add(Sight::KING_OPEN, them, king, cover ? "only one pawn in front of it" : "no pawn in front of it", square_bb(k), cover);
+            else if (count_of(cover) <= 1 && king_danger(b, c).sum > king_danger(b, them).sum) add(Sight::KING_OPEN, them, king, cover ? "only one pawn in front of it" : "no pawn in front of it", square_bb(k), cover);
             if (count_of(attack) >= 2 && count_of(attack) > count_of(guard)) add(Sight::KING_ALONE, them, number_cap(count_of(attack)) + " pieces aim at " + whose(c) + " king", guard ? number(count_of(guard)) + (count_of(guard) > 1 ? " defend it" : " defends it") : "none defends it", square_bb(k), attack | guard);
         }
     }
@@ -217,14 +225,14 @@ struct Looking {
 // that nothing protects a piece, and a half-open file for the other side.)
 constexpr double WEIGHT[][2] = {
     {1.2, 1.2}, {1.3, 0.8}, {1.15, 0.9}, {2.1, 1.2}, {1.35, 0.8}, {1.65, 1.1}, {2.3, 1.9}, {1.45, 1.9}, {1.75, 1.1}, {0.9, 0.8}, {1.2, 1.35},
-    {0.9, 0.8}, {1.1, 1.1}, {1.3, 1.2}, {0.9, 1.6}, {1.1, 1.0}, {1.2, 0.8}, {2.4, 1.6}, {1.95, 1.95}, {1.6, 1.0}, {1.4, 1.4}, {2.0, 0.9},
+    {0.9, 0.8}, {1.1, 1.1}, {1.3, 1.2}, {0.9, 1.6}, {1.1, 1.0}, {1.2, 0.8}, {2.4, 1.6}, {1.95, 1.95}, {1.6, 1.0}, {1.4, 1.4}, {2.0, 0.9}, {1.3, 1.3},
 };
 static_assert(std::size(WEIGHT) == Sight::COUNT);
 
 }  // namespace
 
 const char* sight_name(Sight::Kind k) {
-    constexpr const char* NAMES[] = {"open file", "half-open file", "weak pawn", "passed pawn", "weak square", "stuck", "at home", "rim knight", "pinned", "loose", "target", "overworked", "king open", "king alone", "king middle", "wing", "majority", "pawn break", "tension", "cramping", "locked", "chased"};
+    constexpr const char* NAMES[] = {"open file", "half-open file", "weak pawn", "passed pawn", "weak square", "stuck", "at home", "rim knight", "pinned", "loose", "target", "overworked", "king open", "king alone", "king middle", "wing", "majority", "pawn break", "tension", "cramping", "locked", "chased", "back rank"};
     static_assert(std::size(NAMES) == Sight::COUNT);
     return NAMES[int(k)];
 }
@@ -277,6 +285,12 @@ bool uses(const Board& at, Move m, const Sight& s) {
         case Sight::TENSION: return (left | there) & s.about;
         case Sight::CRAMPING: return ours ? (left & s.about) || (mover != PAWN && (there & s.squares)) : bool(there & s.about) || more_on(s.about);
         case Sight::LOCKED: return mover == PAWN && (!(files(3, 4) & there) || (pawn_attacks(us, to) & s.about & at.pieces(them)));
+        case Sight::BACK_RANK: {
+            const Color c = ours ? them : us;
+            const Bitboard rank = c == WHITE ? RANK_1_BB : RANK_8_BB;
+            if (!ours) return !back_rank(after, us);
+            return (mover == ROOK || mover == QUEEN) && (reach(after, to) & rank) && (after.in_check() || !(reach(at, from) & rank));
+        }
         case Sight::CHASED: return ours ? !s.moves.empty() && m == s.moves[0] : (left & s.about) != 0;
         default: return false;
     }

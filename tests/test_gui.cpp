@@ -278,6 +278,13 @@ static int online_test(const QString& engineProgram, const QString& folder) {
     std::printf("at the start: %d games in %lld ms, \"%s\"\n", ui.games->count(), (long long)timer.elapsed(), ui.status().c_str());
     CHECK(ui.games->isVisible()); CHECK(ui.window.windowTitle() == "Hikaru on Chess.com[*] - Chess analysis"); CHECK(!ui.move_text().empty());
     run_for(500); ui.picture("start_loaded");
+    // And the Refresh button. (A game may have ended since.)
+    ui.games->setCurrentRow(3); timer.restart();
+    ui.button("Refresh")->click(); CHECK(wait_until([&] { return ui.button("Refresh")->isEnabled(); }, 60000));
+    std::printf("refresh: %d games after %lld ms, \"%s\"\n", ui.games->count(), (long long)timer.elapsed(), ui.status().c_str());
+    CHECK(QString::fromStdString(ui.status()).contains(QRegularExpression("^(No|\\d+) new games? of Hikaru")));
+    if (ui.status().starts_with("No")) CHECK(ui.games->count() == 20 && ui.games->currentRow() == 3);
+    run_for(300); ui.picture("refreshed");
     std::printf(failures ? "%d FAILURES\n" : "all checks passed\n", failures);
     return failures != 0;
 }
@@ -1404,6 +1411,8 @@ int main(int argc, char* argv[]) {
       QPushButton* ask = ui.button("Games from Chess.com or Lichess...");
       const auto arrive = [&](const std::vector<std::string>& found) { online->stop(); Q_EMIT online->games_ready(found); };
       CHECK(!last_account()); ui.window.load_last_account(); CHECK(!online->busy() && ask->isEnabled());  // never asked for any
+      QPushButton* refresh = ui.button("Refresh"); CHECK(refresh->isHidden());
+      ui.action("Refresh the games")->trigger(); CHECK(!online->busy());
       // Ask for some, in the window that Ctrl+L opens.
       QTimer::singleShot(0, [] {
           QWidget* dialog = QApplication::activeModalWidget();
@@ -1433,6 +1442,36 @@ int main(int argc, char* argv[]) {
       // No internet: it says so, and the board can be used.
       ui.button("Starting position")->click(); ui.window.load_last_account();
       CHECK(wait_until([&] { return !online->busy(); })); CHECK(QString::fromStdString(ui.status()).startsWith("Couldn't reach Lichess: ")); CHECK(ask->isEnabled());
+      // Refresh: new games come on top, and the others keep the moves you added to them.
+      const auto played = [](const char* site, const char* moves) {
+          return std::string("[Site \"https://lichess.org/") + site + "\"]\n[White \"Hikaru\"]\n[Black \"Other\"]\n[Result \"1-0\"]\n\n" + moves + " 1-0\n"; };
+      const std::string a = played("a", "1. a3 a6"), b = played("b", "1. b3 b6"), c = played("c", "1. c3 c6"), d = played("d", "1. d3 d6"), e = played("e", "1. e3 e6");
+      const auto row = [&](int index) { ui.games->setCurrentRow(index); return ui.move_text(); };
+      CHECK(!refresh->isHidden() && refresh->isEnabled());
+      refresh->click(); CHECK(online->busy()); CHECK(!refresh->isEnabled() && !ask->isEnabled());  // no list yet: all of them
+      arrive({ b, a }); CHECK(ui.games->count() == 2); CHECK(ui.move_text() == "1. b3 b6"); CHECK(refresh->isEnabled() && ask->isEnabled());
+      ui.forward(); ui.drag("c7", "c5"); CHECK(ui.move_text() == "1. b3 b6\n1... c5");
+      refresh->click(); CHECK(ui.games->isVisible()); CHECK(ui.move_text() == "1. b3 b6\n1... c5");  // all stays while they come
+      arrive({ c, b, a }); CHECK(ui.games->count() == 3 && ui.games->currentRow() == 0); CHECK(ui.move_text() == "1. c3 c6");
+      CHECK(ui.status() == "1 new game of Hikaru from Lichess"); CHECK(ui.games->item(0)->text().startsWith("1. Hikaru")); CHECK(ui.games->isVisible());
+      CHECK(row(1) == "1. b3 b6\n1... c5"); CHECK(row(2) == "1. a3 a6");
+      // Nothing new: the board stays where it is, with what you are doing there.
+      ui.forward(); const std::string there = ui.fen(); ui.action("Refresh the games")->trigger(); CHECK(online->busy());
+      arrive({ c, b, a }); CHECK(ui.status() == "No new games of Hikaru on Lichess"); CHECK(ui.games->count() == 3 && ui.games->currentRow() == 2 && ui.fen() == there);
+      // Only so many come: the oldest ones stay in the list. And a long game can end after shorter ones that began later.
+      refresh->click(); arrive({ e, c, d }); CHECK(ui.status() == "2 new games of Hikaru from Lichess"); CHECK(ui.games->count() == 5);
+      CHECK(ui.move_text() == "1. e3 e6"); CHECK(row(1) == "1. c3 c6"); CHECK(row(2) == "1. d3 d6"); CHECK(row(3) == "1. b3 b6\n1... c5"); CHECK(row(4) == "1. a3 a6");
+      // The internet is gone: the list stays. And it's about the player in the list, whoever was asked for since.
+      QSettings().setValue("account/name1", "Nobody"); refresh->click(); CHECK(online->name_fetched() == "Hikaru");
+      CHECK(wait_until([&] { return !online->busy(); })); CHECK(QString::fromStdString(ui.status()).startsWith("Couldn't reach Lichess: "));
+      CHECK(ui.games->isVisible() && ui.games->count() == 5); CHECK(ui.move_text() == "1. a3 a6"); CHECK(refresh->isEnabled());
+      QSettings().setValue("account/name1", "Hikaru");
+      // Another game on the board: the list comes back.
+      ui.button("Starting position")->click(); CHECK(!ui.games->isVisible()); refresh->click(); arrive({ b, a }); CHECK(ui.games->isVisible() && ui.games->count() == 2);
+      // Saved as a file: that doesn't have the new ones yet.
+      CHECK(ui.window.save_file(path)); CHECK(!ui.window.isWindowModified());
+      refresh->click(); arrive({ b, a }); CHECK(!ui.window.isWindowModified()); refresh->click(); arrive({ c, b, a }); CHECK(ui.window.isWindowModified());
+      CHECK(ui.games->count() == 3); CHECK(ui.window.save_file(path)); CHECK(read().find("1. c3 c6") != std::string::npos);
       QNetworkProxy::setApplicationProxy(QNetworkProxy(QNetworkProxy::DefaultProxy));
       ui.button("Starting position")->click(); }
 

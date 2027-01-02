@@ -58,6 +58,7 @@ struct BoardLabel {
         TENSION,        // a pawn that an enemy pawn can take, and the other way round
         OVEREXTENDED,   // a pawn that went far ahead, and no pawn protects it
         CRAMPING,       // the same, but protected: it takes room away
+        AT_KING,        // a pawn right next to the enemy king that takes a square away from it (king_danger.h)
         UNSTABLE,       // a pawn can chase it away
         ATTACKER,       // it aims at squares next to the enemy king
         KINGS_GUARD,    // it protects the squares next to its king
@@ -66,6 +67,7 @@ struct BoardLabel {
         FREE_FILE,      // a rook that can go to an open file
         FORK_SQUARE,    // from here two things can be attacked at once           (tried out)
         LINED_UP,       // two pieces on one line: attack one, win the other      (tried out)
+        BACK_RANK,      // the king can't step off its back rank (back_rank.h)
         COUNT
     } kind;
     Square square;

@@ -41,6 +41,19 @@ inline std::string the_pieces(const Board& b, Bitboard squares) {
     while (squares) all.push_back(the_piece(b, pop_lsb(squares)));
     return listed(all);
 }
+// " isn't developed yet", or "much", if one of these knights and bishops has moved before
+// and is back on the first rank, or a rook is among them.
+inline std::string not_developed(const Board& b, Bitboard pieces) {
+    const bool many = (pieces & (pieces - 1)) != 0;
+    bool moved = false;
+    while (pieces) {
+        const Square s = pop_lsb(pieces);
+        const PieceType t = type_of(b.piece_on(s));
+        const int f = file_of(s);
+        moved |= t == KNIGHT ? f != 1 && f != 6 : t == BISHOP ? f != 2 && f != 5 : true;
+    }
+    return std::string(many ? " aren't" : " isn't") + " developed " + (moved ? "much" : "yet");
+}
 inline std::string file_text(int f) { return std::string(1, char('a' + f)) + "-file"; }
 // "9... Ng4"
 inline std::string move_text(const Board& b, Move m) { return line_to_san(b, {m}); }

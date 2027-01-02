@@ -341,7 +341,7 @@ struct Collector {
         const bool canCastle = b.castling_rights() & (us == WHITE ? WHITE_OO | WHITE_OOO : BLACK_OO | BLACK_OOO);
         if (phase >= 20 && b.fullmove_number() <= 15 && count_of(inside) + canCastle >= 2) {
             std::vector<std::string> left;
-            if (inside) left.push_back(the_pieces(b, inside) + (count_of(inside) > 1 ? " are still at home" : " is still at home"));
+            if (inside) left.push_back(the_pieces(b, inside) + not_developed(b, inside));
             if (canCastle) left.push_back("the king hasn't castled");
             add(Theme::DEVELOP, "Finish development first", capital(listed(left)) + ".", home);
         }
@@ -354,7 +354,7 @@ struct Collector {
             const int squares = room(b, s);
             if (squares > (type_of(b.piece_on(s)) == KNIGHT ? 2 : 3)) continue;
             if (type_of(b.piece_on(s)) == ROOK && phase >= 16) continue;  // that's normal
-            add(Theme::PIECE, "Find a better place for the " + piece_on_text(b, s), std::string("It does the least of all pieces: it has ") + (squares == 0 ? "no safe square" : squares == 1 ? "only one safe square" : "only " + std::to_string(squares) + " safe squares") + " to go to.", square_bb(s));
+            add(Theme::PIECE, "Find a better place for the " + piece_on_text(b, s), std::string("It does the least of all pieces: it has ") + (squares == 0 ? "no safe square" : squares == 1 ? "only one safe square" : std::string(squares == 2 ? "only two" : "only three") + " safe squares") + " to go to.", square_bb(s));
         }
     }
 };

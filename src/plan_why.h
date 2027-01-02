@@ -60,6 +60,12 @@ struct GoesPast {
 };
 std::optional<GoesPast> goes_past(const Board& after, Square pawn);
 
+// Does own move `i` of the line only save the piece that moves, which their last move attacked?
+// (Or gets out of a check.) Then where it goes says little about a plan: it had to go
+// somewhere. Of 391 targets told as the longer plan, 11 had nothing but such moves to show
+// for it, and Stockfish's games went for those in 73%, for the others in 89%.
+bool only_saves(const Board& start, const std::vector<Move>& line, std::size_t i);
+
 // "the knight on f3 and the pawns on c4 and e4"
 std::string whats_on(const Board& b, Bitboard pieces);
 // "your knight on f3 and pawns on c4 and e4", made from that

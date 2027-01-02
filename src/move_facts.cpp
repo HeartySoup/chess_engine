@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <bit>
 
+#include "king_danger.h"
 #include "movegen.h"
 #include "search.h"
 #include "squares.h"
@@ -250,6 +251,12 @@ std::vector<MoveFact> move_facts(const Board& before, Move m, const std::vector<
         const Bitboard home = us == WHITE ? RANK_1_BB : RANK_8_BB;
         if ((square_bb(k) & home) && (king_attacks(k) & square_bb(from)) && (after.pieces(them, ROOK) | after.pieces(them, QUEEN)) && !(king_attacks(k) & ~home & ~before.pieces(us)))
             add(MoveFact::ESCAPE_SQUARE, 22, "gives the king a square to escape to, so there's no mate on the back rank", square_bb(from));
+    }
+
+    // A pawn next to their king takes a square away from it: who guards that one?
+    {
+        Bitboard seen = 0;
+        if (const std::string does = clamp_move(before, m, &seen); !does.empty()) add(MoveFact::KING_SQUARE, 47, does, seen);
     }
 
     // Lines for the own bishops, rooks and queen.

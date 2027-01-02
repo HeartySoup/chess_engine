@@ -23,6 +23,11 @@
 // pawn matters because it shuts a bishop out, then without that bishop it should
 // matter far less. What has no such reason isn't told.
 //
+// A pawn next to the enemy king (king_danger.h) has its own test: it is worth clearly more
+// than a pawn, and clearly less once the queens are off. Stockfish agreed in 34 of 35. If
+// the queens make no difference: 81 of 93. On fresh games: 10 of 12.
+// (It takes a long look: in a short one most of them are worth no more than any pawn.)
+//
 // Dropped: "it shelters the king" (13 of 16) and "it's a passed pawn" (4 of 6).
 //
 // Dropped: a knight or bishop that is worth a rook (take both off, and nothing is
@@ -49,6 +54,7 @@ struct KeyPiece {
         PROTECTS,      // it protects what stands on `about`
         SHUTS,         // a line of `piece` would go on through it, to `about`
         STOPS,         // without it the pawn `piece` would be a passed pawn
+        TAKES_SQUARE,  // it takes `about` away from the king: a queen there would be mate
         SHUT_IN        // PASSENGER: hardly a square to go to
     } why = NONE;
     Square square = NO_SQUARE;
@@ -56,6 +62,7 @@ struct KeyPiece {
     Square piece = NO_SQUARE, about = NO_SQUARE;
     int worth = 0;             // centipawns, for the side that has it
     int alone = 0;             // ... if `piece` weren't there
+    LineScore now, then_;      // TAKES_SQUARE: the scores with it and without it, for the side to move
     Board without;             // the board without it
     Move then;                 // what becomes strong there. Null if it isn't the first move
 };
@@ -65,7 +72,7 @@ int usual_worth(PieceType t);
 // In words, for "you" (the side to move). `name`: "White's key pawn on h3"; `text`:
 // "it keeps your knight on f6 out of g4. It's worth over two pawns here.";
 // `does`: what the best move does about it, "attacks it", or empty.
-struct KeyWords { std::string name, text, does; Bitboard squares = 0; bool good = false, used = false; };
+struct KeyWords { std::string name, text, does; Bitboard squares = 0; bool good = false, used = false; int by = 0; };  // `by`: which move of the line does it
 KeyWords key_words(const Board& start, const KeyPiece& k, const std::vector<Move>& line);
 
 class KeyFinder {
@@ -83,12 +90,13 @@ public:
     // Centipawns. Small effects are not to be trusted: with 200 and -25 only 54 of 64
     // were right on fresh games. (Own pawns need more: 7 of 10 above 250.)
     static constexpr int KEY = 275, OWN = 450;
+    static constexpr int AT_KING = 120, LOST = 450;     // a pawn next to their king; and with such a score it doesn't matter either
     static constexpr int WAY = -75;                     // so much better without it
     static constexpr double LAZY = 0.5;                 // of what such a piece is usually worth
     // Without the reason not more than that is left of it. The stricter, the more
     // often all of it is right: a key pawn 45 of 50 with 0.65, 39 of 43 with 0.5, 33
     // of 35 with 0.4. For a pawn in the way it makes no difference (34 of 36).
-    static constexpr double PROVES = 0.4, PROVES_WAY = 0.65;
+    static constexpr double PROVES = 0.4, PROVES_WAY = 0.65, PROVES_KING = 0.7;
     static constexpr int TACTIC = 700;                  // more than that isn't the pawn: something is won at once
 
 private:

@@ -6,6 +6,7 @@
 #include <cmath>
 
 #include "dream.h"
+#include "explain.h"
 #include "imbalance.h"
 #include "move_facts.h"
 #include "patterns.h"
@@ -204,6 +205,15 @@ SwapWords swap_words(const Board& b, const Swap& s) {
     return w;
 }
 
+static std::optional<Board> without_queens(const Board& b) {
+    if (!b.pieces(WHITE, QUEEN) || count_of(b.pieces(WHITE, QUEEN)) != count_of(b.pieces(BLACK, QUEEN))) return std::nullopt;
+    Setup x = setup_of(b);
+    for (Bitboard q = b.pieces(QUEEN); q;) x.squares[pop_lsb(q)] = NO_PIECE;
+    x.epSquare = NO_SQUARE;
+    Board o;
+    if (!setup_problem(x).empty() || !o.set_fen(setup_fen(x)) || is_over(o)) return std::nullopt;
+    return o;
+}
 SwapStudent::SwapStudent(const Board& b) : start(b), wanted(b) {
     try { study(); finished = true; } catch (const Missing&) {}
 }
@@ -219,8 +229,13 @@ void SwapStudent::answer(const std::vector<PlanLine>& lines) {
     try { study(); finished = true; } catch (const Missing&) {}
 }
 void SwapStudent::study() {
-    found.clear(), seen.clear();
+    found.clear(), seen.clear(), onBoard.reset();
     if (is_over(start) || start.in_check()) return;
+    if (const auto off = without_queens(start)) {
+        const LineScore with = ask(start, LOOK), then = ask(*off, LOOK);
+        const double d = win_chances(with) - (off->side_to_move() == start.side_to_move() ? win_chances(then) : 1 - win_chances(then));
+        if (!with.mateIn) onBoard = start.side_to_move() == WHITE ? d : -d;
+    }
     std::vector<Swap> all = swaps_of(start);
     std::erase_if(all, [](const Swap& s) { return is_minor(s.own) && s.steps > MEETS; });
     if (all.empty()) return;

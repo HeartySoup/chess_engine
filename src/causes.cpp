@@ -362,9 +362,9 @@ void add_pieces(List& list) {
     pieces("last_undeveloped", "{Your} last knight or bishop is still on its first square", [](const Scene& s, Color c) {
         const Bitboard home = (s.b.pieces(c, KNIGHT) & rank_for(c, 0) & (FILE_A_BB << 1 | FILE_A_BB << 6)) | (s.b.pieces(c, BISHOP) & rank_for(c, 0) & (FILE_A_BB << 2 | FILE_A_BB << 5));
         return many(home) == 1 ? home : 0; });
-    pieces("bishop_behind_pawns", "{Your} bishop is at home and its own pawns block both ways out", [](const Scene& s, Color c) {
+    pieces("bishop_behind_pawns", "{Your} bishop isn't developed and its own pawns block both ways out", [](const Scene& s, Color c) {
         return those(s.b.pieces(c, BISHOP) & rank_for(c, 0), [&](Square q) { return !(s.from[q] & ~s.side[c].all); }); });
-    pieces("queen_out_early", "{Your} queen is out while most pieces are at home", [](const Scene& s, Color c) {
+    pieces("queen_out_early", "{Your} queen is out while most pieces aren't developed yet", [](const Scene& s, Color c) {
         return s.phase >= 20 && many(s.side[c].minors & rank_for(c, 0)) >= 2 ? s.b.pieces(c, QUEEN) & ~ranks_for(c, 0, 1) : 0; });
     // Rooks and files.
     pieces("rook_not_on_open", "{Your} rook is not on an open file, though there is one", [](const Scene& s, Color c) {
@@ -667,7 +667,7 @@ void add_kings(List& list) {
         return bool(s.reach[s.side[c].king] & forward(opposite(c), s.side[opposite(c)].passed)); });
     king("king.can_take_pawn", "{Your} king can take a pawn", [](const Scene& s, Color c) { return bool(s.reach[s.side[c].king] & s.side[opposite(c)].pawns); });
     // In the endgame.
-    king("king.passive", "{Your} king is still at home in the endgame", [](const Scene& s, Color c) { return s.phase <= 8 && relative_rank(c, s.side[c].king) <= 1; });
+    king("king.passive", "{Your} king is still far back in the endgame", [](const Scene& s, Color c) { return s.phase <= 8 && relative_rank(c, s.side[c].king) <= 1; });
     king("king.active", "{Your} king is in the center or beyond in the endgame", [](const Scene& s, Color c) { return s.phase <= 8 && relative_rank(c, s.side[c].king) >= 3; });
     king("king.ahead", "{Your} king is nearer to the center than {theirs} in the endgame", [](const Scene& s, Color c) {
         auto off = [](Square q) { return std::max(std::abs(2 * file_of(q) - 7), std::abs(2 * rank_of(q) - 7)); };
@@ -797,7 +797,7 @@ void add_board(List& list) {
     side("development.ahead", "{Your} side is ahead in development", [](const Scene& s, Color c) {
         auto at_home = [&](Color k) { return many(s.side[k].minors & rank_for(k, 0)); };
         return s.phase >= 18 && at_home(opposite(c)) >= at_home(c) + 2; });
-    side("development.behind_one", "{Your} side has one more piece at home", [](const Scene& s, Color c) {
+    side("development.behind_one", "{Your} side has one more piece that isn't developed", [](const Scene& s, Color c) {
         auto at_home = [&](Color k) { return many(s.side[k].minors & rank_for(k, 0)); };
         return s.phase >= 18 && at_home(c) == at_home(opposite(c)) + 1; });
     side("development.done", "All {your} knights and bishops are in play", [](const Scene& s, Color c) { return s.phase >= 18 && !(s.side[c].minors & rank_for(c, 0)); });

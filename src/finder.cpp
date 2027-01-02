@@ -567,7 +567,7 @@ std::string picture_text(const Board& b, Color you, Bitboard* squares) {
     // something only if enough of them are still at home.)
     if (count_of(rest) >= (active ? 2 : 3) && count_of(active) <= 2 && count_of(rest & ~b.pieces(ROOK)) >= (active ? 1 : 2)) {
         text = active ? "Of " + they + "'s pieces only the " + named(active) + (count_of(active) > 1 ? " have" : " has") + " come forward" : "None of " + they + "'s pieces has come forward yet";
-        text += (active ? ": the " : ", and the ") + named(rest) + " are still at home.";
+        text += (active ? ": the " : ", and the ") + named(rest) + not_developed(b, rest) + ".";
     }
     if (squares && !text.empty()) *squares = active | rest;
     return text;

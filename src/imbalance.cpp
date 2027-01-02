@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstdlib>
 
+#include "king_danger.h"
 #include "king_view.h"
 #include "squares.h"
 #include "words.h"
@@ -37,7 +38,7 @@ Bitboard right_ahead(Color c, Bitboard b) { return c == WHITE ? b << 8 : b >> 8;
 const char* term_name(int term) {
     constexpr const char* NAMES[] = {"pawns", "knights", "bishops", "rooks", "queens", "pair", "lone bishop", "color holes", "bishop wings", "bishop fixed", "knight fixed", "bad bishop",
         "rook open", "rook half", "rook room", "minor room", "queen room", "knight outpost", "bishop outpost", "passed", "passed far", "passed guarded", "passed blocked", "passed outside",
-        "weak pawn", "weak on file", "doubled", "isolated", "islands", "space", "developed", "castled", "king middle", "king bare", "king aimed", "king active", "to move"};
+        "weak pawn", "weak on file", "doubled", "isolated", "islands", "space", "developed", "castled", "king middle", "king bare", "king active", "king danger", "to move"};
     static_assert(std::size(NAMES) == terms::COUNT);
     return NAMES[term];
 }
@@ -147,13 +148,7 @@ Terms terms_of(const Board& b, Color c) {
     if (b.pieces(them, QUEEN)) {
         for (int f = std::max(0, file_of(k) - 1); f <= std::min(7, file_of(k) + 1); ++f)
             if (!(file_bb(f) & ahead_of(c, k) & own)) t[KING_BARE] += 1;
-        const Bitboard ring = king_attacks(k) | square_bb(k);
-        int aimed = 0;
-        for (Bitboard p = b.pieces(them) & ~foe & ~b.pieces(KING); p;) {
-            const Square s = pop_lsb(p);
-            if (piece_attacks(b.piece_on(s), s, b.occupied()) & ring) ++aimed;
-        }
-        t[KING_AIMED] = std::max(0, aimed - 1);
+        t[terms::KING_DANGER] = king_danger(b, c).attack() / 10;
     }
     t[KING_ACTIVE] = std::min(file_of(k), 7 - file_of(k)) + std::min(rank_of(k), 7 - rank_of(k));
     t[TO_MOVE] = b.side_to_move() == c;
@@ -161,6 +156,18 @@ Terms terms_of(const Board& b, Color c) {
 }
 
 namespace {
+
+// The king of `c` is the one in more danger: which, and what can be seen of it.
+std::optional<Imbalance> king_row(const Board& b, Color c, double worth) {
+    Imbalance i{Imbalance::KING, opposite(c), worth, "", "", square_bb(b.king_square(c))};
+    const KingView view = king_view(b, c);
+    i.detail = danger_text(b, c, &i.squares);
+    // (Both in the middle: then it says what is in the way of castling.)
+    if (i.detail.empty() && view.place == KingView::MIDDLE && view.castling != "it can still castle" && king_view(b, opposite(c)).place != KingView::MIDDLE) i.detail = view.castling;
+    if (i.detail.empty()) return {};
+    i.name = view.cover.empty() && view.place == KingView::HOME ? name_of(c) + "'s endangered king on " + square_to_string(view.king) : view.name();
+    return i;
+}
 
 // Puts the imbalances into words.
 struct Finder {
@@ -392,7 +399,7 @@ struct Finder {
     void rest() {
         const double space = worth({terms::SPACE}), out = worth({DEVELOPED, CASTLED}), active = worth({KING_ACTIVE});
         const bool endgame = b.game_phase() <= 10;  // in the middlegame a king in the middle is in danger, later it's strong
-        const double king = worth({KING_MIDDLE, KING_BARE, KING_AIMED}) + (endgame ? 0 : active);
+        const double king = worth({KING_MIDDLE, KING_BARE, terms::KING_DANGER}) + (endgame ? 0 : active);
         found.sum += space + out + king + (endgame ? active : 0) + worth({TO_MOVE});
         add(Imbalance::SPACE, space, name_of(space >= 0 ? WHITE : BLACK) + "'s extra space").detail = space_text(space >= 0 ? WHITE : BLACK);
         const Color ahead = out >= 0 ? WHITE : BLACK;
@@ -402,14 +409,13 @@ struct Finder {
         if (lead(DEVELOPED, ahead) > 0 && home) {
             std::vector<std::string> names;
             for (Bitboard p = home; p;) names.push_back(piece_on_text(b, pop_lsb(p)));
-            how.push_back(name_of(late) + "'s " + listed(names) + (count_of(home) > 1 ? " are" : " is") + " still at home");
+            how.push_back(name_of(late) + "'s " + listed(names) + not_developed(b, home));
         }
         if (lead(CASTLED, ahead) > 0) how.push_back(name_of(ahead) + "'s king has castled already");
         add(Imbalance::DEVELOPMENT, out, name_of(ahead) + "'s lead in development").detail = how.size() == 2 ? how[0] + ", and " + how[1] : listed(how);
-        const Color c = king >= 0 ? BLACK : WHITE;  // whose king is worse off
-        const KingView view = king_view(b, c);
-        if (!view.cover.empty()) add(Imbalance::KING, king, view.name(), view.squares).detail = view.cover;
-        else if (view.place == KingView::MIDDLE && !view.castling.empty() && view.castling != "it can still castle" && king_view(b, opposite(c)).place != KingView::MIDDLE) add(Imbalance::KING, king, view.name(), view.squares).detail = view.castling;
+        const double lead = king_danger(b, BLACK).sum - king_danger(b, WHITE).sum;
+        if (std::abs(lead) > KingDanger::CLEAR && lead * king > 0)
+            if (const auto i = king_row(b, lead > 0 ? BLACK : WHITE, std::abs(king))) found.all.push_back(*i);
         if (endgame) add(Imbalance::ACTIVE_KING, active, name_of(active >= 0 ? WHITE : BLACK) + "'s more active king", square_bb(b.king_square(active >= 0 ? WHITE : BLACK)));
     }
 };
@@ -428,4 +434,16 @@ Balance balance_of(const Board& b) {
     std::erase_if(f.found.all, [](const Imbalance& i) { return i.worth < 1; });
     std::stable_sort(f.found.all.begin(), f.found.all.end(), [](const Imbalance& x, const Imbalance& y) { return x.worth > y.worth; });
     return f.found;
+}
+
+void judge_kings(Balance& balance, const Board& b, std::optional<double> queens) {
+    const auto is_king = [](const Imbalance& i) { return i.kind == Imbalance::KING; };
+    const auto had = std::find_if(balance.all.begin(), balance.all.end(), is_king);
+    const double worth = had == balance.all.end() ? 0 : had->worth;
+    constexpr double TOLD = 16;  // (it was put to the test, so it's told, whatever the count makes of it)
+    const std::optional<Color> safer = safer_king(b, queens);
+    std::erase_if(balance.all, is_king);
+    if (!safer) return;
+    if (auto i = king_row(b, opposite(*safer), std::max({worth, queens ? 100 * std::abs(*queens) : 0.0, TOLD}))) balance.all.push_back(*i);
+    std::stable_sort(balance.all.begin(), balance.all.end(), [](const Imbalance& x, const Imbalance& y) { return x.worth > y.worth; });
 }

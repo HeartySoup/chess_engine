@@ -161,16 +161,19 @@ BuildUp pressure_on(const Board& start, const std::vector<Move>& line, Square ta
     std::vector<std::string> parts;
     std::size_t last = 0;
     bool won = false;
+    Bitboard chased = 0;  // pieces that only stand where they are because they had to go somewhere
     for (std::size_t i = 0; i < line.size() && i <= 10 && parts.size() < 3 && !won; i += 2) {
         const Board was = before(start, line, i), is = before(start, line, i + 1);
+        if (only_saves(start, line, i)) chased |= square_bb(line[i].to());
+        else if (chased & square_bb(line[i].from())) chased &= ~square_bb(line[i].from());
         if (!(was.pieces(them, PAWN) & square_bb(target))) break;
         const Move m = line[i];
         const Bitboard old = was.attackers_to(target) & was.pieces(us), now = is.attackers_to(target) & is.pieces(us);
         std::string does;
         if (m.to() == target) does = "takes it", won = true;
         else if (was.attackers_to(target) & was.pieces(them) & square_bb(m.to())) does = "takes the " + piece_at(was, m.to()) + " that protects it";
-        else if ((now & square_bb(m.to())) && !(old & square_bb(m.from()))) does = "attacks it with the " + piece_at(is, m.to());
-        else if (const Bitboard opened = now & ~old & ~square_bb(m.to())) does = "opens the line from your " + piece_on_text(is, lsb(opened)) + " to it", out.squares |= square_bb(lsb(opened));
+        else if ((now & square_bb(m.to()) & ~chased) && !(old & square_bb(m.from()))) does = "attacks it with the " + piece_at(is, m.to());
+        else if (const Bitboard opened = now & ~old & ~square_bb(m.to()) & ~chased) does = "opens the line from your " + piece_on_text(is, lsb(opened)) + " to it", out.squares |= square_bb(lsb(opened));
         if (does.empty()) continue;
         parts.push_back(name(start, line, i) + " " + does);
         out.moves.push_back(m), out.squares |= square_bb(m.to()), last = i;

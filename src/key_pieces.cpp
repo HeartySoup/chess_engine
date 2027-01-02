@@ -5,7 +5,9 @@
 #include <optional>
 
 #include "bitboard.h"
+#include "king_danger.h"
 #include "move_facts.h"
+#include "recap.h"
 #include "movegen.h"
 #include "setup.h"
 #include "squares.h"
@@ -122,12 +124,21 @@ KeyWords key_words(const Board& b, const KeyPiece& k, const std::vector<Move>& l
                        : k.kind == KeyPiece::IN_THE_WAY ? "it shuts " + x + " in"
                        : "it shuts " + x + " out" + (k.about != NO_SQUARE ? ": behind it is " + theirs(k.about) : "");
                 break;
+            case KeyPiece::TAKES_SQUARE: if (const auto clamp = king_clamp(b, k.square)) w.text = clamp_text(b, *clamp); else return {}; break;
             case KeyPiece::STOPS: w.text = "without it, " + x + " would be a passed pawn"; break;
             default: return {};
         }
         if (k.kind == KeyPiece::KEY_PAWN) {
             w.name = whose + " key " + at, w.good = k.own;
-            w.text += k.worth >= 450 ? ". It's worth about a knight here." : k.worth >= 300 ? ". It's worth over two pawns here." : ". It's worth about two pawns here.";
+            if (k.why == KeyPiece::TAKES_SQUARE) {
+                // What it would be without it says more than a number.
+                const int now = state_of(k.now), then = state_of(k.then_);
+                w.squares |= square_bb(k.about);
+                w.text += ". Without that pawn " + (now == then ? std::string(k.own ? "you'd have much less" : they + " would have much less")
+                                                    : then == 0 ? std::string("it would be about equal") : then > 0 ? "you'd " + std::string(now > then ? "only be " : "be ") + state_text(then)
+                                                    : they + " would " + std::string(now < then ? "only be " : "be ") + state_text(-then)) + ".";
+            }
+            else w.text += k.worth >= 450 ? ". It's worth about a knight here." : k.worth >= 300 ? ". It's worth over two pawns here." : ". It's worth about two pawns here.";
         } else {
             w.name = whose + " own " + at + (k.own ? " is in your way" : " is in the way"), w.good = !k.own;
             if (k.own) w.name = "Your " + at + " is in your own way";
@@ -135,6 +146,17 @@ KeyWords key_words(const Board& b, const KeyPiece& k, const std::vector<Move>& l
         }
     }
     // What the line does about it.
+    if (k.why == KeyPiece::TAKES_SQUARE && k.own) {
+        Board at = b;
+        for (std::size_t i = 0; i < line.size() && i < 5; at.make_move(line[i++])) {
+            if (i % 2) continue;
+            const std::string does = type_of(at.piece_on(line[i].from())) == PAWN ? "" : clamp_move(at, line[i], &w.squares);
+            if (does.empty()) continue;
+            w.used = true, w.does = does, w.by = int(i);
+            break;
+        }
+        return w;
+    }
     Board now = b;
     Square s = k.square;  // (where it stands by then)
     for (std::size_t i = 0; i < line.size() && i < 4; ++i) {
@@ -173,7 +195,8 @@ void KeyFinder::study() {
     found.clear();
     if (is_over(start) || start.in_check()) return;
     const LineScore now = ask(start, LOOK).score;
-    if (now.mateIn || std::abs(now.cp) > 300) return;  // (decided: a pawn more or less says nothing)
+    const auto clamps = {king_clamp_of(start, WHITE), king_clamp_of(start, BLACK)};
+    if (now.mateIn || std::abs(now.cp) > LOST) return;
     const Color us = start.side_to_move();
     // What its side loses with it.
     const auto lost = [&](const Board& o, Color c, int nodes) {
@@ -181,11 +204,29 @@ void KeyFinder::study() {
         const int cp = then.mateIn ? (then.mateIn > 0 ? 3000 : -3000) : then.cp;
         return (c == us ? 1 : -1) * (before.cp - cp);
     };
+    // First a pawn next to their king: what is it worth with the queens, and without?
+    Bitboard atKing = 0;
+    for (const auto& clamp : clamps) {
+        if (!clamp || !clamp->mate) continue;
+        const Color c = color_of(start.piece_on(clamp->pawn));
+        KeyPiece k;
+        k.square = clamp->pawn, k.own = c == us, k.why = KeyPiece::TAKES_SQUARE, k.about = clamp->takes;
+        const auto o = without(start, square_bb(k.square)), off = without(start, start.pieces(QUEEN)), both = without(start, start.pieces(QUEEN) | square_bb(k.square));
+        if (!o || !off || !both) continue;
+        k.without = *o, k.worth = lost(*o, c, SURE);
+        if (k.worth < AT_KING || k.worth > TACTIC) continue;
+        const auto cp = [](const LineScore& v) { return v.mateIn ? (v.mateIn > 0 ? 3000 : -3000) : v.cp; };
+        k.alone = (c == us ? 1 : -1) * (cp(ask(*off, TEST).score) - cp(ask(*both, TEST).score));
+        if (k.alone > PROVES_KING * k.worth) continue;
+        k.now = ask(start, SURE).score, k.then_ = ask(k.without, SURE).score;
+        found.push_back(k), atKing |= square_bb(k.square);
+    }
+    if (std::abs(now.cp) > 300) return;  // (decided: any other pawn more or less says nothing)
     std::vector<KeyPiece> all;
     for (const Color c : {us, opposite(us)}) {
         // Pawns: the most important one, and one that is only in the way.
         std::vector<KeyPiece> pawns;
-        for (Bitboard p = start.pieces(c, PAWN); p;) {
+        for (Bitboard p = start.pieces(c, PAWN) & ~atKing; p;) {
             KeyPiece k;
             k.square = pop_lsb(p), k.own = c == us;
             const auto o = without(start, square_bb(k.square));

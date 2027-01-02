@@ -167,7 +167,11 @@ int Planner::patience() const {
         about = !line.empty() ? line[0].to_uci() : following.to_uci();
     }
     const PlanLine& best = heard[0];
-    if (visions.count(heardKey + "|" + best.moves[0].to_uci())) return STEADY;  // it's all there already
+    const std::string next = heardKey + "|" + best.moves[0].to_uci();
+    if (visions.count(next)) return STEADY;  // it's all there already
+    // Back to one that was told before, and nothing else is being made? Then nothing is lost:
+    // it goes on with its longer plan where it was.
+    if (recaps.count(next) && !(key == heardKey && (recapper || weigher || seer))) return STEADY;
     bool equal = heard.size() == 1;  // (only one line is shown: who knows)
     for (const PlanLine& l : heard) equal |= l.moves[0].to_uci() == about && !l.score.mateIn && !best.score.mateIn && best.score.cp - l.score.cp <= ABOUT_EQUAL;
     int wait = STEADY;

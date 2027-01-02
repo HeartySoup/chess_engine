@@ -9,6 +9,7 @@
 
 #include "dream.h"
 #include "key_target.h"
+#include "king_danger.h"
 #include "king_view.h"
 #include "line_words.h"
 #include "move_facts.h"
@@ -43,7 +44,6 @@ constexpr std::size_t FORCED = 8;
 // gives a reason for it (their king is unsafe, or loses the pawns in front of it).
 // With the key pawn in front of an unsafe king it's about the king anyway.
 constexpr double ATTACK = 0.35, WITH_REASON = 0.23, WITH_KEY = 0.15;
-constexpr double WORTH = 15;  // centipawns: less than that isn't told
 
 // A pawn is taken, and then everything else on that square is traded: is the pawn won?
 bool wins_there(const Board& b, const std::vector<Move>& game, std::size_t i) {
@@ -330,11 +330,11 @@ WholePlan read_games(const Board& start, std::vector<std::vector<Move>> games) {
     if (!nets.empty()) w.net = nets[nets.size() > 1];
     w.atKing = all ? double(king) / all : 0;
     // Who has what, now and in the end.
-    for (const Imbalance& i : balance_of(start).all) if (i.worth >= WORTH) w.assets.push_back({i, true, 0});
+    for (const Imbalance& i : balance_of(start).all) if (i.worth >= told_from(i.kind)) w.assets.push_back({i, true, 0});
     std::vector<Asset> later;
     for (const auto& g : games)
         for (const Imbalance& i : balance_of(played(start, to_quiet_end(start, g))).all) {
-            if (i.worth < WORTH) continue;
+            if (i.worth < told_from(i.kind)) continue;
             const auto same = [&](const Asset& a) { return a.what.kind == i.kind && a.what.good == i.good; };
             if (const auto at = std::find_if(w.assets.begin(), w.assets.end(), same); at != w.assets.end()) ++at->times;
             else if (const auto then = std::find_if(later.begin(), later.end(), same); then != later.end()) ++then->times;
@@ -670,7 +670,7 @@ PlanText plan_text(const WholePlan& w, const std::vector<Move>& line, const KeyT
         return name + (are(all) ? " won't last: they're" : " won't last: it's") + " gone in about ten moves.";
     };
     // What is there, and what can be seen of it: "Your pieces are ready, and Black's aren't:
-    // Black's bishop on c8 is still at home".
+    // Black's bishop on c8 isn't developed yet".
     const auto ready = [&](const std::vector<const Asset*>& all, Color c) {
         const std::string own = c == us ? "Your" : they + "'s", foe = c == us ? they + "'s" : "yours";
         std::vector<std::string> first, last;
@@ -686,7 +686,7 @@ PlanText plan_text(const WholePlan& w, const std::vector<Move>& line, const KeyT
                                 : own + (kind == I::BETTER_MINORS ? a->what.name.find("better bishop") != std::string::npos && a->what.name.find("bishops") == std::string::npos ? " bishop does" : a->what.name.ends_with("better knight") ? " knight does" : " knights and bishops do" : kind == I::BETTER_ROOKS ? a->what.many ? " rooks do" : " rook does" : " queen does") + " more than " + foe + (d.empty() ? "" : ": " + d));
         }
         std::erase(first, "");
-        // (The same piece twice: "is still at home", and "can hardly move".)
+        // (The same piece twice: "isn't developed yet", and "can hardly move".)
         if (first.size() > 1) std::erase_if(first, [&](const std::string& d) {
             const std::size_t on = d.find(" on ");
             return &d != &first[0] && on != std::string::npos && on >= 6 && first[0].find(d.substr(on - 6, 12)) != std::string::npos;
@@ -753,6 +753,13 @@ PlanText plan_text(const WholePlan& w, const std::vector<Move>& line, const KeyT
     };
     PlanRow goal{"", aim, falls | main | (king ? square_bb(k) : 0), {}}, built{"What it's built on", "", 0, {}}, how{"How", "", 0, {}}, now{"Why now", "", 0, {}}, end{"Where it leads", "", 0, {}};
     const auto add = [](PlanRow& row, const std::string& s) { if (!s.empty()) row.text += (row.text.empty() ? "" : " ") + s; };
+    // A pawn of yours right next to their king: "Your pawn on h6 takes g7 away from it".
+    const auto next_to_it = [&] {
+        const auto clamp = king_clamp_of(b, us);
+        if (!clamp || !clamp->mate) return;
+        add(built, "Your pawn on " + square_to_string(clamp->pawn) + clamp_text(b, *clamp).substr(2) + ".");
+        built.squares |= square_bb(clamp->pawn) | square_bb(clamp->takes) | clamp->guards;
+    };
     const std::string down = material_text(b, us).text;  // "You're down a pawn"
     const auto uses = [&](const std::vector<const Asset*>& all) { for (const Asset* a : all) t.uses.push_back(to_you(a->what.name, us)); };
     // Is one free move enough? (Ours says that 60% of the lead goes then: Stockfish agreed
@@ -804,6 +811,7 @@ PlanText plan_text(const WholePlan& w, const std::vector<Move>& line, const KeyT
         if (king) {
             const KingView v = king_view(b, them);
             Bitboard moved = 0;
+            next_to_it();
             const std::string pawns = shield_text(b, them, &moved);
             if (v.weight >= KingView::ENOUGH && !v.cover.empty()) add(built, "Around the king, " + v.cover + "."), built.squares |= v.squares;
             else add(built, pawns), built.squares |= moved;
@@ -846,7 +854,9 @@ PlanText plan_text(const WholePlan& w, const std::vector<Move>& line, const KeyT
                         // What it does at once, and not what comes of it in the end.
                         const std::vector<MoveFact> facts = move_facts(at, m, {line.begin() + std::ptrdiff_t(i) + 1, line.begin() + std::ptrdiff_t(std::min(line.size(), i + 3))}, i ? line[i - 1] : Move());
                         const std::string what = facts_text(facts, 30, 1);
-                        if (!what.empty() && what.find("away from") == std::string::npos) steps.push_back("**" + move_text(at, m) + "** " + what), how.squares |= square_bb(m.to()), moved |= square_bb(one), how.moves.assign(line.begin(), line.begin() + std::ptrdiff_t(i) + 1);
+                        // (There and back again: "**42. Nc7** attacks a6, **44. Nc7** attacks b5". Then only the last one.)
+                        const std::string move = move_text(at, m), same = move.substr(move.find(' ')) + "** ";
+                        if (!what.empty() && what.find("away from") == std::string::npos) std::erase_if(steps, [&](const std::string& s) { return s.find(same) != std::string::npos; }), steps.push_back("**" + move + "** " + what), how.squares |= square_bb(m.to()), moved |= square_bb(one), how.moves.assign(line.begin(), line.begin() + std::ptrdiff_t(i) + 1);
                     }
                 }
                 from.erase(m.to()), from[m.to()] = one;
@@ -930,6 +940,7 @@ PlanText plan_text(const WholePlan& w, const std::vector<Move>& line, const KeyT
         add(built, reason), built.squares |= b.pieces(us, ROOK);
         if (king) {
             Bitboard moved = 0;
+            next_to_it();
             add(built, shield_text(b, them, &moved)), built.squares |= moved | square_bb(k);
             if (unsafe) uses({exposed});
         }

@@ -386,6 +386,8 @@ MainWindow::MainWindow(const QString& engineProgram) {
     gamesHint->setWordWrap(true);
     gamesHint->setAlignment(Qt::AlignCenter);
     accountButton = new QPushButton("Games from Chess.com or Lichess...");
+    refreshButton = new QPushButton("Refresh");
+    refreshButton->setToolTip("Get the newest games of this player (F5)");
     pasteBox = new QPlainTextEdit;
     pasteBox->setObjectName("paste");
     pasteBox->setPlaceholderText("Paste a game here: its moves (PGN), as the websites give them under Share or Download. "
@@ -646,7 +648,11 @@ MainWindow::MainWindow(const QString& engineProgram) {
     gamesColumn->addLayout(pasteRow);
     gamesColumn->addSpacing(10);
     gamesColumn->addWidget(named_label("heading", "More games"));
-    gamesColumn->addWidget(accountButton);
+    auto* accountRow = new QHBoxLayout;
+    accountRow->addWidget(accountButton, 1);
+    accountRow->addWidget(refreshButton);
+    gamesColumn->addLayout(accountRow);
+    if (!last_account()) refreshButton->hide();  // whose games would it get?
     gamesColumn->addWidget(gamesHint);
     gamesColumn->addWidget(gameList, 1);
     gamesColumn->addStretch(0);
@@ -718,13 +724,14 @@ MainWindow::MainWindow(const QString& engineProgram) {
     connect(gameList, &QListWidget::currentRowChanged, this, &MainWindow::choose_game);
     connect(gameList, &QListWidget::itemDoubleClicked, this, [this] { if (!reviewer->running()) review_game(); });
     connect(accountButton, &QPushButton::clicked, this, &MainWindow::load_account);
+    connect(refreshButton, &QPushButton::clicked, this, &MainWindow::refresh_games);
     connect(analyzeButton, &QPushButton::clicked, this, [this] { load_pasted(false); });
     connect(reviewPastedButton, &QPushButton::clicked, this, [this] { load_pasted(true); });
     connect(pasteNowButton, &QPushButton::clicked, this, &MainWindow::paste_game);
     connect(pasteBox, &QPlainTextEdit::textChanged, pasteHint, &QLabel::clear);  // an old complaint is about old text
     connect(online, &OnlineGames::games_ready, this, &MainWindow::account_loaded);
     connect(online, &OnlineGames::failed, this, [this](const QString& reason) {
-        accountButton->setEnabled(true);
+        fetch_ended();
         gamesHint->setText(reason);
         statusBar()->showMessage(reason);
     });
@@ -788,6 +795,7 @@ void MainWindow::make_actions() {
         [this] { QGuiApplication::clipboard()->setText(QString::fromStdString(write_pgn(game))); });
     add("&Paste game or position", { QKeySequence("Ctrl+V") }, &MainWindow::paste_game);
     add("Games from Chess.com or &Lichess...", { QKeySequence("Ctrl+L") }, &MainWindow::load_account);
+    add("&Refresh the games", { QKeySequence("F5") }, &MainWindow::refresh_games);
 
     // Also with W A S D, the keys games use for the arrow keys: A and D step,
     // W and S jump to the start and the end. (Not Up and Down themselves: the
@@ -1148,22 +1156,40 @@ void MainWindow::open_games(std::vector<std::string> found, const QString& path)
 
 void MainWindow::load_account() {
     const std::optional<AccountChoice> choice = ask_for_account(this);
-    if (choice && may_leave()) fetch_games(*choice, true);
+    if (choice && may_leave()) fetch_games(*choice, Fetch::ASKED);
 }
 
 void MainWindow::load_last_account() {
-    if (const std::optional<AccountChoice> last = last_account()) fetch_games(*last, false);
+    if (const std::optional<AccountChoice> last = last_account()) fetch_games(*last, Fetch::START);
 }
 
-void MainWindow::fetch_games(const AccountChoice& choice, bool asked) {
-    gamesAsked = asked;
+void MainWindow::refresh_games() {
+    std::optional<AccountChoice> choice = last_account();
+    if (!choice || online->busy()) return;
+    if (!accountName.isEmpty()) {
+        // The player in the list. The one asked for last can be another, if that didn't work.
+        choice->name = accountName;
+        choice->site = accountSite == site_name(Site::LICHESS) ? Site::LICHESS : Site::CHESS_COM;
+    } else if (!may_leave()) return;
+    fetch_games(*choice, Fetch::REFRESH);
+}
+
+void MainWindow::fetch_games(const AccountChoice& choice, Fetch why) {
+    fetchedFor = why;
     accountButton->setEnabled(false);
+    refreshButton->setEnabled(false);
+    refreshButton->show();
     const QString loading = QString("Loading the games of %1 from %2...").arg(choice.name, site_name(choice.site));
     gamesHint->setText(loading);
-    gamesHint->show();
+    if (why != Fetch::REFRESH) gamesHint->show();  // a refresh doesn't push the list around
     statusBar()->showMessage(loading);
     tabs->setCurrentIndex(2);
     online->fetch(choice.site, choice.name, choice.count);
+}
+
+void MainWindow::fetch_ended() {
+    accountButton->setEnabled(true);
+    refreshButton->setEnabled(true);
 }
 
 bool MainWindow::nothing_started() const {
@@ -1172,7 +1198,7 @@ bool MainWindow::nothing_started() const {
 }
 
 void MainWindow::account_loaded(const std::vector<std::string>& found) {
-    accountButton->setEnabled(true);
+    fetch_ended();
     if (found.empty()) {
         gamesHint->setText("No games found.");
         statusBar()->showMessage("No games found");
@@ -1180,15 +1206,62 @@ void MainWindow::account_loaded(const std::vector<std::string>& found) {
     }
     // You may have started something else while they were coming. If you didn't
     // even ask for them, they don't take its place.
-    if (!gamesAsked && !nothing_started()) {
-        const QString left = QString("The games of %1 weren't opened, as you had started something else. Ctrl+L loads them.").arg(online->name_fetched());
+    if (fetchedFor == Fetch::START && !nothing_started()) {
+        const QString left = QString("The games of %1 weren't opened, as you had started something else. Refresh (F5) loads them.").arg(online->name_fetched());
         gamesHint->setText(left);
         statusBar()->showMessage(left);
+        return;
+    }
+    if (fetchedFor == Fetch::REFRESH && online->name_fetched() == accountName && site_name(online->site_fetched()) == accountSite) {
+        add_new_games(found);
         return;
     }
     if (!may_leave()) return;
     open_account_games(found, online->name_fetched(), site_name(online->site_fetched()));
     statusBar()->showMessage(QString("%1 games of %2 from %3").arg(found.size()).arg(accountName, accountSite));
+}
+
+void MainWindow::add_new_games(const std::vector<std::string>& found) {
+    store_game();
+    // Which game is it? Its moves may be more by now, but these stay. (Link on
+    // Chess.com and Site on Lichess are its address, no two have the same.)
+    const auto key = [](const std::string& text) {
+        const Game tags = read_pgn_tags(text);
+        std::string all;
+        for (const char* name : { "Link", "Site", "Date", "UTCDate", "UTCTime", "White", "Black" }) {
+            const std::string value = tags.tag(name);
+            if (!value.starts_with('?')) all += value;  // (writing a game adds "?" for what isn't known)
+            all += '\n';
+        }
+        return all;
+    };
+    std::unordered_map<std::string, std::size_t> known;
+    for (std::size_t i = 0; i < games.size(); ++i) known.emplace(key(games[i]), i);
+
+    // In the order they come in, newest first, and then the ones too old to come again.
+    std::vector<std::string> all;
+    std::vector<bool> kept(games.size(), false);
+    int added = 0, newest = 0;
+    for (const std::string& text : found) {
+        const auto old = known.find(key(text));
+        if (old == known.end()) {
+            if (added++ == 0) newest = int(all.size());
+            all.push_back(text);
+        } else if (!kept[old->second]) {
+            kept[old->second] = true;
+            all.push_back(games[old->second]);
+        }
+    }
+    if (added == 0) {
+        statusBar()->showMessage(QString("No new games of %1 on %2").arg(accountName, accountSite));
+        return;
+    }
+    for (std::size_t i = 0; i < games.size(); ++i) if (!kept[i]) all.push_back(games[i]);
+    games = std::move(all);
+    show_games();
+    load_game(newest);
+    setWindowModified(!filePath.isEmpty());  // saved as a file, and that doesn't have the new ones
+    statusBar()->showMessage(QString("%1 new %2 of %3 from %4").arg(added).arg(added == 1 ? "game" : "games", accountName, accountSite));
 }
 
 void MainWindow::open_account_games(std::vector<std::string> found, const QString& name, const QString& site) {

@@ -19,7 +19,7 @@ const std::vector<ReasonRule>& reason_rules() {
         {K::DEVELOP, ANYWHERE, "your.at_home.knight", 0, "Your knight on {at} is still on the back rank"},
         {K::DEVELOP, ANYWHERE, "your.at_home.bishop", 0, "Your bishop on {at} is still on the back rank"},
         {K::DEVELOP, ANYWHERE, "your.rooks.not_connected", 1, "Your rooks don't protect each other yet: there are pieces between them"},
-        {K::DEVELOP, ANYWHERE, "your.development.behind_one", 2, "You have one more piece at home than they do"},
+        {K::DEVELOP, ANYWHERE, "your.development.behind_one", 2, "They have one more piece developed than you"},
 
         {K::OPEN_FILE, EMPTY, "file.only_open", 0, "The {file}-file is the only open file"},
         {K::OPEN_FILE, EMPTY | THEIRS, "your.file.rook_can_open", 1, "Your rook can go to the open {file}-file right away"},
@@ -186,7 +186,7 @@ const std::vector<ReasonRule>& reason_rules() {
         {K::ACTIVE_KING, THEIRS, "their.pawn.passed", 0, "Their pawn on {at} is passed, so it has to be dealt with"},
         {K::ACTIVE_KING, THEIRS, "their.pawn.outnumbered", 0, "Their pawn on {at} has more attackers than protectors"},
         {K::ACTIVE_KING, ANYWHERE, "your.king.on_edge", 1, "Your king is on the edge of the board, where it does little"},
-        {K::ACTIVE_KING, ANYWHERE, "your.king.passive", 1, "Your king is still at home"},
+        {K::ACTIVE_KING, ANYWHERE, "your.king.passive", 1, "Your king is still far back"},
         {K::ACTIVE_KING, EMPTY, "their.hole.no_minor_guard", 2, "No pawn, knight or bishop of theirs guards {at}"},
         {K::ACTIVE_KING, ANYWHERE, "your.king.left_alone", 2, "None of their pieces looks at your king, so it can walk"},
         {K::ACTIVE_KING, ANYWHERE, "your.king.way_to_center", 3, "Your king has a safe way to the center"},

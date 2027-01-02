@@ -1,6 +1,7 @@
 #pragma once
 
 #include <array>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -39,7 +40,8 @@ enum Term {
     WEAK_PAWN, WEAK_ON_FILE, DOUBLED, ISOLATED, ISLANDS,
     SPACE,
     DEVELOPED, CASTLED,
-    KING_MIDDLE, KING_BARE, KING_AIMED, KING_ACTIVE,
+    KING_MIDDLE, KING_BARE, KING_ACTIVE,
+    KING_DANGER,    // everything else that the others do to it (king_danger.h), in tens of centipawns
     TO_MOVE,
     COUNT
 };
@@ -58,6 +60,9 @@ struct Imbalance {
     Bitboard color = 0;     // LONE_BISHOP: all squares of that color
     bool many = false;      // the name is plural: "White's better rooks weigh more"
 };
+// From how many centipawns on it is worth telling. (One piece more in play is worth 15 at
+// most, now that what it does for the kings is counted there, and that is always told.)
+constexpr double told_from(Imbalance::Kind k) { return k == Imbalance::DEVELOPMENT ? 13 : 15; }
 const char* imbalance_name(Imbalance::Kind k);     // for the tools
 const char* imbalance_advice(Imbalance::Kind k);   // how to make use of it, in general
 
@@ -66,3 +71,9 @@ struct Balance {
     double sum = 0;              // of everything, also what is too small to tell: for White, in centipawns
 };
 Balance balance_of(const Board& b);
+
+// Whose king is in more danger was counted on the board. If our engine has looked at it
+// without the queens, that decides: takes the row about the king out, or puts the right
+// one in (safer_king in king_danger.h). `queens`: what it is worth to White that they are
+// on, in points.
+void judge_kings(Balance& balance, const Board& b, std::optional<double> queens);

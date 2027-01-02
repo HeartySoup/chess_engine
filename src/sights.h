@@ -40,6 +40,7 @@ struct Sight {
         CRAMPING,      // a protected pawn far ahead takes squares away
         LOCKED,        // the pawns in the center block each other
         CHASED,        // a pawn can attack this piece
+        BACK_RANK,     // a king that can't step off its back rank
         COUNT
     } kind;
     Color good;             // whom it helps

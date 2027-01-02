@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <bit>
 
+#include "back_rank.h"
 #include "move_facts.h"
 #include "movegen.h"
 #include "sacrifice.h"
@@ -91,6 +92,11 @@ Found what_it_does(const Step& t, const BoardLabel& l) {
             if (mover != PAWN && mover != KING && std::popcount(attacks_from(t.after, to) & ring) >= std::popcount(attacks_from(t.at, t.m.from()) & ring) + 2) return {LabelLink::ATTACKS, "brings the " + piece + " closer to it", true};
             return {};
         }
+        if (l.kind == BoardLabel::BACK_RANK) {
+            const Bitboard rank = them == WHITE ? RANK_1_BB : RANK_8_BB;
+            if ((mover != ROOK && mover != QUEEN) || !(attacks_from(t.after, to) & rank)) return {};
+            return t.after.in_check() ? Found{LabelLink::ATTACKS, "gives check there"} : (attacks_from(t.at, t.m.from()) & rank) ? Found{} : Found{LabelLink::ATTACKS, "aims at it"};
+        }
         if (l.kind == BoardLabel::PASSED_PAWN && to == Square(int(s) + (them == WHITE ? 8 : -8))) return {LabelLink::BLOCKS, "stops it: the " + piece + " stands in its way"};
         // One attacker more (also from behind another piece).
         const int before = count_attackers(t.at, s, us), now = count_attackers(t.after, s, us);
@@ -113,13 +119,14 @@ Found what_it_does(const Step& t, const BoardLabel& l) {
 
     // --- Its own ---
     const bool trouble = l.good == them;
+    if (l.kind == BoardLabel::BACK_RANK) return back_rank(t.after, us) ? Found{} : Found{LabelLink::HELPS, mover == PAWN ? "gives the king a way out" : "ends that"};
     if (t.m.from() == s) {
         const int room = std::popcount(attacks_from(t.at, s) & ~t.at.pieces(us)), later = std::popcount(attacks_from(t.after, to) & ~t.after.pieces(us));
         if (l.kind == BoardLabel::TENSION) return t.m.is_capture() ? Found{LabelLink::MOVES, "takes with it"} : Found{LabelLink::MOVES, "moves it past", true};
         if (l.kind == BoardLabel::PAWN_BREAK) return as_told ? Found{LabelLink::USES, "plays it"} : Found{};
         if (l.kind == BoardLabel::FREE_FILE) return as_told || (!l.moves.empty() && file_of(to) == file_of(l.moves[0].to())) ? Found{LabelLink::USES, "takes the open file"} : Found{};
         if (l.kind == BoardLabel::LINED_UP) return {LabelLink::MOVES, "gets it off that line"};
-        if (l.kind == BoardLabel::PASSED_PAWN || l.kind == BoardLabel::FUTURE_PASSER || l.kind == BoardLabel::CRAMPING) return {LabelLink::MOVES, "moves it forward"};
+        if (l.kind == BoardLabel::PASSED_PAWN || l.kind == BoardLabel::FUTURE_PASSER || l.kind == BoardLabel::CRAMPING || l.kind == BoardLabel::AT_KING) return {LabelLink::MOVES, "moves it forward"};
         if (l.kind == BoardLabel::EXPOSED_KING) return {LabelLink::MOVES, "moves the king away", true};
         if (!trouble && !t.m.is_capture() && !t.after.in_check()) return {};  // it just goes somewhere else
         if (!trouble) return {LabelLink::MOVES, t.m.is_capture() ? "uses it to take the " + (t.m.flag() == EP_CAPTURE ? std::string("pawn") : piece_on_text(t.at, to)) : "uses it to give check", true};

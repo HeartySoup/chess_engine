@@ -14,6 +14,7 @@
 #include <vector>
 
 #include "bitboard.h"
+#include "back_rank.h"
 #include "board_labels.h"
 #include "board_study.h"
 #include "label_links.h"
@@ -148,9 +149,10 @@ int main() {
         CHECK(find(meet, BoardLabel::TENSION, "e4"));
         CHECK(!find(labels("4k3/8/2p5/3p4/4P3/8/8/4K3 w - - 0 1"), BoardLabel::TENSION, "e4"));  // it would just be lost
 
-        const auto held = labels("4k3/3p1p2/8/4P3/3P4/8/8/4K3 w - - 0 1"), alone = labels("4k3/3p1p2/8/4P3/8/8/8/4K3 w - - 0 1");
+        const auto held = labels("4k3/3p1p2/8/4P3/3P4/8/8/4K3 w - - 0 1"), alone = labels("r3k3/3p1p2/8/4P3/8/8/8/4K3 w - - 0 1");
         CHECK((l = find(held, BoardLabel::CRAMPING, "e5"))); if (l) CHECK(l->good == WHITE);
         CHECK((l = find(alone, BoardLabel::OVEREXTENDED, "e5"))); if (l) CHECK(l->good == BLACK);
+        CHECK(!find(labels("4k3/3p1p2/8/4P3/8/8/8/4K3 w - - 0 1"), BoardLabel::OVEREXTENDED, "e5"));  // nobody can attack it
         CHECK(!find(held, BoardLabel::OVEREXTENDED, "e5")); CHECK(!find(alone, BoardLabel::CRAMPING, "e5"));
         CHECK(!find(held, BoardLabel::FUTURE_PASSER, "e5"));  // two pawns to stop it, one to help
         CHECK(find(labels("4k3/5p2/8/8/3PP3/8/8/4K3 w - - 0 1"), BoardLabel::FUTURE_PASSER, "e4"));
@@ -269,6 +271,38 @@ int main() {
         std::set<int> squares;
         for (const BoardLabel& l : told.labels) CHECK(squares.insert(l.square).second);  // one sign on each
         CHECK(tell_plan(plan, nullptr).labels.empty());
+    }
+
+    // ---- The back rank ----
+    {
+        // heartysoup against Zprinc1104, move 23: three pawns in front of the king, and a rook on the open d-file.
+        const Board b = position("4r1k1/p3rppp/2p5/3b4/1P6/P1B1PNP1/5K1P/3RR3 w - - 0 23");
+        CHECK(!find(board_labels(b), BoardLabel::BACK_RANK, "g8"));  // but nothing hangs on it yet
+        const auto shut = back_rank(b, BLACK);
+        CHECK(shut); if (shut) CHECK(wall_text(b, *shut) == "the pawns on f7, g7 and h7 stand in front of it");
+        CHECK(!back_rank(b, WHITE));  // that king is out already
+        CHECK(!back_rank(position("4r1k1/p3rpp1/2p4p/3b4/1P6/P1B1PNP1/5K1P/3RR3 w - - 0 24"), BLACK));  // h6, and it has a way out
+        // A way out that is covered is none.
+        const auto covered = back_rank(position("4r1k1/5pp1/7p/8/8/3B4/5PPP/3R2K1 w - - 0 1"), BLACK);
+        CHECK(covered); if (covered) CHECK(has(wall_text(position("4r1k1/5pp1/7p/8/8/3B4/5PPP/3R2K1 w - - 0 1"), *covered), "White covers h7"));
+        CHECK(!back_rank(position("6k1/5ppp/8/8/8/3B4/5PPP/6K1 w - - 0 1"), BLACK));  // nobody there who could use it
+
+        // The point of 23. Ne5 Rxe5 24. Bxe5 Rxe5 25. e4: the bishop can't leave the d-file.
+        const Board tactic = position("6k1/p4ppp/2p5/3br3/1P2P3/P5P1/5K1P/3RR3 b - - 0 25");
+        const auto t = tied(tactic, square_from_string("d5"));
+        CHECK(t);
+        if (t) {
+            CHECK(t->shuts && t->backRank && !t->mate);
+            const std::string text = tied_text(tactic, *t);
+            if (text != "it can't move: it shuts the d-file, and without it **Rd8+** leads to mate on the back rank") { std::printf("FAIL line %d: %s\n", __LINE__, text.c_str()); ++failures; }
+        }
+        CHECK(!tied(position("6k1/p4pp1/2p4p/3br3/1P2P3/P5P1/5K1P/3RR3 b - - 0 25"), square_from_string("d5")));  // the king has a way out
+        CHECK(!tied(tactic, square_from_string("e5")));
+        const std::vector<BoardLabel> all = board_labels(tactic);
+        const BoardLabel* l = find(all, BoardLabel::BACK_RANK, "g8");
+        CHECK(l); if (l) { CHECK(l->good == WHITE); CHECK(has(l->hidden, "the bishop on d5 is stuck")); }
+        CHECK(mate_by_checks(position("6k1/5ppp/8/8/8/8/5PPP/3R2K1 w - - 0 1"), 1).size() == 1);
+        CHECK(mate_by_checks(position("4r1k1/5ppp/8/8/8/8/5PPP/3R2K1 w - - 0 1"), 2).empty());
     }
 
     // ---- Every word has a meaning, and every label a reason ----

@@ -242,7 +242,7 @@ int main() {
                     // The user's own game: down a pawn, but Black isn't ready.
                     CHECK(r.text.kind == PlanText::KING || r.text.kind == PlanText::TARGETS);
                     const PlanRow* built = row(r.text, "What it's built on");
-                    CHECK(built && has(built->text, "You're down a pawn, but your pieces are ready, and Black's aren't: Black's bishop on c8 is still at home"));
+                    CHECK(built && has(built->text, "You're down a pawn, but your pieces are ready, and Black's aren't: Black's bishop on c8 isn't developed yet"));
                     const PlanRow* now = row(r.text, "Why now");
                     CHECK(now && has(now->text, "Black needs only one free move"));
                 }

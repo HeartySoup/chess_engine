@@ -3,7 +3,10 @@
 #include <algorithm>
 #include <bit>
 
+#include "back_rank.h"
+#include "king_danger.h"
 #include "king_view.h"
+#include "line_words.h"
 #include "move_facts.h"
 #include "movegen.h"
 #include "position_facts.h"
@@ -214,6 +217,24 @@ struct Finder {
         }
     }
 
+    // Can a pawn that stands far ahead be lost? In games between people it fell within ten
+    // moves in 21 to 55% if a piece attacks it, in 21% if nothing protects it and a piece
+    // can attack it with its next move, and in the rest hardly more often than one that a
+    // pawn protects (6 to 15%, and 6%).
+    bool can_be_hit(Square s, Color c) const {
+        const Bitboard foes = b.pieces(opposite(c)) & ~b.pieces(PAWN) & ~b.pieces(KING);
+        if (b.attackers_to(s) & foes) return true;
+        if (b.attackers_to(s) & b.pieces(c)) return false;
+        for (Bitboard p = foes; p;) {
+            const Square from = pop_lsb(p);
+            for (Bitboard to = attacks_from(b, from) & ~b.occupied() & ~pawn_attacks_of(b, c); to;) {
+                const Square at = pop_lsb(to);
+                if ((piece_attacks(b.piece_on(from), at, b.occupied() ^ square_bb(from)) & square_bb(s)) && !(b.attackers_to(at) & b.pieces(c))) return true;
+            }
+        }
+        return false;
+    }
+
     // Pawns that meet, pawns far ahead, and pieces near the kings. Each of these
     // was tried on 2,000 positions first: see board_labels.h.
     void pawns() {
@@ -226,9 +247,11 @@ struct Finder {
                 const bool passed = is_passed(b, c, s), held = (guarded & square_bb(s)) != 0;
                 if (const Bitboard foes = pawn_attacks(c, s) & b.pieces(them, PAWN); foes && exchange_on_paper(b, s, them) < A_PAWN)
                     add(BoardLabel::TENSION, s, them, 20, "It and the " + piece_on_text(b, lsb(foes)) + " can take each other.", "", foes);
-                if (relative_rank(c, s) >= 4 && !passed) {
-                    if (!held) add(BoardLabel::OVEREXTENDED, s, them, 25, "It's far ahead, and no pawn protects it.");
-                    else add(BoardLabel::CRAMPING, s, c, 16, "It stands in " + name_of(them) + "'s half, and the " + piece_on_text(b, lsb(pawn_attacks(them, s) & own)) + " protects it.", "", pawn_attacks(them, s) & own);
+                if (const auto clamp = king_clamp(b, s)) {
+                    add(BoardLabel::AT_KING, s, c, 30, capital(clamp_text(b, *clamp)) + ".", "", square_bb(clamp->takes) | clamp->guards);
+                } else if (relative_rank(c, s) >= 4 && !passed) {
+                    if (held) add(BoardLabel::CRAMPING, s, c, 16, "It stands in " + name_of(them) + "'s half, and the " + piece_on_text(b, lsb(pawn_attacks(them, s) & own)) + " protects it.", "", pawn_attacks(them, s) & own);
+                    else if (can_be_hit(s, c)) add(BoardLabel::OVEREXTENDED, s, them, 25, "It's far ahead, and no pawn protects it.");
                 }
                 if (!passed && !(file_bb(file_of(s)) & ahead_of(c, s) & all)) {
                     const Bitboard near = neighbour_files(s), help = near & own, stop = near & ahead_of(c, s) & b.pieces(them, PAWN);
@@ -256,6 +279,18 @@ struct Finder {
                 if (relative_rank(c, s) == 0 || std::abs(file_of(s) - file_of(k)) > 2 || relative_rank(c, s) > 2) continue;
                 if (const Bitboard guards = attacks_from(b, s) & king_attacks(k); guards) add(BoardLabel::KINGS_GUARD, s, c, 13, "It protects " + squares_text(guards) + ", next to the king.", "", guards);
             }
+        }
+    }
+
+    // A king that can't step off its back rank. Told only if that ties a piece down now.
+    void back_ranks() {
+        for (Color c : {WHITE, BLACK}) {
+            const auto r = back_rank(b, c);
+            if (!r) continue;
+            const std::vector<Tied> all = tied_to_back_rank(b, *r);
+            if (all.empty()) continue;
+            const Board at = b.side_to_move() == c ? b : pass_from(b);
+            add(BoardLabel::BACK_RANK, r->king, opposite(c), 27, "It can't step off its back rank: " + wall_text(b, *r) + ".", "So the " + piece_on_text(b, all[0].piece) + " is stuck: " + tied_text(at, all[0]) + ".", r->wall | all[0].squares);
         }
     }
 
@@ -353,7 +388,7 @@ bool gets_there(const Board& b, const BoardLabel& l, const std::vector<Move>& li
 
 const char* label_name(BoardLabel::Kind k) {
     constexpr const char* NAMES[] = {"Hanging", "Badly guarded", "Better square", "Target", "Pinned", "Overloaded", "Trapped", "Loose", "Stuck", "Strong", "Weak pawn", "Passed pawn", "Exposed king", "Weak square",
-        "Tension", "Overextended", "Cramping", "Unstable", "Attacker", "King's guard", "Pawn break", "Candidate passer", "Waiting rook", "Fork square", "Lined up"};
+        "Tension", "Overextended", "Cramping", "Cramps king", "Unstable", "Attacker", "King's guard", "Pawn break", "Candidate passer", "Waiting rook", "Fork square", "Lined up", "Back rank"};
     static_assert(sizeof(NAMES) / sizeof(*NAMES) == std::size_t(BoardLabel::COUNT));
     return NAMES[int(k)];
 }
@@ -377,6 +412,7 @@ const char* label_meaning(BoardLabel::Kind k) {
         case BoardLabel::TENSION: return "Two pawns that can take each other. Trading opens lines, moving past closes the position, and waiting keeps both choices.";
         case BoardLabel::OVEREXTENDED: return "A pawn that ran ahead of the others. No pawn protects it, so pieces have to, far from home.";
         case BoardLabel::CRAMPING: return "A protected pawn far in the enemy's half. It takes squares away from the pieces behind it, so the other side wants to attack or trade it.";
+        case BoardLabel::AT_KING: return "A pawn right next to the enemy king. It looks as if it had run too far, but it takes a square away from the king, and is rarely lost. Once the last piece that guards that square is gone, it's often mate.";
         case BoardLabel::UNSTABLE: return "A piece that a pawn can attack and drive away. Whoever chases it wins time.";
         case BoardLabel::ATTACKER: return "A piece that aims at squares next to the enemy king. One alone rarely does much; with two or three it gets dangerous.";
         case BoardLabel::KINGS_GUARD: return "A piece that protects the squares next to its king. It's better not to move or trade it without a reason.";
@@ -384,6 +420,7 @@ const char* label_meaning(BoardLabel::Kind k) {
         case BoardLabel::FUTURE_PASSER: return "No pawn stands in its way, and its neighbours can help it past the others. With a trade or two it becomes a passed pawn.";
         case BoardLabel::FREE_FILE: return "A rook behind its own pawns, but one move away from a file without pawns. That's where rooks do most.";
         case BoardLabel::FORK_SQUARE: return "A square from which two things can be attacked at once. Only one of them can be saved.";
+        case BoardLabel::BACK_RANK: return "A king that can't step forward. One rook or queen that gets to its back rank gives mate, so the rooks there can't leave, and pieces that shut a line can't move. One step with a pawn in front of it ends that.";
         case BoardLabel::LINED_UP: return "Two pieces on one line. If the front one is attacked and moves away, the one behind it is lost.";
         default: return "";
     }
@@ -424,6 +461,7 @@ std::vector<BoardLabel> board_labels(const Board& b) {
     f.squares();
     f.pawns();
     f.near_kings();
+    f.back_ranks();
     f.next_moves();
     // One pin or fact of a kind per square is enough.
     std::stable_sort(f.found.begin(), f.found.end(), [](const BoardLabel& x, const BoardLabel& y) { return x.weight > y.weight; });

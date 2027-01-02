@@ -81,6 +81,10 @@ public:
     struct Tried { PieceType own, theirs; double gain; };
     const std::vector<Tried>& tried() const { return seen; }
 
+    // What it is worth to White that the queens are on the board (points): both are simply
+    // taken off, whether they could be traded now or not. For the kings (king_danger.h).
+    const std::optional<double>& queens() const { return onBoard; }
+
     static constexpr int LOOK = 150000, SURE = 800000;  // nodes
     static constexpr double MATTERS = 0.06;             // points, in both looks
     static constexpr int MEETS = 1;                     // knights and bishops further apart are no trade to think about now (dream.h)
@@ -96,4 +100,5 @@ private:
     std::map<std::string, PlanLine> answers;
     std::vector<Swap> found;
     std::vector<Tried> seen;
+    std::optional<double> onBoard;
 };

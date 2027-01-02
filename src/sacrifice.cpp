@@ -180,7 +180,7 @@ Sacrifice sacrifice_of(const Board& b, const std::vector<Move>& line, LineScore 
         s.why = Sacrifice::BACK;
         const std::string won = has.back() >= 100 ? tell(b, whole, 0).won : "";
         s.reason = " But look a bit further: after " + bold(first, whole, 1, back + 1);
-        if (starts(won, "wins ")) s.reason += (back + 1 < whole.size() ? " it adds up. In the end " : " ") + gives + " has won " + won.substr(5) + ".";
+        if (starts(won, "wins ")) s.reason += (has[back] < has.back() ? " it's more than back. In the end " : " ") + gives + " has won " + won.substr(5) + ".";
         else s.reason += " " + gives + " has it back.";
         s.lesson = "Before you count what a move costs, look at what can be taken in the next moves.";
         for (std::size_t i = 2; i <= back; i += 2) s.squares |= square_bb(whole[i].to());
