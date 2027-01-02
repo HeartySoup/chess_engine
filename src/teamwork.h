@@ -57,7 +57,7 @@ public:
     // Centipawns, in both looks. How much exactly isn't said: Stockfish sees at
     // least half of it in only 3 of 4 cases. That it costs something is sure:
     // 65 of 65 from 100 on, 27 of 30 between 70 and 100.
-    static constexpr int WORTH = 80;
+    static constexpr int WORTH = 65;
     static constexpr int DECIDED = 600;  // then it makes no difference any more
 
 private:

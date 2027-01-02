@@ -13,6 +13,7 @@
 #include "board.h"
 #include "evaluate.h"
 #include "movegen.h"
+#include "network.h"
 #include "notation.h"
 #include "perft.h"
 #include "search.h"
@@ -519,7 +520,10 @@ static std::string options_text(const SearchOptions& o) {
     std::string s;
     for (auto [on, name] : { std::pair{o.history, "history"}, {o.continuationHistory && o.history, "continuation"}, {o.pvs, "pvs"}, {o.aspiration, "aspiration"},
                              {o.nullMove, "null-move"}, {o.lmr, "lmr"}, {o.reverseFutility, "reverse-futility"},
-                             {o.futility, "futility"}, {o.lateMovePruning, "lmp"}, {o.see, "see"}, {o.iir, "iir"} })
+                             {o.futility, "futility"}, {o.lateMovePruning, "lmp"}, {o.see, "see"}, {o.iir, "iir"},
+                             {o.keepMemory, "memory"}, {o.captureHistory, "capture-history"}, {o.quiescenceTable, "quiescence-table"},
+                             {o.correction, "correction"}, {o.singular, "singular"}, {o.betterReductions, "better-reductions"},
+                             {o.quietPruning, "quiet-pruning"} })
         if (on) s += std::string(s.empty() ? "" : " ") + name;
     if (s.empty()) s = "none (plain alpha-beta)";
     if (o.threads > 1) s += std::format(", {} threads", o.threads);
@@ -559,7 +563,7 @@ static void handle_bench(std::istringstream& args, const SearchOptions& options)
     positions.push_back({ "rook ending", "1K1k4/1P6/8/8/8/8/r7/2R5 w - - 0 1" });
 
     std::cout << std::format("bench: depth {}, techniques: {}\n       evaluation: {}\n\n", depth,
-                             options_text(options), eval_options_text(options.eval))
+                             options_text(options), options.network && network::ready() ? "neural network" : eval_options_text(options.eval))
               << std::format("{:<13} {:>8}  {:>7}  {:>11}  {:>8}\n", "position", "best", "score", "positions", "time");
     TranspositionTable tt;
     std::atomic<bool> neverStop{false};
@@ -668,6 +672,7 @@ static void handle_tt(const Board& board, const TranspositionTable& tt) {
 static const char* SWITCH_NAMES[] = {
     "HistoryHeuristic", "ContinuationHistory", "PVS", "AspirationWindows", "NullMovePruning", "LateMoveReductions",
     "ReverseFutility", "FutilityPruning", "LateMovePruning", "SEEPruning", "IIR",
+    "KeepMemory", "CaptureHistory", "QuiescenceTable", "CorrectionHistory", "SingularExtensions", "BetterReductions", "QuietPruning", "NeuralNetwork",
     "BishopPair", "PassedPawns", "PawnStructure", "Mobility", "RookFiles", "KingSafety", "EndgameScaling",
 };
 
@@ -687,6 +692,14 @@ static bool* search_switch(SearchOptions& o, const std::string& name) {
     if (name == "latemovepruning")    return &o.lateMovePruning;
     if (name == "seepruning")         return &o.see;
     if (name == "iir")                return &o.iir;
+    if (name == "keepmemory")         return &o.keepMemory;
+    if (name == "capturehistory")     return &o.captureHistory;
+    if (name == "quiescencetable")    return &o.quiescenceTable;
+    if (name == "correctionhistory")  return &o.correction;
+    if (name == "singularextensions") return &o.singular;
+    if (name == "betterreductions")   return &o.betterReductions;
+    if (name == "quietpruning")       return &o.quietPruning;
+    if (name == "neuralnetwork")      return &o.network;
     if (name == "bishoppair")         return &o.eval.bishopPair;
     if (name == "passedpawns")        return &o.eval.passedPawns;
     if (name == "pawnstructure")      return &o.eval.pawnStructure;
@@ -718,8 +731,20 @@ static void handle_setoption(std::istringstream& args, TranspositionTable& tt, S
             return;
         }
         tt.resize(std::size_t(mb));
+    } else if (name == "evalfile") {
+        if (!network::load(value)) std::cout << "info string " << value << " isn't a network that fits this engine\n" << std::flush;
+        else tt.clear();
     } else if (name == "clear hash") {
         tt.clear();
+    } else if (name == "networkscale") {
+        int percent = 0;
+        try { percent = std::stoi(value); } catch (...) {}
+        if (percent < 10 || percent > 400) {
+            std::cout << "info string NetworkScale must be a number from 10 to 400\n" << std::flush;
+            return;
+        }
+        options.networkScale = percent;
+        tt.clear();  // the scores in it are on the old scale
     } else if (name == "threads") {
         int count = 0;
         try { count = std::stoi(value); } catch (...) {}
@@ -821,6 +846,8 @@ int main() {
                 << "id author Lucas Ma\n"
                 << std::format("option name Hash type spin default {} min 1 max 4096\n", TranspositionTable::DEFAULT_MB)
                 << "option name Clear Hash type button\n"
+                << "option name EvalFile type string default <built in>\n"
+                << "option name NetworkScale type spin default 150 min 10 max 400\n"
                 << std::format("option name MultiPV type spin default 1 min 1 max {}\n", MAX_MULTI_PV)
                 << std::format("option name Threads type spin default 1 min 1 max {}\n", MAX_THREADS);
             SearchOptions defaults;

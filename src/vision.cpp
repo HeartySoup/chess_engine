@@ -159,7 +159,7 @@ void VisionMaker::next(int lane) {
     }
     if (stage == KEYS && weigher->done()) found.keys = weigher->result(), stage = DONE;
     if (stage == AIM && aimer->done()) {
-        for (const KeyTarget& t : aimer->result()) if (is_told(start, t, line)) found.targets.push_back(t);
+        found.targets = told_targets(start, aimer->result(), line);
         opener.emplace(start);
         stage = ROAD;
     }

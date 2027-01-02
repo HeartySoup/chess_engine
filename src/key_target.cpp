@@ -112,6 +112,13 @@ bool is_told(const Board& start, const KeyTarget& t, const std::vector<Move>& li
     return l.taken >= 0 || !l.hits.empty();
 }
 
+std::vector<KeyTarget> told_targets(const Board& start, const std::vector<KeyTarget>& all, const std::vector<Move>& line) {
+    std::vector<KeyTarget> told;
+    for (const KeyTarget& t : all) if (is_told(start, t, line)) told.push_back(t);
+    std::stable_partition(told.begin(), told.end(), [&](const KeyTarget& t) { return in_line(start, t, line).taken >= 0; });
+    return told;
+}
+
 TargetWords target_words(const Board& b, const KeyTarget& t, const std::vector<Move>& line) {
     TargetWords w;
     const Color us = b.side_to_move();
@@ -261,22 +268,31 @@ void TargetFinder::study() {
         };
         const auto usual = elsewhere(LOOK);
         if (!usual) continue;
-        std::optional<KeyTarget> best;
+        std::vector<KeyTarget> best;
         for (KeyTarget t : all) {
             std::optional<int> least;
             for (const Square q : guards_of(start, owner, t.square))
                 if (const auto c = costs(q, LOOK); c && (!least || *c < *least)) least = c, t.guard = q;
             if (!least) continue;
             t.gain = *least - *usual;
-            if (!best || t.gain > best->gain) best = t;
+            if (t.gain >= GAIN) best.push_back(t);
         }
-        if (!best || best->gain < GAIN) continue;
+        std::stable_sort(best.begin(), best.end(), [](const KeyTarget& x, const KeyTarget& y) { return x.gain > y.gain; });
+        if (int(best.size()) > MOST) best.resize(MOST);
         // And again with a longer look.
-        const auto again = costs(best->guard, SURE), others = elsewhere(SURE / 2);
-        if (!again || !others || *again - *others < GAIN) continue;
-        best->gain = std::min(best->gain, *again - *others);
-        best->lead = (side == us ? 1 : -1) * ask(start, SURE);
-        found.push_back(*best);
+        for (KeyTarget& t : best) {
+            const auto again = costs(t.guard, SURE), others = elsewhere(SURE / 2);
+            if (!again || !others || *again - *others < GAIN) continue;
+            t.gain = std::min(t.gain, *again - *others);
+            // A small one is harder to believe: a third look.
+            if (t.gain < CLEAR) {
+                const auto third = costs(t.guard, LONG), rest = elsewhere(LONG / 2);
+                if (!third || !rest || *third - *rest < GAIN) continue;
+                t.gain = std::min(t.gain, *third - *rest);
+            }
+            t.lead = (side == us ? 1 : -1) * ask(start, SURE);
+            found.push_back(t);
+        }
     }
     std::stable_sort(found.begin(), found.end(), [](const KeyTarget& x, const KeyTarget& y) { return x.gain > y.gain; });
 }

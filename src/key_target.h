@@ -63,6 +63,8 @@ TargetInLine in_line(const Board& start, const KeyTarget& t, const std::vector<M
 // of 9 were right. With it, and somebody better: 60 of 66 on games that nothing was
 // tuned on, and 29 of 33 on others later.
 bool is_told(const Board& start, const KeyTarget& t, const std::vector<Move>& line);
+// Those of them that are told: the one that the line takes first, then the biggest.
+std::vector<KeyTarget> told_targets(const Board& start, const std::vector<KeyTarget>& all, const std::vector<Move>& line);
 
 // In words, to "you" (the side to move). `name`: "Key target: the pawn on g6"; `why`:
 // what can be seen on the board; `proof`: what the test said; `how`: what the line does
@@ -84,11 +86,16 @@ public:
     int nodes() const { return size; }
     void answer(const std::vector<PlanLine>& lines);
     double progress() const { return finished ? 1 : std::min(0.95, double(answers.size()) / 24); }
-    // The one that matters most for each side, if there is one. The bigger one first.
+    // The two that matter most for each side, if there are any. The biggest first. (Two may
+    // be about as good; then the best line decides which one is told: is_told.)
     const std::vector<KeyTarget>& result() const { return found; }
 
     static constexpr int LOOK = 150000, SURE = 500000;  // nodes
-    static constexpr int GAIN = 60;       // centipawns, in both looks
+    // Centipawns, in all looks. From 80 on Stockfish agreed with 21 of 21 after two looks,
+    // below that only with 19 of 26: so there's a third one. With it 20 of 21 are right
+    // on 300 games that none of this was chosen on (and 42 of 44 on those it was).
+    static constexpr int GAIN = 40, CLEAR = 80, LONG = 2000000;
+    static constexpr int MOST = 2;        // for each side
     static constexpr int BETTER = 40;     // only who is better has a lead that needs a reason
     static constexpr int DECIDED = 450;   // a pawn more or less says nothing any more
 

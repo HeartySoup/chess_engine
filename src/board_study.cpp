@@ -203,14 +203,13 @@ void BoardStudent::try_captures() {
             };
             Move best;
             std::vector<Move> line;
-            const int first = best_of(QUICK, best, line);
-            if (first < WINS) continue;
+            if (best_of(QUICK, best, line) < WINS - 20) continue;  // (only a glance: the next look decides)
             const int sure = best_of(SURE, best, line);
             const std::vector<Move> end = to_quiet_end(at, line);
             const double size = value_of(start, s) / 30.0;
             const std::string how = move_text(at, best);
             Bitboard squares = square_bb(s);
-            if (sure >= WINS && first >= WINS && material_won(at, end, 0) >= A_PAWN) {
+            if (sure >= WINS && material_won(at, end, 0) >= A_PAWN) {
                 if (!looksWon) {
                     Move same;
                     std::vector<Move> other;

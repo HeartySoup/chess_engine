@@ -66,11 +66,14 @@ int main() {
     {
         const Board b = board(KNIGHTS);
         const auto line = moves(b, {"Nh4", "Bb7", "Nb5", "Qd8", "Bxb7", "Rxb7", "Nxg6"});
+        // (The pawn on e5 matters as much. The line decides which one is told.)
         const auto all = found_in<TargetFinder>(b);
-        CHECK(!all.empty());
-        if (!all.empty()) {
-            const KeyTarget& t = all[0];
-            CHECK(t.square == G6 && t.side == WHITE && t.gain >= TargetFinder::GAIN);
+        const auto at = [](const std::vector<KeyTarget>& some, Square s) { return std::find_if(some.begin(), some.end(), [&](const KeyTarget& t) { return t.square == s; }); };
+        CHECK(at(all, G6) != all.end());
+        if (at(all, G6) != all.end()) {
+            const KeyTarget& t = *at(all, G6);
+            CHECK(t.side == WHITE && t.gain >= TargetFinder::GAIN);
+            CHECK(told_targets(b, all, line)[0].square == G6);
             CHECK(is_told(b, t, line));
             const TargetWords w = target_words(b, t, line);
             CHECK(w.name == "Key target: the pawn on g6"); CHECK(has(w.why, "only the king can come to help"));
@@ -86,20 +89,20 @@ int main() {
         }
         const Board m = mirrored(b);
         const auto same = found_in<TargetFinder>(m);
-        CHECK(!same.empty() && same[0].square == Square(int(G6) ^ 56) && same[0].side == BLACK);
+        CHECK(at(same, Square(int(G6) ^ 56)) != same.end() && at(same, Square(int(G6) ^ 56))->side == BLACK);
     }
     // ---- The open file ----
     {
-        const Board b = board("r2q1rk1/pp3ppp/4bn2/3p2B1/8/P1R3P1/1P2PPBP/3Q1RK1 b - - 0 14");
+        const Board b = board("2kr2r1/p1pqb2Q/1p2p3/8/3p4/2NR4/PPP2PbP/R1B3K1 w - - 0 18");
         const auto k = found_in<FileFinder>(b);
         CHECK(k.has_value());
         if (k) {
-            CHECK(k->file == 2 && k->side == WHITE && k->rook == C3 && k->alone && k->gain >= FileFinder::GAIN);
-            const FileWords w = file_words(b, *k, moves(b, {"h6", "Bf4", "Rc8", "Rxc8"}));
-            CHECK(w.name == "Key file: the open c-file"); CHECK(w.why == "White's rook on c3 has it to itself.");
-            CHECK(w.how == "**15... Rc8** puts something against it."); CHECK(w.moves.size() == 3); CHECK(has(w.proof, "White's lead comes from that"));
+            CHECK(k->file == 6 && k->side == BLACK && k->rook == G8 && k->alone && k->gain >= FileFinder::GAIN);
+            const FileWords w = file_words(b, *k, moves(b, {"Bd2", "Rh8", "Rg3", "Rxh7"}));
+            CHECK(w.name == "Key file: the open g-file"); CHECK(w.why == "Black's rook on g8 has it to itself.");
+            CHECK(w.how == "**19. Rg3** puts something against it."); CHECK(w.moves.size() == 3); CHECK(has(w.proof, "Black's lead comes from that"));
         }
-        for (const Board& o : closed(b, 2)) CHECK(std::popcount(o.pieces(PAWN)) == std::popcount(b.pieces(PAWN)) + 2 && (o.pieces(WHITE, PAWN) & file_bb(2)) && (o.pieces(BLACK, PAWN) & file_bb(2)));
+        for (const Board& o : closed(b, 6)) CHECK(std::popcount(o.pieces(PAWN)) == std::popcount(b.pieces(PAWN)) + 2 && (o.pieces(WHITE, PAWN) & file_bb(6)) && (o.pieces(BLACK, PAWN) & file_bb(6)));
         CHECK(closed(b, 0).empty());  // there are pawns on it
         CHECK(!found_in<FileFinder>(Board()).has_value());
     }

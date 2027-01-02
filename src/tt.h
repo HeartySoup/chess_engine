@@ -18,9 +18,11 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <vector>
 
 #include "move.h"
+#include "search_memory.h"
 #include "zobrist.h"
 
 // What a stored score means. Alpha-beta often stops searching a position
@@ -32,15 +34,21 @@ enum class Bound : std::uint8_t {
     UPPER,  // at most this: no move reached alpha ("fail low")
 };
 
+// "The evaluation isn't known" (in check there is none).
+inline constexpr int TT_NO_EVAL = -32000;
+
 // One slot: 16 bytes, so a million of them fit in 16 MB.
 struct TTEntry {
     Key key = 0;              // the whole key, to check this is really the position looked for
                               // (stored mixed with the rest, see TranspositionTable::store)
     Move move;                // the best move found here, or the null move if none is known
     std::int16_t score = 0;   // side to move's view; mates counted from this position, not the root
-    std::uint8_t depth = 0;   // how many plies deep this position was searched
-    Bound bound = Bound::NONE;
-    std::uint8_t generation = 0;  // which search wrote it, to tell old results from new ones
+    std::int16_t eval = TT_NO_EVAL;  // what evaluate() said, to save working it out again
+    std::uint8_t depth = 0;   // how many plies deep this position was searched (0: only captures)
+    // These two share one byte: 2 bits are enough for a bound, and 6 bits count
+    // the searches from 0 to 63 and round again.
+    Bound bound : 2 = Bound::NONE;
+    std::uint8_t generation : 6 = 0;  // which search wrote it, to tell old results from new ones
 };
 static_assert(sizeof(TTEntry) == 16, "a slot should stay 16 bytes");
 
@@ -56,13 +64,20 @@ public:
     // Forget everything (a new game).
     void clear();
     // Call at the start of each search, so its results can be told from older ones.
-    void new_search() { ++generation; }
+    void new_search() { generation = (generation + 1) & 63; }
 
     // Looks for this position. If the table has it, copies the entry into
     // `found` and returns true.
     bool probe(Key key, TTEntry& found) const;
     // Remember what the search found for this position.
-    void store(Key key, int depth, int score, Bound bound, Move move);
+    void store(Key key, int depth, int score, Bound bound, Move move, int eval = TT_NO_EVAL);
+    // Asks the processor to fetch this position's slot already: it takes a
+    // while, and there's other work to do in the meantime.
+    void prefetch(Key key) const;
+
+    // What thread number `thread` has learned about moves (see search_memory.h).
+    // Made when it's first asked for, and emptied together with the table.
+    SearchMemory& memory(int thread);
 
     // How full the table is, in thousandths (UCI's "hashfull"), estimated
     // from the first 1000 slots: keys spread evenly, so they're typical.
@@ -80,4 +95,5 @@ private:
 
     std::vector<TTEntry> entries;
     std::uint8_t generation = 0;
+    std::vector<std::unique_ptr<SearchMemory>> memories;  // one per thread
 };

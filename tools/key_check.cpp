@@ -2,6 +2,8 @@
 // position of each game.
 //
 //   key_check GAMES FROM TO
+//   key_check GAMES FROM TO usual    what each kind of piece costs when it's taken off:
+//                                    the table usual_worth, to measure again with a new engine
 //
 // Tried before with one piece at a time taken off (386 positions), and dropped:
 // "when there's no hurry, bring in the piece that does least". The best lines move
@@ -60,6 +62,39 @@ int main(int argc, char** argv) {
     for (std::string l; std::getline(in, l);) games.push_back(l);
     const std::size_t to = std::min<std::size_t>(games.size(), std::strtoul(argv[3], nullptr, 10));
     std::atomic<std::size_t> next{std::strtoul(argv[2], nullptr, 10)};
+    if (argc > 4 && std::string(argv[4]) == "usual") {
+        std::vector<int> costs[6];
+        std::mutex hold;
+        std::vector<std::thread> workers;
+        for (int t = 0; t < 11; ++t) workers.emplace_back([&] {
+            TranspositionTable tt(64);
+            for (std::size_t g; (g = next++) < to;) {
+                const auto b = position_of(games[g], g);
+                if (!b) continue;
+                tt.clear();
+                const auto at = [&](const Board& x) { const auto l = plan_lines(look(x, KeyFinder::LOOK, 1, tt)); return l.empty() ? 0 : cp_of(l[0].score); };
+                const int now = at(*b);
+                if (std::abs(now) > 300) continue;
+                for (Bitboard p = b->occupied() & ~b->pieces(KING); p;) {
+                    const Square s = pop_lsb(p);
+                    Setup x = setup_of(*b);
+                    x.squares[s] = NO_PIECE, x.castling &= castling_possible(x), x.epSquare = NO_SQUARE;
+                    Board o;
+                    if (!setup_problem(x).empty() || !o.set_fen(setup_fen(x)) || o.in_check()) continue;
+                    const int lost = (color_of(b->piece_on(s)) == b->side_to_move() ? 1 : -1) * (now - at(o));
+                    const std::lock_guard keep(hold);
+                    costs[type_of(b->piece_on(s))].push_back(lost);
+                    std::printf("%d %c %d %d\n", int(g), "PNBRQ"[type_of(b->piece_on(s))], int(s), lost);
+                }
+            }
+        });
+        for (std::thread& t : workers) t.join();
+        for (int k = 0; k < 5; ++k) {
+            std::sort(costs[k].begin(), costs[k].end());
+            if (!costs[k].empty()) std::printf("%c: %d of them, middle %d, a tenth is below %d\n", "PNBRQ"[k], int(costs[k].size()), costs[k][costs[k].size() / 2], costs[k][costs[k].size() / 10]);
+        }
+        return 0;
+    }
     std::mutex lock;
     struct Count { int n = 0, right = 0, clear = 0, reasons = 0, holds = 0, deed = 0; };
     std::map<std::string, Count> by;

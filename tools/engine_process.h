@@ -108,6 +108,17 @@ public:
         return false;
     }
 
+    // How the program ended, if it did: "" while it's running, otherwise
+    // Windows' code (c0000005: it touched memory it shouldn't have; c00000fd:
+    // it ran out of stack).
+    std::string how_it_ended() {
+        DWORD code = 0;
+        if (!process || WaitForSingleObject(process, 1000) != WAIT_OBJECT_0 || !GetExitCodeProcess(process, &code)) return "";
+        char text[16];
+        std::snprintf(text, sizeof text, "%08lx", code);
+        return text;
+    }
+
     void quit() {
         if (!process)
             return;
@@ -130,12 +141,12 @@ inline bool start_engine(EngineProcess& engine, const std::string& path, const s
     if (!engine.start(path))
         return false;
     engine.send("uci");
-    if (!engine.wait_for("uciok", 10000))
+    if (!engine.wait_for("uciok", 60000))  // (on a busy computer, starting can take a while)
         return false;
     for (const std::string& option : options) {
         const std::size_t eq = option.find('=');
         engine.send("setoption name " + option.substr(0, eq) + " value " + option.substr(eq + 1));
     }
     engine.send("isready");
-    return engine.wait_for("readyok", 10000);
+    return engine.wait_for("readyok", 60000);
 }

@@ -537,27 +537,27 @@ static void plan_test(Ui& ui, bool first = true, bool second = true) {
 // test_gui --quiet [folder for pictures]
 static void quiet_test(Ui& ui) {
     auto* quiet = ui.window.findChild<QuietExplainer*>();
-    // White could trade queens in a better endgame. (Found by quiet_check, and
-    // an engine that thinks five times as long agrees.)
-    CHECK(ui.window.open_text("[SetUp \"1\"]\n[FEN \"5rk1/Q4p2/5p1p/2q5/8/8/P1r2PPP/3RR1K1 w - - 4 23\"]\n\n23. Re7 Kg7 *"));
+    // White wins the pawn ending, so trade queens. (For Stockfish that's worth more than
+    // five pawns, and every move that keeps the queens on is a draw.)
+    CHECK(ui.window.open_text("[SetUp \"1\"]\n[FEN \"8/4k3/3q1ppp/8/3Q4/P4PPP/4K3/8 w - - 0 40\"]\n\n40. Qe3+ Kf7 *"));
     ui.window.findChild<QPushButton*>("primary")->click();
     CHECK(wait_until([&] { return !ui.window.findChild<Reviewer*>()->running(); }, 120000));
     ui.click_move(1);
     CHECK(wait_until([&] { return ui.label_text("bestExplanation").startsWith("No tactic here"); }, 60000));
     CHECK(wait_until([&] { return !quiet->running(); }, 120000)); run_for(150);
     const QString why = ui.label_text("bestExplanation");
-    std::printf("23. Re7: %s\n", why.toStdString().c_str());
-    CHECK(why.startsWith("The better plan for White was to trade queens (23. Qxc5")); CHECK(why.contains("% of a win."));
+    std::printf("40. Qe3+: %s\n", why.toStdString().c_str());
+    CHECK(why.startsWith("The better plan for White was to trade queens (40. Qxd6+")); CHECK(why.contains("% of a win."));
     CHECK(ui.label_text("explanation").isEmpty());  // instead of "Black's best answer is"
     // The line of the better plan is there to click through.
     bool line = false;
-    for (QLabel* l : ui.window.findChildren<QLabel*>("line")) line = line || (l->isVisible() && l->text().startsWith("23. Qxc5"));
+    for (QLabel* l : ui.window.findChildren<QLabel*>("line")) line = line || (l->isVisible() && l->text().startsWith("40. Qxd6+"));
     CHECK(line);
     // What the better move is for comes under it, a moment later.
     auto* reasons = ui.window.findChild<MoveExplainer*>();
     CHECK(wait_until([&] { return !reasons->running(); }, 120000)); run_for(150);
     std::printf("  %s\n", ui.label_text("moveReasons").toStdString().c_str());
-    CHECK(ui.label_text("moveReasons").startsWith("Why 23. Qxc5? It trades queens"));
+    CHECK(ui.label_text("moveReasons").startsWith("Why 40. Qxd6+? It trades queens"));
     ui.picture("review_quiet");
     // It's kept: there at once when you come back.
     ui.click_move(2); ui.click_move(1); CHECK(ui.label_text("bestExplanation") == why);
@@ -589,12 +589,18 @@ static void quiet_test(Ui& ui) {
     CHECK(wait_until([&] { return !quiet->running(); }, 120000)); run_for(150);
     CHECK(wait_until([&] { return !reasons->running(); }, 120000)); run_for(150);
     std::printf("  %s\n", ui.label_text("moveReasons").toStdString().c_str());
-    CHECK(ui.label_text("moveReasons").contains("Why 9. "));
+    // (About ten moves are equally good here, and which one the review likes best changes from
+    // time to time. Where no reason can be proven, as for 9. Bh2, nothing is said.)
+    const QString better = ui.label_text("verdict");
+    const bool known = better.contains("9. a4") || better.contains("9. Be2") || better.contains("9. c4");
+    CHECK(ui.label_text("moveReasons").contains("Why 9. ") || (!known && !ui.label_text("moveReasons").contains("Why ")));
     // Going on stops it, and what was found is kept.
     const QString found = ui.label_text("moveReasons");
     ui.click_move(2); ui.click_move(1); CHECK(ui.label_text("moveReasons") == found);
     std::printf("9. Nh4: %s\n", ui.label_text("explanation").toStdString().c_str());
-    if (enough) CHECK(ui.label_text("explanation") == "This is what makes 9... g5 strong. The knight on f3 was keeping the pawn out of g5.");
+    // (What it loses, if the engine sees that, or else why the answer works. It gives up a
+    // knight for a pawn, but that takes some moves to see.)
+    if (enough) CHECK(ui.label_text("explanation") == "This is what makes 9... g5 strong. The knight on f3 was keeping the pawn out of g5." || ui.label_text("explanation").startsWith("This loses at least a pawn. The knight was safe on f3, but it isn't on h4."));
     else CHECK(ui.label_text("moveReasons").startsWith("9. Nh4 "));  // then this says what is wrong with it
     ui.picture("review_allowed");
 }

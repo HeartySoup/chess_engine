@@ -4,16 +4,29 @@
 #include <bit>
 #include <cstring>
 
+#include <immintrin.h>  // _mm_prefetch
+
 void TranspositionTable::resize(std::size_t megabytes) {
     // As many slots as fit, rounded down to a power of two (see index()).
     const std::size_t fit = megabytes * 1024 * 1024 / sizeof(TTEntry);
     entries = std::vector<TTEntry>(fit == 0 ? 0 : std::bit_floor(fit));
     generation = 0;
+    for (auto& memory : memories) memory->clear();
 }
 
 void TranspositionTable::clear() {
     std::fill(entries.begin(), entries.end(), TTEntry{});
     generation = 0;
+    for (auto& memory : memories) memory->clear();
+}
+
+SearchMemory& TranspositionTable::memory(int thread) {
+    while (int(memories.size()) <= thread) memories.push_back(std::make_unique<SearchMemory>());
+    return *memories[thread];
+}
+
+void TranspositionTable::prefetch(Key key) const {
+    if (!entries.empty()) _mm_prefetch(reinterpret_cast<const char*>(&entries[index(key)]), _MM_HINT_T0);
 }
 
 std::uint64_t TranspositionTable::data_of(const TTEntry& e) {
@@ -40,7 +53,7 @@ bool TranspositionTable::probe(Key key, TTEntry& found) const {
     return true;
 }
 
-void TranspositionTable::store(Key key, int depth, int score, Bound bound, Move move) {
+void TranspositionTable::store(Key key, int depth, int score, Bound bound, Move move, int eval) {
     if (entries.empty())
         return;
     TTEntry& e = entries[index(key)];
@@ -49,7 +62,12 @@ void TranspositionTable::store(Key key, int depth, int score, Bound bound, Move 
     // so results keep pushing each other out. Which to keep? A deeper result
     // from this same search cost more to find, so it stays. Anything else (a
     // shallower result, or one from an earlier search) makes way for the new one.
-    if (e.bound != Bound::NONE && e.generation == generation && e.depth > depth)
+    const int age = (generation - e.generation) & 63;
+    if (e.bound != Bound::NONE && age == 0 && e.depth > depth)
+        return;
+    // Results from quiescence search (depth 0) are cheap to get again and there
+    // are many of them, so they never push out real work from the last search.
+    if (e.bound != Bound::NONE && depth == 0 && e.depth > 0 && age <= 1)
         return;
 
     // Searches that fail low don't find a best move. If an earlier search of
@@ -57,7 +75,14 @@ void TranspositionTable::store(Key key, int depth, int score, Bound bound, Move 
     if (move.is_null() && (e.key ^ data_of(e)) == key)
         move = e.move;
 
-    TTEntry fresh{0, move, std::int16_t(score), std::uint8_t(depth), bound, generation};
+    TTEntry fresh;
+    fresh.move = move;
+    fresh.score = std::int16_t(score);
+    fresh.eval = std::int16_t(eval);
+    fresh.depth = std::uint8_t(depth);
+    fresh.bound = bound;
+    fresh.generation = generation;
+    fresh.key = 0;
     fresh.key = key ^ data_of(fresh);
     e = fresh;
 }

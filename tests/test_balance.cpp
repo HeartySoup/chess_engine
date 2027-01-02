@@ -170,7 +170,7 @@ int main() {
         const BalanceStory s = story("4k3/pppp1ppp/8/8/8/5N2/PPP2PPP/4K3 w - - 0 15");
         CHECK(has(s.verdict, "White is winning") && has(s.verdict, "White's extra knight (for a pawn)")); CHECK(s.explained); CHECK(s.counted.empty());
         CHECK(!s.reasons.empty() && s.reasons[0].what.kind == Imbalance::MATERIAL);
-        const BalanceStory even = story("4k3/ppp2ppp/8/8/8/8/PPP2PPP/4K3 w - - 0 15");
+        const BalanceStory even = story("r4rk1/ppp2ppp/2n5/8/8/2N5/PPP2PPP/R4RK1 w - - 0 14");
         CHECK(has(even.verdict, "equal"));
         // In the middle of an exchange: what counts is what's there afterwards.
         const Board taking = position("4k3/ppp2ppp/2p5/3n4/4P3/8/PPP2PPP/4K3 w - - 0 15");

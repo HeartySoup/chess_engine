@@ -57,18 +57,30 @@ struct SearchLimits {
 struct SearchOptions {
     bool history = true;     // order quiet moves by how often they caused cutoffs before
     bool continuationHistory = false; // ...and by how they did as answers to the moves just played
-                                      // (off: no gain in matches, -3 +- 15 over 1000 games)
+                                      // (off: tested three times, last +3 Elo, -12 to +19, over 1200 games)
     bool pvs = true;         // principal variation search: prove other moves worse cheaply
     bool aspiration = true;  // start each depth with a narrow window around the last score
     bool nullMove = true;    // null-move pruning: skip positions that are good even after passing
     bool lmr = true;         // late move reductions: search moves late in the order less deeply
     bool reverseFutility = true;  // give up on positions far above beta when little depth is left
-    bool futility = false;        // skip quiet moves that can't bring a position far below alpha back
-                                  // (off: in matches it made no clear difference, +5 +- 11 over 2000 games)
+    bool futility = true;         // skip quiet moves that can't bring a position far below alpha back
+                                  // (with the hand-written evaluation it made no clear difference, +5 +- 11 Elo
+                                  // over 2000 games; with the network it's worth about +37)
     bool lateMovePruning = true;  // with little depth left, skip quiet moves late in the order
     bool see = true;              // skip captures that lose material, judged by static exchange evaluation
     bool iir = true;              // internal iterative reduction: less depth where the table knows no move
-    EvalOptions eval;        // which evaluation terms are on (see evaluate.h)
+    bool keepMemory = true;       // remember which moves did well from one search to the next (search_memory.h)
+    bool captureHistory = true;   // order captures also by how often they caused cutoffs before
+    bool quiescenceTable = true;  // use the transposition table in the quiescence search too
+    bool correction = true;       // correct the evaluation by how far off it was in similar positions
+    bool singular = true;         // singular extensions: look deeper if one move is much better than all others
+    bool betterReductions = true; // late move reductions also go by the moves' history, and take in captures
+    bool quietPruning = true;     // with little depth left, skip quiet moves that lose material or have a bad history
+    bool network = true;     // judge positions with the neural network (network.h), if there is one
+    int networkScale = 150;  // the network's scores times this, in percent. By itself it counts an extra queen as
+                             // about +500 where the hand-written evaluation says +1000, and the search's margins
+                             // (how far behind is hopeless?) were set for that one. Tested: 150 beats 100, 200 is no better.
+    EvalOptions eval;        // which evaluation terms are on, without the network (see evaluate.h)
     int multiPv = 1;         // how many of the best moves to report, each with its score and line
     int threads = 1;         // how many threads search together (see search() in search.cpp)
 };
@@ -89,6 +101,8 @@ struct SearchStats {
     std::uint64_t lateMovesPruned = 0;  // quiet moves skipped by late move pruning
     std::uint64_t seePruned = 0;        // captures skipped because they lose material
     std::uint64_t iirReductions = 0;    // positions searched one ply less, as the table knew no move
+    std::uint64_t singularExtensions = 0;  // moves searched deeper because nothing else came close
+    std::uint64_t quietsPruned = 0;     // quiet moves skipped for losing material or for their history
 };
 
 // One move the engine considers, with what it's worth and how the game would
@@ -100,6 +114,13 @@ struct SearchLine {
 };
 
 // What the search found after finishing one depth.
+// Scores are reported on the scale of the hand-written evaluation, whatever the
+// search uses inside. With the network the same position gets a score about 15%
+// larger (1200 positions: 75 against 66 where Stockfish sees about a pawn, 202
+// against 168 for 2 to 4 pawns, 564 against 492 for 6 to 10). Everything that
+// reads scores, like the review and the plans, was set for the old scale.
+int shown_score(int score, const SearchOptions& options);
+
 struct SearchReport {
     int depth;               // how many plies were searched in full
     int selDepth;            // the deepest ply reached (captures and checks go further)

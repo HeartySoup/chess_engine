@@ -541,7 +541,9 @@ void BalanceStudent::study() {
         // What the others have can only be told as less if it is less.
         if (theirs.size() > 1 && weight(theirs) >= weight(mine)) theirs.pop_back();
         const bool outweighs = !mine.empty() && weight(mine) > weight(theirs);
-        const bool all = outweighs && sum >= 0.5 * size, some = outweighs && sum >= 0.2 * size;
+        // (From 250 on it's won, and how much more the engine gives needs no reason of its own.)
+        const int counts = std::min(size, 250);
+        const bool all = outweighs && sum >= 0.5 * counts, some = outweighs && sum >= 0.2 * counts;
         found.explained = all;
         const Names m = names_of(mine), t = names_of(theirs);
         if (all && theirs.empty()) found.verdict = who + " because of " + m.text + ".";

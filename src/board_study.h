@@ -75,11 +75,11 @@ public:
 
     static constexpr int QUICK = 60000, SURE = 400000, PLACE = 40000, AGAIN = 250000, LONG = 800000;  // nodes
     // In centipawns, against doing nothing.
-    static constexpr int WINS = 80;
+    static constexpr int WINS = 65;
     // A protected piece that can be won is harder to believe: a third look, and more.
-    static constexpr int WINS_ANYWAY = 100;
+    static constexpr int WINS_ANYWAY = 80;
     // How much more a piece is worth on the better square.
-    static constexpr int MISPLACED = 100;
+    static constexpr int MISPLACED = 85;
     // In points, against the best move.
     static constexpr double FAILS = 0.08;
 

@@ -220,7 +220,7 @@ public:
         }
         if (prize != NO_SQUARE) {
             const std::vector<Move> with = takers(then, prize);
-            if (!with.empty() && worst_loss(played(then, {with[0]})) < most - A_PIECE + 50 && really_wins(b, played(then, {with[0]}), us, std::max(A_PIECE - 20, most - 250))) {  // (they may get a pawn or two on the way)
+            if (!with.empty() && worst_loss(played(then, {with[0]})) < most - A_PIECE + 50 && really_wins(b, played(then, {with[0]}), us, std::max(A_PIECE - 20, most - 350))) {  // (they may get a pawn or two on the way)
                 const bool whole = most >= value_of(then, prize) - 60;
                 text = "the way is open for " + bold(then, with[0]) + ", which wins the " + (whole ? piece_on_text(then, prize) : std::string(word_of(type_of(then.piece_on(prize)))) + " for the " + word_of(type_of(then.piece_on(with[0].from()))));
                 std::vector<Move> all = way;

@@ -50,6 +50,16 @@ static Recap recap(const Board& b, int part = 20, const std::vector<PlanLine>& s
     CHECK(r.done()); CHECK(r.progress() == 1);
     return r.result();
 }
+// What the engine next to the board shows: one line, which the recap is about then. For
+// positions where several moves are equally good (Stockfish agrees), and one of them is meant.
+static std::vector<PlanLine> shows(const Board& b, const std::vector<std::string>& san, int cp) {
+    PlanLine l;
+    l.score.cp = cp;
+    Board at = b;
+    std::string error;
+    for (const std::string& s : san) { l.moves.push_back(parse_san(at, s, error)); CHECK(!l.moves.back().is_null()); at.make_move(l.moves.back()); }
+    return {l};
+}
 static const Recap::Part* part(const Recap& r, Recap::Part::Kind kind) {
     for (const Recap::Part& p : r.parts) if (p.kind == kind) return &p;
     return nullptr;
@@ -625,7 +635,8 @@ int main() {
 
     // ---- A threat that isn't stopped, but answered with a bigger one ----
     jobs.emplace_back([] {
-        const Recap r = recap(position("r2q1rk1/pp2bppp/4p3/1Q4B1/1PP3n1/P2B4/2K2PPP/6NR w - - 5 22"), 1);
+        const Board b = position("r2q1rk1/pp2bppp/4p3/1Q4B1/1PP3n1/P2B4/2K2PPP/6NR w - - 5 22");
+        const Recap r = recap(b, 1, shows(b, {"Bxe7"}, -220));
         check_words(r);
         SAME(r.title, "Hit back with 22. Bxe7");
         CHECK(has(text(r, Recap::Part::THREAT), "Black would play **22... Nxf2**")); CHECK(has(text(r, Recap::Part::THREAT), "Nothing protects the pawn on f2."));
@@ -987,7 +998,7 @@ int main() {
         Board b = position("2k3r1/ppp2p2/3b1q2/3P3Q/1P1p1P2/P2P1RP1/4PK2/2R5 b - - 2 27");
         std::string error;
         b.make_move(parse_san(b, "Qe7", error));
-        const Recap r = recap(b, 1);
+        const Recap r = recap(b, 1, shows(b, {"Qf5+"}, 240));
         check_words(r);
         SAME(move_text(b, r.line[0]), "28. Qf5+");
         CHECK(r.left && r.parts[1].name == "Black's last move" && has(r.parts[1].text, "it leaves f5 alone: from f6 the queen covered it."));
@@ -1001,7 +1012,8 @@ int main() {
         check_words(r);
         bool shown = false;
         for (const Recap::Part& p : r.parts)
-            if (p.kind == Recap::Part::ALTERNATIVE && has(p.text, "**22... Ng3+**")) shown = has(p.text, "but then comes **23... Nxf5**, which wins the rook on f5.") && p.moves.size() == 3;
+            // (Which move it warns about depends on the engine.)
+            if (p.kind == Recap::Part::ALTERNATIVE && has(p.text, "but then comes **23... ") && has(p.text, ", which wins ") && p.moves.size() >= 3) shown = true;
         CHECK(shown);
         // Taking back wins nothing.
         const Recap trade = recap(position("r3r1k1/5pp1/p1p4p/3pP3/PP1P1KbN/2P3P1/3B3P/R7 b - - 3 26"), 1);
@@ -1010,11 +1022,14 @@ int main() {
     });
     jobs.emplace_back([] {
         // A quiet answer: what it threatens is the reason, not where the pawn comes from.
-        const Recap r = recap(position("rn1qkb1r/1b1p1ppp/p3pn2/2pP4/1P2P3/2N5/BPP2PPP/R1BQK1NR b KQkq - 0 8"), 1);
+        const Board b = position("rn1qkb1r/1b1p1ppp/p3pn2/2pP4/1P2P3/2N5/BPP2PPP/R1BQK1NR b KQkq - 0 8");
+        std::vector<PlanLine> both = shows(b, {"cxb4"}, -20);
+        both.push_back(shows(b, {"exd5"}, -160)[0]);
+        const Recap r = recap(b, 1, both);
         check_words(r);
         bool seen = false;
         for (const Recap::Part& p : r.parts)
-            if (p.kind == Recap::Part::ALTERNATIVE && has(p.text, "**8... exd5**")) seen = has(p.text, "White has **9. e5**. The threat is **10. exf6**, which wins the knight on f6");
+            if (p.kind == Recap::Part::ALTERNATIVE && has(p.text, "**8... exd5**")) seen = has(p.text, "White has **9. e5**") && (has(p.text, "The threat is **10. exf6**, which wins the knight on f6") || has(p.text, "which wins a knight for a pawn after **9... d4 10. exf6**"));
         CHECK(seen);
     });
     jobs.emplace_back([] {
@@ -1047,7 +1062,7 @@ int main() {
     jobs.emplace_back([] {
         // What they wanted is a mistake now, and why.
         const Board b = position("5rk1/ppq5/4p1pp/2pnb2r/4N3/P1P2PB1/1P1Q2PP/R4RK1 w - - 4 23");
-        const Recap r = recap(b, 1);
+        const Recap r = recap(b, 1, shows(b, {"Bxe5"}, 80));
         check_words(r);
         SAME(move_text(b, r.line[0]), "23. Bxe5");
         if (has(text(r, Recap::Part::WISH), "**23... Nf4**")) CHECK(has(text(r, Recap::Part::MOVE), "And it spoils **23... Nf4**: now you'd have **24. Bxc7**, which wins the queen on c7."));

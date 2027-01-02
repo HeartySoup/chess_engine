@@ -18,34 +18,6 @@ Bitboard reach(const Board& b, Square s) {
     return type_of(p) == PAWN ? pawn_attacks(color_of(p), s) : piece_attacks(p, s, b.occupied());
 }
 
-struct Change { Square at, to; Board b; };  // (to: where it stands instead)
-std::vector<Change> changes(const Board& b, Move best) {
-    std::vector<Change> all;
-    const Color us = b.side_to_move(), them = opposite(us);
-    const auto change = [&](Square s, Square to) {
-        if (to != NO_SQUARE && (b.piece_on(to) != NO_PIECE || to == best.to())) return;
-        Setup t = setup_of(b);
-        t.squares[s] = NO_PIECE;
-        if (to != NO_SQUARE) t.squares[to] = b.piece_on(s);
-        t.castling &= castling_possible(t);
-        t.epSquare = NO_SQUARE;
-        Change c{s, to, {}};
-        if (setup_problem(t).empty() && c.b.set_fen(setup_fen(t)) && c.b.in_check() == b.in_check() && is_legal(c.b, best)) all.push_back(c);
-    };
-    for (Bitboard p = b.occupied(); p;) {
-        const Square s = pop_lsb(p);
-        const Piece x = b.piece_on(s);
-        if (s == best.from() || s == best.to()) continue;
-        if (type_of(x) != KING) change(s, NO_SQUARE);
-        if (color_of(x) == us) continue;
-        // A pawn of theirs a square back: so it's only too far now.
-        if (type_of(x) == PAWN && relative_rank(them, s) >= 2) change(s, Square(int(s) + (us == WHITE ? 8 : -8)));
-        if (type_of(x) == KING)
-            for (int d : {-1, 1}) if (file_of(s) + d >= 0 && file_of(s) + d < 8) change(s, Square(int(s) + d));
-    }
-    return all;
-}
-
 // What the thing did, seen from the answer that works without it.
 // `after`: the real board, where it would be played. `best`: none if that's later.
 Clue::How role(const Board& start, const Board& after, const Change& c, Move best, Move r, Square& about) {
@@ -110,6 +82,33 @@ std::string words(const Board& start, const Clue& c) {
 }
 }  // namespace
 
+std::vector<Change> board_changes(const Board& b, Move best) {
+    std::vector<Change> all;
+    const Color us = b.side_to_move(), them = opposite(us);
+    const auto change = [&](Square s, Square to) {
+        if (to != NO_SQUARE && (b.piece_on(to) != NO_PIECE || to == best.to())) return;
+        Setup t = setup_of(b);
+        t.squares[s] = NO_PIECE;
+        if (to != NO_SQUARE) t.squares[to] = b.piece_on(s);
+        t.castling &= castling_possible(t);
+        t.epSquare = NO_SQUARE;
+        Change c{s, to, {}};
+        if (setup_problem(t).empty() && c.b.set_fen(setup_fen(t)) && c.b.in_check() == b.in_check() && is_legal(c.b, best)) all.push_back(c);
+    };
+    for (Bitboard p = b.occupied(); p;) {
+        const Square s = pop_lsb(p);
+        const Piece x = b.piece_on(s);
+        if (s == best.from() || s == best.to()) continue;
+        if (type_of(x) != KING) change(s, NO_SQUARE);
+        if (color_of(x) == us) continue;
+        // A pawn of theirs a square back: so it's only too far now.
+        if (type_of(x) == PAWN && relative_rank(them, s) >= 2) change(s, Square(int(s) + (us == WHITE ? 8 : -8)));
+        if (type_of(x) == KING)
+            for (int d : {-1, 1}) if (file_of(s) + d >= 0 && file_of(s) + d < 8) change(s, Square(int(s) + d));
+    }
+    return all;
+}
+
 ClueFinder::ClueFinder(const Board& start_, const std::vector<Move>& best) : start(start_), given(best) {
     try { find(); finished = true; } catch (const Missing&) {}
 }
@@ -158,7 +157,7 @@ void ClueFinder::find() {
     found.clear();
     choose();
     if (moves.size() < 2) return;
-    const std::vector<Change> all = changes(start, moves[0]);
+    const std::vector<Change> all = board_changes(start, moves[0]);
     std::vector<Clue> sure;
     for (std::size_t i = 0; i < all.size(); ++i) {
         reached = std::max(reached, double(i) / double(all.size()));

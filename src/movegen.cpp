@@ -36,7 +36,8 @@ void add_promotions(MoveList& list, Bitboard targets, int offset, bool capture) 
     }
 }
 
-void generate_pawn_moves(const Board& board, MoveList& list) {
+// noisyOnly: just the captures and queen promotions.
+void generate_pawn_moves(const Board& board, MoveList& list, bool noisyOnly = false) {
     const Color us = board.side_to_move();
     const Color them = opposite(us);
 
@@ -55,19 +56,22 @@ void generate_pawn_moves(const Board& board, MoveList& list) {
 
     // Pushes: move every pawn up one square at once, keep those that land on
     // an empty square.
-    Bitboard singles = shift(others, up) & empty;
-    // Double pushes: a pawn that just stepped onto the third rank must have
-    // started on its home rank, so it may step once more.
-    Bitboard doubles = shift(singles & thirdRank, up) & empty;
-    add_pawn_moves(list, singles, up, QUIET);
-    add_pawn_moves(list, doubles, 2 * up, DOUBLE_PAWN_PUSH);
+    if (!noisyOnly) {
+        Bitboard singles = shift(others, up) & empty;
+        // Double pushes: a pawn that just stepped onto the third rank must have
+        // started on its home rank, so it may step once more.
+        Bitboard doubles = shift(singles & thirdRank, up) & empty;
+        add_pawn_moves(list, singles, up, QUIET);
+        add_pawn_moves(list, doubles, 2 * up, DOUBLE_PAWN_PUSH);
+    }
 
     // Captures: shift diagonally, keep those that land on an enemy piece.
     add_pawn_moves(list, shift(others, upWest) & enemies, upWest, CAPTURE);
     add_pawn_moves(list, shift(others, upEast) & enemies, upEast, CAPTURE);
 
     // Promotions: the same three kinds of move, but each becomes four moves.
-    add_promotions(list, shift(promoting, up) & empty, up, false);
+    if (noisyOnly) add_pawn_moves(list, shift(promoting, up) & empty, up, QUEEN_PROMO);
+    else add_promotions(list, shift(promoting, up) & empty, up, false);
     add_promotions(list, shift(promoting, upWest) & enemies, upWest, true);
     add_promotions(list, shift(promoting, upEast) & enemies, upEast, true);
 
@@ -85,7 +89,7 @@ void generate_pawn_moves(const Board& board, MoveList& list) {
 // Knights, bishops, rooks, queens and the king all work the same way: the
 // squares the piece attacks, minus squares holding our own pieces. Attacked
 // enemy pieces become captures, attacked empty squares become quiet moves.
-void generate_piece_moves(const Board& board, MoveList& list) {
+void generate_piece_moves(const Board& board, MoveList& list, bool noisyOnly = false) {
     const Color us = board.side_to_move();
     const Bitboard occupied = board.occupied();
     const Bitboard enemies = board.pieces(opposite(us));
@@ -97,7 +101,7 @@ void generate_piece_moves(const Board& board, MoveList& list) {
             Square from = pop_lsb(ours);
             Bitboard attacks = piece_attacks(make_piece(us, pt), from, occupied);
             add_moves(list, from, attacks & enemies, CAPTURE);
-            add_moves(list, from, attacks & empty, QUIET);
+            if (!noisyOnly) add_moves(list, from, attacks & empty, QUIET);
         }
     }
 }
@@ -150,10 +154,8 @@ void generate_pseudo_legal_moves(const Board& board, MoveList& list) {
     generate_castling(board, list);
 }
 
-void generate_legal_moves(const Board& board, MoveList& list) {
-    MoveList candidates;
-    generate_pseudo_legal_moves(board, candidates);
-
+// Adds the candidates that don't leave their own king in check.
+static void add_legal(const Board& board, const MoveList& candidates, MoveList& list) {
     const Color us = board.side_to_move();
     const Color them = opposite(us);
     const Square king = board.king_square(us);
@@ -203,4 +205,17 @@ void generate_legal_moves(const Board& board, MoveList& list) {
         if (legal)
             list.add(m);
     }
+}
+
+void generate_legal_moves(const Board& board, MoveList& list) {
+    MoveList candidates;
+    generate_pseudo_legal_moves(board, candidates);
+    add_legal(board, candidates, list);
+}
+
+void generate_legal_noisy_moves(const Board& board, MoveList& list) {
+    MoveList candidates;
+    generate_pawn_moves(board, candidates, true);
+    generate_piece_moves(board, candidates, true);
+    add_legal(board, candidates, list);
 }

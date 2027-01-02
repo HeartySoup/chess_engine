@@ -79,8 +79,10 @@ public:
     static constexpr int MOVES = 6;                 // of its own, to get there
     // A trade that changes more than that (centipawns) doesn't do it by itself:
     // some tactic comes with it, and that's no plan.
-    static constexpr int TACTIC = 150;
-    static constexpr double WORTH = 0.05, FAIR = 0.04, TRADED = 0.08, TRADE_WANTED = 0.1, SPECIAL = 0.03;
+    static constexpr int TACTIC = 120;
+    // (Points. The neural network counts an advantage as less than the evaluation before it
+    // did, so these are smaller, too: with 0.05 and 0.04 only half as many wishes were told.)
+    static constexpr double WORTH = 0.04, FAIR = 0.03, TRADED = 0.06, TRADE_WANTED = 0.08, SPECIAL = 0.03;
     // Two pieces that need more moves than that until one attacks the other are no
     // trade to think about now. In 3,319 positions of games between people they met
     // within six moves in 33% of the cases (one move), 18% (two), 8% (four or more).

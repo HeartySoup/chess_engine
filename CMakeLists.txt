@@ -7,6 +7,9 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 # Warnings on, for everything built here.
 if(MSVC)
     add_compile_options(/W4)
+    # Use the instructions of processors from about 2013 on: faster bit counting,
+    # and 16 numbers at once for the neural network.
+    add_compile_options(/arch:AVX2)
 else()
     add_compile_options(-Wall -Wextra)
 endif()
@@ -27,7 +30,19 @@ endfunction()
 
 # The engine's code, compiled once into a library that the engine program,
 # the tests and the match tool all share.
+# The neural network, as a C++ file made from src/network.nnue: cmake/network.cmake.
+set(NETWORK_FILE ${CMAKE_SOURCE_DIR}/src/network.nnue)
+if(NOT EXISTS ${NETWORK_FILE})
+    set(NETWORK_NEEDED "")
+else()
+    set(NETWORK_NEEDED ${NETWORK_FILE})
+endif()
+add_custom_command(OUTPUT ${CMAKE_BINARY_DIR}/network_data.cpp
+    COMMAND ${CMAKE_COMMAND} -DINPUT=${NETWORK_FILE} -DOUTPUT=${CMAKE_BINARY_DIR}/network_data.cpp -P ${CMAKE_SOURCE_DIR}/cmake/network.cmake
+    DEPENDS ${NETWORK_NEEDED} ${CMAKE_SOURCE_DIR}/cmake/network.cmake)
 set(CORE_FILES
+    ${CMAKE_BINARY_DIR}/network_data.cpp
+    src/network.cpp
     src/board.cpp
     src/bitboard.cpp
     src/movegen.cpp
@@ -132,6 +147,8 @@ add_test(NAME board COMMAND test_board)
 add_executable(test_search tests/test_search.cpp)
 target_link_libraries(test_search PRIVATE chess_core)
 add_test(NAME search COMMAND test_search)
+add_fast_program(test_network tests/test_network.cpp)
+add_test(NAME network COMMAND test_network)
 add_executable(test_eval tests/test_eval.cpp)
 target_link_libraries(test_eval PRIVATE chess_core)
 add_test(NAME eval COMMAND test_eval)
@@ -232,6 +249,10 @@ add_fast_program(make_book tools/make_book.cpp)
 # Tuning the evaluation: datagen plays the engine against itself and saves
 # positions with each game's result; tune fits the evaluation's numbers to
 # them and writes a new eval_values.h.
+add_fast_program(nnue_data tools/nnue_data.cpp)
+add_fast_program(aim_lines tools/aim_lines.cpp)
+add_fast_program(aim_check tools/aim_check.cpp)
+add_fast_program(glance_check tools/glance_check.cpp)
 add_fast_program(datagen tools/datagen.cpp)
 add_fast_program(tune tools/tune.cpp)
 

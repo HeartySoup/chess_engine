@@ -66,7 +66,9 @@ struct KeyPiece {
     Board without;             // the board without it
     Move then;                 // what becomes strong there. Null if it isn't the first move
 };
-// The usual worth of a kind of piece, measured in the same way (centipawns).
+// The usual worth of a kind of piece, measured in the same way (centipawns): the middle
+// of 1,000 pieces, tools/key_check with "usual". It's less than one would think: like
+// Stockfish, the neural network counts less and less once one side is clearly ahead.
 int usual_worth(PieceType t);
 
 // In words, for "you" (the side to move). `name`: "White's key pawn on h3"; `text`:
@@ -89,7 +91,7 @@ public:
     static constexpr int LOOK = 100000, SURE = 800000, TEST = 200000;  // nodes
     // Centipawns. Small effects are not to be trusted: with 200 and -25 only 54 of 64
     // were right on fresh games. (Own pawns need more: 7 of 10 above 250.)
-    static constexpr int KEY = 275, OWN = 450;
+    static constexpr int KEY = 230, OWN = 330;
     static constexpr int AT_KING = 120, LOST = 450;     // a pawn next to their king; and with such a score it doesn't matter either
     static constexpr int WAY = -75;                     // so much better without it
     static constexpr double LAZY = 0.5;                 // of what such a piece is usually worth
@@ -97,7 +99,7 @@ public:
     // often all of it is right: a key pawn 45 of 50 with 0.65, 39 of 43 with 0.5, 33
     // of 35 with 0.4. For a pawn in the way it makes no difference (34 of 36).
     static constexpr double PROVES = 0.4, PROVES_WAY = 0.65, PROVES_KING = 0.7;
-    static constexpr int TACTIC = 700;                  // more than that isn't the pawn: something is won at once
+    static constexpr int TACTIC = 500;                  // more than that isn't the pawn: something is won at once
 
 private:
     struct Missing {};  // as in Commentator (commentary.h)

@@ -57,7 +57,7 @@ int main() {
     const auto one = [](const char* fen, const char* moves, bool white) {
         const StudiedGame g = study("[SetUp \"1\"]\n[FEN \"" + std::string(fen) + "\"]\n\n" + moves, white);
         if (g.mistakes.empty()) { std::printf("no mistake: %s\n", moves); ++failures; return StudiedMistake(); }
-        return g.mistakes[0];
+        return g.mistakes.back();  // (the moves before it may not be the best either)
     };
     // The pawn on g2 was protecting the knight on f3.
     const StudiedMistake pawn = one("rnb1k2r/pp3pp1/2pp1q1p/2b1p3/2B1P3/2NP1N2/PPP2PPP/R2QK2R w KQkq - 0 8", "8. g3 *", true);

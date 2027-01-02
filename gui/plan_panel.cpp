@@ -445,13 +445,14 @@ void PlanPanel::fit() {
         // Who has what: it's what the plan is built on. One on each side.
         const auto one_each = [&] { put_all([&](const P& p) { return in_column(p) && !has_any(recap, p.good); }); };
         one_each();
-        if (!has_any(recap, true) && !has_any(recap, false) && (has_any(shown, true) || has_any(shown, false))) {
-            // Still none? What looks good but fails can be told without first
+        const auto one_missing = [&] { return (has_any(shown, true) && !has_any(recap, true)) || (has_any(shown, false) && !has_any(recap, false)); };
+        if (one_missing()) {
+            // Still not? What looks good but fails can be told without first
             // saying on the board that it looks good.
             const Recap before = recap;
             std::erase_if(recap.parts, [&](const P& p) { return p.kind == P::NOTICE && !p.moves.empty() && std::any_of(before.parts.begin(), before.parts.end(), [&](const P& q) { return q.kind == P::ALTERNATIVE && !q.moves.empty() && q.moves[0] == p.moves[0]; }); });
             one_each();
-            if (!has_any(recap, true) && !has_any(recap, false)) fill(recap = before);
+            if (one_missing()) fill(recap = before);
         }
         // What the plan builds on, and the pawn that it's all about, and what the move
         // does with it.

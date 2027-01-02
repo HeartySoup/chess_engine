@@ -91,11 +91,11 @@ std::vector<KeyPiece> reasons(const Board& b, const KeyPiece& found) {
 
 int usual_worth(PieceType t) {
     switch (t) {
-        case PAWN: return 98;
-        case KNIGHT: return 339;
-        case BISHOP: return 376;
-        case ROOK: return 507;
-        default: return 1056;
+        case PAWN: return 78;
+        case KNIGHT: return 241;
+        case BISHOP: return 294;
+        case ROOK: return 348;
+        default: return 578;
     }
 }
 
@@ -138,7 +138,7 @@ KeyWords key_words(const Board& b, const KeyPiece& k, const std::vector<Move>& l
                                                     : then == 0 ? std::string("it would be about equal") : then > 0 ? "you'd " + std::string(now > then ? "only be " : "be ") + state_text(then)
                                                     : they + " would " + std::string(now < then ? "only be " : "be ") + state_text(-then)) + ".";
             }
-            else w.text += k.worth >= 450 ? ". It's worth about a knight here." : k.worth >= 300 ? ". It's worth over two pawns here." : ". It's worth about two pawns here.";
+            else w.text += k.worth >= 340 ? ". It's worth about a knight here." : k.worth >= 250 ? ". It's worth over two pawns here." : ". It's worth about two pawns here.";
         } else {
             w.name = whose + " own " + at + (k.own ? " is in your way" : " is in the way"), w.good = !k.own;
             if (k.own) w.name = "Your " + at + " is in your own way";

@@ -7,6 +7,15 @@
 //                          twice, once with each engine as White, so neither
 //                          gets the better side of an opening more often.
 //     --time <ms>          thinking time per move (default 100)
+//     --nodes <n>          search this many positions per move instead. The
+//                          result then doesn't depend on how busy the computer
+//                          is, but a change that only makes the engine faster
+//                          or slower doesn't show.
+//     --first <n>          start at this opening (default 1), to play on with
+//                          openings an earlier match didn't use
+//     --sprt <low> <high>  stop as soon as it's clear (95% sure) which is
+//                          nearer the truth: A is <low> Elo stronger, or <high>
+//     --low                let other programs on the computer go first
 //     --threads <n>        games played at the same time (default: half the cores)
 //     --book <file>        the openings, one per line in UCI moves (default:
 //                          openings.txt next to this program; make_book writes it)
@@ -39,6 +48,10 @@
 
 #include "board.h"
 #include "engine_process.h"
+
+#include <timeapi.h>
+#pragma comment(lib, "winmm")
+
 #include "movegen.h"
 #include "notation.h"
 
@@ -141,7 +154,7 @@ struct GameResult {
     int moves;           // full moves played
 };
 
-GameResult play_game(EngineProcess* engines[2], const std::string& opening, int moveTimeMs) {
+GameResult play_game(EngineProcess* engines[2], const std::string& opening, int moveTimeMs, int nodes) {
     Board board;
     std::string moves;
     std::istringstream openingMoves(opening);
@@ -155,7 +168,7 @@ GameResult play_game(EngineProcess* engines[2], const std::string& opening, int 
     for (int c = 0; c < 2; ++c) {
         engines[c]->send("ucinewgame");
         engines[c]->send("isready");
-        engines[c]->wait_for("readyok", 10000);
+        engines[c]->wait_for("readyok", 60000);
     }
 
     // Adjudication, to save time: stop when both engines agree the game is
@@ -177,11 +190,11 @@ GameResult play_game(EngineProcess* engines[2], const std::string& opening, int 
 
         EngineProcess& engine = *engines[board.side_to_move()];
         engine.send("position startpos moves" + moves);
-        engine.send(std::format("go movetime {}", moveTimeMs));
+        engine.send(nodes > 0 ? std::format("go nodes {}", nodes) : std::format("go movetime {}", moveTimeMs));
 
         std::string line, best;
         int score = 0;  // the engine's last reported score, from its own view
-        while (engine.read_line(line, moveTimeMs * 10 + 5000)) {
+        while (engine.read_line(line, nodes > 0 ? 60000 : moveTimeMs * 10 + 5000)) {
             std::istringstream words(line);
             std::string word;
             words >> word;
@@ -197,7 +210,10 @@ GameResult play_game(EngineProcess* engines[2], const std::string& opening, int 
             }
         }
         if (best.empty())
-            return { -sign, "no answer (crashed or too slow)", fullMoves };
+{
+            const std::string code = engine.how_it_ended();
+            return { -sign, code.empty() ? "no answer in time" : "crashed, code " + code, fullMoves };
+        }
         const Move m = parse_uci(board, best);
         if (m.is_null())
             return { -sign, "illegal move " + best, fullMoves };
@@ -238,16 +254,25 @@ int main(int argc, char* argv[]) {
         return 1;
     }
     init_attack_tables();
+    timeBeginPeriod(1);  // or else Sleep(1), while waiting for an engine, takes up to 15 ms
 
     const std::string paths[2] = { argv[1], argv[2] };
     std::vector<std::string> options[2];
-    int moveTimeMs = 100, games = 400;
+    int moveTimeMs = 100, games = 400, nodes = 0, first = 1;
+    bool sprt = false;
+    double eloLow = 0, eloHigh = 5;
     int threads = std::max(1, int(std::thread::hardware_concurrency()) / 2);
     std::string bookPath = program_folder() + "openings.txt";
-    for (int i = 3; i + 1 < argc; i += 2) {
-        const std::string flag = argv[i], value = argv[i + 1];
+    for (int i = 3; i < argc; i += 2) {
+        const std::string flag = argv[i];
+        if (flag == "--low") { SetPriorityClass(GetCurrentProcess(), BELOW_NORMAL_PRIORITY_CLASS); --i; continue; }  // the engines inherit it
+        if (i + 1 >= argc) { std::cout << flag << " needs a value\n"; return 1; }
+        const std::string value = argv[i + 1];
         if (flag == "--time") moveTimeMs = std::stoi(value);
         else if (flag == "--games") games = std::stoi(value);
+        else if (flag == "--nodes") nodes = std::stoi(value);
+        else if (flag == "--first") first = std::stoi(value);
+        else if (flag == "--sprt" && i + 2 < argc) { sprt = true; eloLow = std::stod(value); eloHigh = std::stod(argv[++i + 1]); }
         else if (flag == "--threads") threads = std::stoi(value);
         else if (flag == "--book") bookPath = value;
         else if (flag == "--setA") options[0].push_back(value);
@@ -267,8 +292,8 @@ int main(int argc, char* argv[]) {
     std::vector<Job> jobs;
     const int pairs = std::max(1, games / 2);
     for (int p = 0; p < pairs; ++p) {
-        jobs.push_back({ p % int(openings.size()), true });
-        jobs.push_back({ p % int(openings.size()), false });
+        jobs.push_back({ (p + first - 1) % int(openings.size()), true });
+        jobs.push_back({ (p + first - 1) % int(openings.size()), false });
     }
     threads = std::clamp(threads, 1, int(jobs.size()));
     if (pairs > int(openings.size()))
@@ -281,16 +306,37 @@ int main(int argc, char* argv[]) {
             std::cout << "  " << option;
         std::cout << '\n';
     }
-    std::cout << std::format("{} games, {} ms per move, {} at a time, openings from {} ({} in it)\n\n",
-                             jobs.size(), moveTimeMs, threads, bookPath, openings.size()) << std::flush;
+    std::cout << std::format("{} games, {} per move, {} at a time, openings from {} ({} in it, from number {})\n\n", jobs.size(),
+                             nodes > 0 ? std::format("{} positions", nodes) : std::format("{} ms", moveTimeMs), threads, bookPath,
+                             openings.size(), first) << std::flush;
 
     std::atomic<int> nextJob{0};
     std::mutex resultsMutex;
     int wins = 0, draws = 0, losses = 0, finished = 0;
-    bool failed = false;
+    std::atomic<bool> failed{false};
     constexpr int NOT_PLAYED = 99;
     std::vector<int> aScores(jobs.size(), NOT_PLAYED);  // each game's result for A: +1, 0, -1
 
+    // The sequential test: how much better do the results so far fit "A is
+    // eloHigh stronger" than "A is eloLow stronger"? The logarithm of that
+    // ratio drifts up or down as games come in. Past +2.94 or -2.94 (ln 19) it's
+    // 95% sure, and the match can stop. Counted in pairs, like the margin below.
+    double pairN = 0, pairSum = 0, pairSquares = 0, evidence = 0;
+    std::atomic<bool> decided{false};
+    auto share_at = [](double elo) { return 1.0 / (1.0 + std::pow(10.0, -elo / 400.0)); };
+    auto count_pair = [&](int j) {
+        const int a = aScores[j & ~1], b = aScores[j | 1];
+        if (a == NOT_PLAYED || b == NOT_PLAYED) return;
+        const double x = (a + b + 2) / 4.0;
+        pairN += 1; pairSum += x; pairSquares += x * x;
+        const double mean = pairSum / pairN, variance = pairSquares / pairN - mean * mean;
+        if (pairN < 30 || variance <= 0) return;
+        const double low = share_at(eloLow), high = share_at(eloHigh);
+        evidence = pairN * (high - low) * (2 * mean - low - high) / (2 * variance);
+        if (sprt && std::abs(evidence) >= 2.94) decided = true;
+    };
+
+    std::atomic<int> crashes{0};  // games that ended because an engine did
     // Each thread runs its own pair of engines and plays games until none are left.
     auto worker = [&] {
         EngineProcess a, b;
@@ -301,14 +347,21 @@ int main(int argc, char* argv[]) {
             failed = true;
             return;
         }
-        for (int j; (j = nextJob++) < int(jobs.size());) {
+        for (int j; !decided && !failed && (j = nextJob++) < int(jobs.size());) {
             const Job job = jobs[j];
             EngineProcess* byColor[2] = { job.aIsWhite ? &a : &b, job.aIsWhite ? &b : &a };
-            const GameResult g = play_game(byColor, openings[job.opening], moveTimeMs);
+            const GameResult g = play_game(byColor, openings[job.opening], moveTimeMs, nodes);
             const int aScore = job.aIsWhite ? g.whiteScore : -g.whiteScore;
+            // A dead engine would lose all its other games too: start it again.
+            if (g.reason.starts_with("crashed") || g.reason.starts_with("no answer")) {
+                ++crashes;
+                a.quit(); b.quit();
+                if (!start_engine(a, paths[0], options[0]) || !start_engine(b, paths[1], options[1])) failed = true;
+            }
 
             std::lock_guard<std::mutex> lock(resultsMutex);
             aScores[j] = aScore;
+            count_pair(j);
             ++finished;
             if (aScore > 0) ++wins; else if (aScore < 0) ++losses; else ++draws;
             std::cout << std::format("[{:>4}/{}] opening {:>4}, A as {}: {:<6} {:<40} total: A +{} ={} -{}\n",
@@ -322,6 +375,8 @@ int main(int argc, char* argv[]) {
         pool.emplace_back(worker);
     for (std::thread& t : pool)
         t.join();
+    if (crashes > 0)
+        std::cout << std::format("\nWARNING: an engine crashed or didn't answer in {} games. Fix that first: the result below isn't reliable.\n", crashes.load());
     if (failed || finished == 0)
         return 1;
 
@@ -358,5 +413,8 @@ int main(int argc, char* argv[]) {
               << std::format("Pairs (same opening, colors swapped), by A's points: 0: {}, 1/2: {}, 1: {}, 1 1/2: {}, 2: {}\n",
                              pairCount[0], pairCount[1], pairCount[2], pairCount[3], pairCount[4])
               << std::format("Elo difference: {:+.0f}, 95% sure it's between {:+.0f} and {:+.0f}\n", elo, low, high);
+    if (sprt)
+        std::cout << std::format("Test of {:+g} against {:+g} Elo: {} (evidence {:+.2f}, needed 2.94 either way)\n", eloLow, eloHigh,
+                                 evidence >= 2.94 ? "STRONGER" : evidence <= -2.94 ? "NOT STRONGER" : "not decided", evidence);
     return 0;
 }

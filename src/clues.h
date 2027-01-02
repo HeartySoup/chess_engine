@@ -60,6 +60,12 @@ struct Clue {
     Bitboard squares = 0;
 };
 
+// The board with one thing changed: a piece taken away, a pawn of theirs put a
+// square back, their king a square aside. Only boards that are possible, and on
+// which `best` can still be played.
+struct Change { Square at, to; Board b; };  // (to: where it stands instead)
+std::vector<Change> board_changes(const Board& b, Move best);
+
 class ClueFinder {
 public:
     // `best`: the best moves, the best one first, five or so. It's compared with

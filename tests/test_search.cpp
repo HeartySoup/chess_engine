@@ -1,7 +1,9 @@
 // Tests for the search. Prints "all checks passed", or each check that failed.
 // Takes several minutes: the first part compares the search against plain
 // minimax, which looks at every move and is very slow. "test_search quick"
-// leaves most of that part out.
+// leaves most of that part out. "test_search part 2 8" does the second of 8
+// parts of it: run all 8 at the same time to be done sooner. (Everything after
+// the comparisons is in part 1.)
 
 #include <algorithm>
 #include <atomic>
@@ -15,6 +17,7 @@
 
 #include "evaluate.h"
 #include "movegen.h"
+#include "network.h"
 #include "notation.h"
 #include "perft.h"
 #include "search.h"
@@ -30,9 +33,16 @@ static const TTEntry* look(const TranspositionTable& t, Key key) {
 
 // The search with every technique on, and with only the ones that never change the answer.
 static const SearchOptions ALL_ON;
-static const SearchOptions EVERYTHING = [] { SearchOptions o; o.futility = true; return o; }();  // the ones off by default too
+static const SearchOptions EVERYTHING = [] { SearchOptions o; o.continuationHistory = true; return o; }();  // the ones off by default too
 static const SearchOptions EXACT = { .history = true, .pvs = true, .aspiration = true, .nullMove = false, .lmr = false,
-                                     .reverseFutility = false, .futility = false, .lateMovePruning = false, .see = false, .iir = false };
+                                     .reverseFutility = false, .futility = false, .lateMovePruning = false, .see = false, .iir = false,
+                                     .correction = false, .singular = false, .betterReductions = false, .quietPruning = false };
+
+// What the search is told at its leaves: the network's view from scratch (the search works it out
+// step by step, so the comparisons below check that too), or the hand-written one without a network.
+static int judge(const Board& b) {
+    return network::ready() && !network::is_lopsided(b) ? std::clamp(network::evaluate(b) * EXACT.networkScale / 100, -MATE_BOUND + 1, MATE_BOUND - 1) : evaluate(b);
+}
 
 // ---- Plain minimax: the engine's rules, but no pruning, no ordering, no table ----
 static long long refNodes = 0;
@@ -42,9 +52,9 @@ static bool is_noisy(Move m) { return m.is_capture() || m.flag() == QUEEN_PROMO;
 static int ref_qsearch(Board& b, int ply) {
     if (++refNodes > REF_BUDGET) return 0;
     if (b.is_insufficient_material()) return 0;
-    if (ply >= MAX_PLY - 1) return evaluate(b);
+    if (ply >= MAX_PLY - 1) return judge(b);
     const bool inCheck = b.in_check();
-    int best = inCheck ? -INFINITE_SCORE : evaluate(b);
+    int best = inCheck ? -INFINITE_SCORE : judge(b);
     MoveList all; generate_legal_moves(b, all);
     if (inCheck && all.size() == 0) return -MATE_SCORE + ply;
     for (Move m : all) {
@@ -62,10 +72,10 @@ static bool useAbLeaves = false;
 static int ab_qsearch(Board& b, int ply, int alpha, int beta) {
     if (++refNodes > REF_BUDGET) return 0;
     if (b.is_insufficient_material()) return 0;
-    if (ply >= MAX_PLY - 1) return evaluate(b);
+    if (ply >= MAX_PLY - 1) return judge(b);
     const bool inCheck = b.in_check();
     int best = -INFINITE_SCORE;
-    if (!inCheck) { best = evaluate(b); if (best >= beta) return best; if (best > alpha) alpha = best; }
+    if (!inCheck) { best = judge(b); if (best >= beta) return best; if (best > alpha) alpha = best; }
     MoveList all; generate_legal_moves(b, all);
     if (inCheck && all.size() == 0) return -MATE_SCORE + ply;
     for (Move m : all) {
@@ -83,7 +93,7 @@ static int ref_negamax(Board& b, int depth, int ply) {
     if (++refNodes > REF_BUDGET) return 0;
     if (ply > 0 && b.is_repetition(ply)) return 0;
     if (ply > 0 && b.is_insufficient_material()) return 0;
-    if (ply >= MAX_PLY - 1) return evaluate(b);
+    if (ply >= MAX_PLY - 1) return judge(b);
     MoveList moves; generate_legal_moves(b, moves);
     if (moves.size() == 0) return inCheck ? -MATE_SCORE + ply : 0;
     if (ply > 0 && b.halfmove_clock() >= 100) return 0;
@@ -147,10 +157,10 @@ static void compare_with_minimax(const Board& b, int depth) {
     const int ref = ref_negamax(copy, r.last.depth, 0);
     if (refNodes > REF_BUDGET) { ++skipped; return; }
     ++compared; ++byDepth[std::min(r.last.depth, 4)];
-    if (ref != r.last.score) { std::printf("FAIL minimax %d vs search %d at depth %d: %s\n", ref, r.last.score, r.last.depth, b.fen().c_str()); ++failures; }
+    if (shown_score(ref, EXACT) != r.last.score) { std::printf("FAIL minimax %d vs search %d at depth %d: %s\n", ref, r.last.score, r.last.depth, b.fen().c_str()); ++failures; }
     Board next = b; next.make_move(r.best); refNodes = 0;
     const int moveScore = -ref_negamax(next, r.last.depth - 1 + (b.in_check() ? 1 : 0), 1);  // (the root's check extension)
-    if (refNodes <= REF_BUDGET && moveScore != r.last.score) { std::printf("FAIL best move %s scores %d, search said %d: %s\n", r.best.to_uci().c_str(), moveScore, r.last.score, b.fen().c_str()); ++failures; }
+    if (refNodes <= REF_BUDGET && shown_score(moveScore, EXACT) != r.last.score) { std::printf("FAIL best move %s scores %d, search said %d: %s\n", r.best.to_uci().c_str(), moveScore, r.last.score, b.fen().c_str()); ++failures; }
 }
 
 // Several lines: they must be the moves that plain minimax scores highest, with exactly those
@@ -174,7 +184,7 @@ static void compare_lines_with_minimax(const Board& b, int depth, int lineCount)
     for (std::size_t i = 0; i < lines.size(); ++i) {
         const Move m = lines[i].pv[0];
         const auto it = std::find_if(all.begin(), all.end(), [&](const auto& x) { return x.second == m; });
-        if (lines[i].score != all[i].first || it->first != lines[i].score) {
+        if (lines[i].score != shown_score(all[i].first, EXACT) || shown_score(it->first, EXACT) != lines[i].score) {
             std::printf("FAIL line %d is %s %d, should score %d (that move scores %d): depth %d, %s\n", int(i + 1), m.to_uci().c_str(),
                         lines[i].score, all[i].first, it->first, depth, b.fen().c_str()); ++failures; }
         for (std::size_t j = 0; j < i; ++j) CHECK(lines[j].pv[0] != m);
@@ -183,6 +193,9 @@ static void compare_lines_with_minimax(const Board& b, int depth, int lineCount)
 
 int main(int argc, char* argv[]) {
     const bool quick = argc > 1 && std::string(argv[1]) == "quick";
+    std::size_t part = 0, parts = 1;  // which comparisons are ours: every parts-th
+    if (argc > 3 && std::string(argv[1]) == "part") { part = std::size_t(std::atoi(argv[2]) - 1); parts = std::size_t(std::atoi(argv[3])); }
+    const auto mine = [&](std::size_t i) { return i % parts == part; };
     init_attack_tables();
 
     // ---- 1. Exactness: the same scores as plain minimax ----
@@ -202,11 +215,11 @@ int main(int argc, char* argv[]) {
             b.make_move(r.best);
         }
     }
-    if (!quick) for (const Board& b : positions) compare_with_minimax(b, 1);
+    if (!quick) for (std::size_t i = 0; i < positions.size(); ++i) if (mine(i)) compare_with_minimax(positions[i], 1);
     std::printf("unpruned minimax, depth 1: %ld positions compared (%ld too big)\n", compared, skipped);
     std::fflush(stdout);
     useAbLeaves = true; compared = skipped = 0; REF_BUDGET = 40'000'000;
-    for (std::size_t i = 0; i < (quick ? 10 : 150) && i < positions.size() && failures < 5; ++i) compare_with_minimax(positions[i], 2 + int(i % 3));
+    for (std::size_t i = 0; i < (quick ? 10 : 150) && i < positions.size() && failures < 5; ++i) if (mine(i / 3)) compare_with_minimax(positions[i], 2 + int(i % 3));
     std::printf("no pruning in the main search: %ld positions compared (depth 2: %ld, 3: %ld, 4: %ld; %ld too big)\n",
                 compared, byDepth[2], byDepth[3], byDepth[4], skipped);
     std::fflush(stdout);
@@ -214,9 +227,19 @@ int main(int argc, char* argv[]) {
     // The same for several lines at once, and for every move (300 is more than there ever are).
     compared = skipped = 0;
     for (std::size_t i = 0; i < positions.size() && i < 120 && failures < 5; ++i)
-        compare_lines_with_minimax(positions[i], 1 + int(i % 3), i % 4 == 0 ? 300 : 3);
-    std::printf("several lines: %ld positions compared (%ld too big)\n", compared, skipped); CHECK(compared > 60);
+        if (mine(i / 12)) compare_lines_with_minimax(positions[i], 1 + int(i % 3), i % 4 == 0 ? 300 : 3);
+    std::printf("several lines: %ld positions compared (%ld too big)\n", compared, skipped); CHECK(compared * long(parts) > 60);
     std::fflush(stdout);
+
+    if (part > 0) { std::printf(failures ? "%d FAILURES\n" : "all checks passed\n", failures); return failures != 0; }
+
+    // The captures-only generator gives exactly the noisy ones of all legal moves, in the same order.
+    for (const Board& b : positions) {
+        MoveList all, noisy; generate_legal_moves(b, all); generate_legal_noisy_moves(b, noisy);
+        int n = 0; bool same = true;
+        for (Move m : all) if (is_noisy(m)) { same = same && n < noisy.size() && noisy.moves[n] == m; ++n; }
+        CHECK(same && n == noisy.size());
+    }
 
     // ---- 2. The transposition table on its own ----
     { TranspositionTable t(1);  // 1 MB = 65536 slots of 16 bytes
@@ -355,7 +378,7 @@ int main(int argc, char* argv[]) {
     // history, and with PVS must all find exactly the same score. (Whether history *saves* work
     // in one position is a matter of luck: what it's worth shows in matches, not here.)
     { Board b; b.set_fen(PERFT_SUITE[1].fen); SearchLimits l; l.depth = 5;
-      SearchOptions none{ false, false, false, false, false, false, false, false, false, false, false };
+      SearchOptions none{ false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false };
       const Result base = run(b, l, none);
       SearchOptions h = none; h.history = true; const Result withHistory = run(b, l, h);
       SearchOptions p = none; p.pvs = true; const Result withPvs = run(b, l, p);
@@ -440,7 +463,7 @@ int main(int argc, char* argv[]) {
       SearchOptions o; o.multiPv = 3; std::atomic<bool> stop{false};
       const Move best = search(b, l, o, t, stop, [&](const SearchReport& r) {
           const TTEntry* e = look(t, b.key());
-          CHECK(e && e->move == r.pv[0] && e->score == r.score && e->depth == r.depth && e->bound == Bound::EXACT); });
+          CHECK(e && e->move == r.pv[0] && shown_score(e->score, ALL_ON) == r.score && e->depth == r.depth && e->bound == Bound::EXACT); });
       CHECK(best.to_uci() == "d1d5"); }
     // It stops early only when every line is a certain mate, and has as many lines as there are moves.
     { SearchOptions o; o.multiPv = 2;

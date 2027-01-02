@@ -37,3 +37,8 @@ void generate_pseudo_legal_moves(const Board& board, MoveList& list);
 // which pieces are pinned and what (if anything) is giving check, and then
 // judges each move with a few bitboard tests.
 void generate_legal_moves(const Board& board, MoveList& list);
+
+// Only the legal captures and queen promotions, in the same order as above.
+// For quiescence search, which needs nothing else: most moves are quiet, so
+// not making them at all saves a lot of work.
+void generate_legal_noisy_moves(const Board& board, MoveList& list);

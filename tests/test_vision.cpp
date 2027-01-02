@@ -112,8 +112,8 @@ int main() {
     {
         Dream d = wish(Dream::PIECE, KNIGHT, D2, D5, 0, 60, 0.08);
         CHECK(is_sure(d)); CHECK(is_fair(d));
-        d.gain = 0.045; CHECK(!is_sure(d)); CHECK(is_fair(d));
-        d.gain = 0.02; CHECK(!is_fair(d));
+        d.gain = Dreamer::WORTH - 0.005; CHECK(!is_sure(d)); CHECK(is_fair(d));
+        d.gain = Dreamer::FAIR - 0.01; CHECK(!is_fair(d));
         d.gain = 0.08, d.reached = false; CHECK(!is_sure(d)); CHECK(!is_fair(d));   // they don't let it
         d.reached = true, d.confirmed = 0.01; CHECK(!is_fair(d));                   // it only looked good
         d.confirmed = 0.06; CHECK(is_sure(d));
@@ -121,7 +121,7 @@ int main() {
         Dream t = wish(Dream::TRADE, BISHOP, C1, F6, 0, 90, 0.12);
         CHECK(is_sure(t));
         t.steps = 2; CHECK(!is_sure(t)); t.steps = 0; CHECK(is_sure(t));  // they won't meet for a long time
-        t.gain = 0.09; CHECK(!is_sure(t));                         // too little: often wrong
+        t.gain = Dreamer::TRADE_WANTED - 0.01; CHECK(!is_sure(t));  // too little: often wrong
         t.gain = 0.12, t.special = 0; CHECK(!is_sure(t));                         // any trade would do
         t.special = -0.12; CHECK(!is_sure(t));
         t = wish(Dream::TRADE, BISHOP, C1, F6, 0, -90, -0.12); CHECK(is_sure(t));   // one to avoid

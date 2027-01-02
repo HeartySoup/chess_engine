@@ -88,7 +88,7 @@ public:
     static constexpr int LOOK = 150000, SURE = 800000;  // nodes
     static constexpr double MATTERS = 0.06;             // points, in both looks
     static constexpr int MEETS = 1;                     // knights and bishops further apart are no trade to think about now (dream.h)
-    static constexpr int TACTIC = 150;                  // centipawns: more than that isn't the trade, something is won or lost
+    static constexpr int TACTIC = 120;                  // centipawns: more than that isn't the trade, something is won or lost
 
 private:
     struct Missing {};  // as in Commentator (commentary.h)
